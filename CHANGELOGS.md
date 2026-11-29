@@ -1,4 +1,9 @@
 # Changelogs
+- **1.0.1**
+  - Fix D-pad navigation across Home, Search genres, Player Back/Escape exit, and Settings
+  - Fix Large and Larger font scaling visual cutoffs across dialogs, Hero UI, and Player OSD
+  - Add horizontal infinite scroll pagination on Home shelves
+  - Fix missing app icon in APK installer window and publish `animetv.apk` as Latest release
 - **1.0.0**
   - Migrated AnimeTV to the Kotlin Multiplatform (KMP) and Compose Multiplatform framework
   - Rebuilt the TV (DPAD) and mobile touch UI natively in Jetpack Compose Multiplatform
