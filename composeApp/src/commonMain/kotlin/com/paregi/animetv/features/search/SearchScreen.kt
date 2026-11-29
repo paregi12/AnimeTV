@@ -7,8 +7,9 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,10 +49,12 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -68,13 +72,17 @@ import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -126,6 +134,7 @@ internal fun SearchScreen(
     val tokens = LocalAnimeTvTokens.current
     val colors = LocalAnimeTvColors.current
     val performanceEffects = LocalPerformanceEffects.current
+    val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val playClickSound = LocalNavigationSound.current
 
@@ -148,6 +157,9 @@ internal fun SearchScreen(
     var remoteTypingActive by remember { mutableStateOf(false) }
     var searchSubmitNonce by remember { mutableIntStateOf(0) }
     var lastSubmittedNonce by remember { mutableIntStateOf(0) }
+    var searchSettledNonce by remember { mutableIntStateOf(0) }
+    var pendingFocusResults by remember { mutableStateOf(false) }
+    var hasAnySearchFocus by remember { mutableStateOf(false) }
     var searchMuted by rememberSaveable { mutableStateOf(SearchRemotePadPrefs.muted) }
 
     var kwFocused by remember { mutableStateOf(false) }
@@ -173,8 +185,14 @@ internal fun SearchScreen(
     }
 
     LaunchedEffect(isTouch, tvLayout) {
-        if (!isTouch && query.isBlank() && pendingFilterRequest == null && selectedFilterKeys.isEmpty()) {
+        if (!isTouch && pendingFilterRequest == null) {
             runCatching { remoteKeyboardRequester.requestFocus() }
+            if (query.isNotBlank() || selectedFilterKeys.isNotEmpty()) {
+                if (results.isEmpty()) {
+                    searchSubmitNonce += 1
+                }
+                pendingFocusResults = true
+            }
         }
     }
 
@@ -194,10 +212,10 @@ internal fun SearchScreen(
         }
         page = 1
         searchSubmitNonce += 1
+        pendingFocusResults = !isTouch
         onPendingFilterConsumed()
-        if (!isTouch) {
-            yield()
-            runCatching { resultsRowRequester.requestFocus() }
+        if (!isTouch && !hasAnySearchFocus) {
+            runCatching { remoteKeyboardRequester.requestFocus() }
         }
     }
 
@@ -214,8 +232,10 @@ internal fun SearchScreen(
     val currentQuery by rememberUpdatedState(query)
     val currentOnQueryChange by rememberUpdatedState(onQueryChange)
     val currentIsTouch by rememberUpdatedState(isTouch)
+    val currentSelectedFilterKeys by rememberUpdatedState(selectedFilterKeys)
     val onRemoteKeyAction: (String) -> Unit = remember {
         { key ->
+            pendingFocusResults = false
             remoteTypingActive = true
             val q = currentQuery
             val next = when (key) {
@@ -237,9 +257,7 @@ internal fun SearchScreen(
             if (cleaned.isNotBlank()) recordSearch(cleaned)
             page = 1
             searchSubmitNonce += 1
-            if (!currentIsTouch) {
-                runCatching { resultsRowRequester.requestFocus() }
-            }
+            pendingFocusResults = !currentIsTouch && (cleaned.isNotBlank() || currentSelectedFilterKeys.isNotEmpty())
         }
     }
     val onToggleRemoteMute: () -> Unit = remember {
@@ -257,9 +275,7 @@ internal fun SearchScreen(
         if (recordQuery && cleaned.isNotBlank()) recordSearch(cleaned)
         page = 1
         searchSubmitNonce += 1
-        if (focusResults && !isTouch) {
-            runCatching { resultsRowRequester.requestFocus() }
-        }
+        pendingFocusResults = focusResults && !isTouch && (cleaned.isNotBlank() || selectedFilterKeys.isNotEmpty())
     }
 
     LaunchedEffect(
@@ -279,6 +295,7 @@ internal fun SearchScreen(
             hasNextPage = false
             loading = false
             errorMessage = null
+            searchSettledNonce += 1
             return@LaunchedEffect
         }
         if (remoteTypingActive && page == 1) return@LaunchedEffect
@@ -315,10 +332,33 @@ internal fun SearchScreen(
             hasNextPage = false
         }
         loading = false
+        if (page == 1) {
+            searchSettledNonce += 1
+        }
     }
 
     val allowedResults = remember(results, profileRating) {
         results.filter { it.allowedForRating(profileRating) }
+    }
+
+    LaunchedEffect(pendingFocusResults, searchSettledNonce, isTouch, loading, remoteTypingActive) {
+        if (!pendingFocusResults) return@LaunchedEffect
+        if (isTouch) {
+            pendingFocusResults = false
+            return@LaunchedEffect
+        }
+        if (loading || remoteTypingActive || searchSubmitNonce != lastSubmittedNonce) return@LaunchedEffect
+        pendingFocusResults = false
+        if (allowedResults.isNotEmpty()) {
+            resultsListState.scrollToItem(0)
+            withFrameNanos {}
+            val moved = runCatching { resultsRowRequester.requestFocus() }.getOrDefault(false)
+            if (!moved && !hasAnySearchFocus) {
+                runCatching { remoteKeyboardRequester.requestFocus() }
+            }
+        } else if (!hasAnySearchFocus) {
+            runCatching { remoteKeyboardRequester.requestFocus() }
+        }
     }
 
     LaunchedEffect(resultsListState, allowedResults.size, hasNextPage, loading) {
@@ -372,8 +412,17 @@ internal fun SearchScreen(
         Modifier
             .fillMaxSize()
             .then(rootBackgroundModifier)
+            .onFocusChanged { hasAnySearchFocus = it.hasFocus }
             .onPreviewKeyEvent { event ->
-                if (isTouch || kwFocused || event.type != KeyEventType.KeyDown ||
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                if (!kwFocused && !clearHistoryConfirmation && pendingDeleteHistoryTerm == null &&
+                    event.key == Key.Escape
+                ) {
+                    playClickSound()
+                    onBack()
+                    return@onPreviewKeyEvent true
+                }
+                if (isTouch || kwFocused ||
                     event.isCtrlPressed || event.isAltPressed || event.isMetaPressed
                 ) {
                     return@onPreviewKeyEvent false
@@ -382,6 +431,7 @@ internal fun SearchScreen(
                 when {
                     ch != null -> {
                         playClickSound()
+                        pendingFocusResults = false
                         remoteTypingActive = true
                         onQueryChange(query + ch)
                         page = 1
@@ -389,6 +439,7 @@ internal fun SearchScreen(
                     }
                     event.key == Key.Spacebar -> {
                         playClickSound()
+                        pendingFocusResults = false
                         remoteTypingActive = true
                         onQueryChange(query + " ")
                         page = 1
@@ -397,6 +448,7 @@ internal fun SearchScreen(
                     event.key == Key.Backspace -> {
                         if (query.isNotEmpty()) {
                             playClickSound()
+                            pendingFocusResults = false
                             remoteTypingActive = true
                             onQueryChange(query.dropLast(1))
                             page = 1
@@ -457,6 +509,7 @@ internal fun SearchScreen(
                             if (normalized.isNotBlank()) {
                                 recordSearch(normalized)
                                 searchSubmitNonce += 1
+                                pendingFocusResults = !isTouch
                             }
                         },
                         inlineSearchBar = true,
@@ -485,6 +538,7 @@ internal fun SearchScreen(
                             showRemoteCursor = remoteTypingActive && !kwFocused && !isTouch,
                             portrait = false,
                             onQueryChange = { raw ->
+                                pendingFocusResults = false
                                 remoteTypingActive = false
                                 val next = if (!isTouch) sanitizeRemoteQuery(raw) else raw.lowercase()
                                 onQueryChange(next)
@@ -501,6 +555,13 @@ internal fun SearchScreen(
                             onSearch = {
                                 keyboardController?.hide()
                                 triggerSearch(focusResults = !isTouch, recordQuery = true)
+                            },
+                            onEscape = {
+                                if (!isTouch) {
+                                    runCatching { remoteKeyboardRequester.requestFocus() }
+                                } else if (!focusManager.moveFocus(FocusDirection.Down)) {
+                                    focusManager.clearFocus()
+                                }
                             },
                             modifier = Modifier
                                 .weight(1f)
@@ -520,7 +581,11 @@ internal fun SearchScreen(
                             val next = !aniListSearch
                             aniListSearch = next
                             selectedFilterKeys = emptySet()
+                            remoteTypingActive = false
                             page = 1
+                            if (query.isNotBlank()) {
+                                searchSubmitNonce += 1
+                            }
                             historyScope.launch {
                                 searchHistoryRepository.saveAniListSearchEnabled(next)
                             }
@@ -535,6 +600,7 @@ internal fun SearchScreen(
                         showRemoteCursor = false,
                         portrait = true,
                         onQueryChange = { raw ->
+                            pendingFocusResults = false
                             remoteTypingActive = false
                             val next = if (!isTouch) sanitizeRemoteQuery(raw) else raw.lowercase()
                             onQueryChange(next)
@@ -548,6 +614,13 @@ internal fun SearchScreen(
                         onSearch = {
                             keyboardController?.hide()
                             triggerSearch(focusResults = !isTouch, recordQuery = true)
+                        },
+                        onEscape = {
+                            if (!isTouch) {
+                                runCatching { remoteKeyboardRequester.requestFocus() }
+                            } else if (!focusManager.moveFocus(FocusDirection.Down)) {
+                                focusManager.clearFocus()
+                            }
                         },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -582,7 +655,7 @@ internal fun SearchScreen(
                             recordSearch(term)
                             page = 1
                             searchSubmitNonce += 1
-                            runCatching { resultsRowRequester.requestFocus() }
+                            pendingFocusResults = !isTouch
                         },
                         onRequestDelete = { term -> pendingDeleteHistoryTerm = term },
                         onRequestClearAll = { clearHistoryConfirmation = true }
@@ -720,8 +793,7 @@ internal fun SearchScreen(
                             if (!isTouch && effectiveLargeUi && resultsFocused &&
                                 event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp
                             ) {
-                                runCatching { genreRowRequester.requestFocus() }
-                                true
+                                runCatching { genreRowRequester.requestFocus() }.getOrDefault(false)
                             } else false
                         }
                 ) {
@@ -743,12 +815,15 @@ internal fun SearchScreen(
                             state = resultsListState,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .pbMenuEdgeFadeMask(resultsListState, !maskDisabled)
-                                .focusRequester(resultsRowRequester),
+                                .pbMenuEdgeFadeMask(resultsListState, !maskDisabled),
                             contentPadding = PaddingValues(horizontal = tokens.vw * 5f),
                             horizontalArrangement = Arrangement.spacedBy(cardDims.cardGap)
                         ) {
-                            items(allowedResults, key = { it.id }, contentType = { "anime_card" }) { anime ->
+                            itemsIndexed(
+                                allowedResults,
+                                key = { _, anime -> anime.id },
+                                contentType = { _, _ -> "anime_card" }
+                            ) { idx, anime ->
                                 FocusCard(
                                     anime = anime,
                                     cardWidth = cardDims.cardWidth,
@@ -758,6 +833,7 @@ internal fun SearchScreen(
                                     cardTitleSize = cardDims.titleSize,
                                     cardTitleLineHeight = cardDims.titleLineHeight,
                                     showBottomBadges = aniListSearch && anime.id.startsWith("anilist:"),
+                                    firstItemFocusRequester = resultsRowRequester.takeIf { idx == 0 },
                                     onClick = { onAnimeSelected(anime) }
                                 )
                             }
@@ -766,8 +842,7 @@ internal fun SearchScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(resultEmptyHeight)
-                                .focusRequester(resultsRowRequester),
+                                .height(resultEmptyHeight),
                             contentAlignment = Alignment.Center
                         ) {
                             val err = errorMessage
@@ -816,6 +891,12 @@ internal fun SearchScreen(
                 historyScope.launch {
                     history = runCatching { searchHistoryRepository.remove(term) }
                         .getOrDefault(history)
+                    if (!isTouch) {
+                        yield()
+                        if (!hasAnySearchFocus) {
+                            runCatching { remoteKeyboardRequester.requestFocus() }
+                        }
+                    }
                 }
             },
             onDismiss = { pendingDeleteHistoryTerm = null }
@@ -831,6 +912,12 @@ internal fun SearchScreen(
                 historyScope.launch {
                     searchHistoryRepository.clear()
                     history = emptyList()
+                    if (!isTouch) {
+                        yield()
+                        if (!hasAnySearchFocus) {
+                            runCatching { remoteKeyboardRequester.requestFocus() }
+                        }
+                    }
                 }
             },
             onDismiss = { clearHistoryConfirmation = false }
@@ -855,7 +942,7 @@ private fun SearchLogoButton(
             .then(if (portrait) Modifier.size(tokens.vh * 4f) else Modifier)
             .clip(RoundedCornerShape(tokens.u * 4f))
             .hoverable(interactionSource = interactionSource)
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged { focused = it.hasFocus }
             .navigationClickable(onClick = onClick)
             .navigationFocusable()
             .padding(
@@ -907,7 +994,7 @@ private fun SearchHeaderKbdButton(
             .clip(RoundedCornerShape(tokens.vw * 2f))
             .background(bg)
             .hoverable(interactionSource = interactionSource)
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged { focused = it.hasFocus }
             .navigationClickable(onClick = onClick)
             .navigationFocusable()
             .padding(horizontal = tokens.vw * 1f, vertical = tokens.vw * 0.3f),
@@ -956,7 +1043,7 @@ private fun SearchAniListToggleButton(
             .clip(RoundedCornerShape(tokens.u * 2f))
             .background(bg)
             .hoverable(interactionSource = interactionSource)
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged { focused = it.hasFocus }
             .navigationClickable(onClick = onClick)
             .navigationFocusable()
             .padding(
@@ -992,11 +1079,29 @@ private fun SearchQueryField(
     focusRequester: FocusRequester,
     onFocusChange: (Boolean) -> Unit,
     onSearch: () -> Unit,
+    onEscape: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalAnimeTvTokens.current
+    val colors = LocalAnimeTvColors.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val playClickSound = LocalNavigationSound.current
     val cornerRadius = if (portrait) tokens.vh * 5f else tokens.vw * 5f
     val pillHeight = if (portrait) tokens.vh * 4f else tokens.vw * 4f
+    val fieldShape = RoundedCornerShape(cornerRadius)
+    var fieldFocused by remember { mutableStateOf(false) }
+    var textFieldValue by remember { mutableStateOf(TextFieldValue(query, TextRange(query.length))) }
+    val activeValue = if (textFieldValue.text == query) {
+        textFieldValue
+    } else {
+        TextFieldValue(query, TextRange(query.length))
+    }
+    LaunchedEffect(query) {
+        if (textFieldValue.text != query) {
+            textFieldValue = TextFieldValue(query, TextRange(query.length))
+        }
+    }
     val cursorVisual = remember(showRemoteCursor) {
         if (!showRemoteCursor) VisualTransformation.None
         else VisualTransformation { text ->
@@ -1012,8 +1117,17 @@ private fun SearchQueryField(
     Row(
         modifier = modifier
             .height(pillHeight)
-            .clip(RoundedCornerShape(cornerRadius))
+            .clip(fieldShape)
             .background(Color.White)
+            .then(
+                if (fieldFocused) {
+                    Modifier.border(
+                        width = (tokens.u * 0.2f).coerceAtLeast(2.dp),
+                        color = colors.accent1,
+                        shape = fieldShape
+                    )
+                } else Modifier
+            )
             .padding(
                 start = if (portrait) tokens.vh * 1f else tokens.vw * 1f,
                 end = if (portrait) tokens.vh * 2f else tokens.vw * 2f
@@ -1029,8 +1143,13 @@ private fun SearchQueryField(
         )
         Spacer(Modifier.width(if (portrait) tokens.vh * 0.5f else tokens.vw * 0.5f))
         BasicTextField(
-            value = query,
-            onValueChange = onQueryChange,
+            value = activeValue,
+            onValueChange = { nextValue ->
+                textFieldValue = nextValue
+                if (nextValue.text != query) {
+                    onQueryChange(nextValue.text)
+                }
+            },
             singleLine = true,
             textStyle = TextStyle(
                 color = Color.Black,
@@ -1043,7 +1162,44 @@ private fun SearchQueryField(
             modifier = Modifier
                 .then(if (portrait) Modifier.width(tokens.vw * 70f) else Modifier.weight(1f))
                 .focusRequester(focusRequester)
-                .onFocusChanged { onFocusChange(it.isFocused) },
+                .onFocusChanged {
+                    fieldFocused = it.isFocused
+                    onFocusChange(it.isFocused)
+                }
+                .onPreviewKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when (event.key) {
+                        Key.Enter, Key.NumPadEnter -> {
+                            playClickSound()
+                            onSearch()
+                            true
+                        }
+                        Key.DirectionCenter -> {
+                            playClickSound()
+                            keyboardController?.show()
+                            true
+                        }
+                        Key.Escape -> {
+                            playClickSound()
+                            keyboardController?.hide()
+                            onEscape()
+                            true
+                        }
+                        Key.DirectionDown -> focusManager.moveFocus(FocusDirection.Down)
+                        Key.DirectionUp -> focusManager.moveFocus(FocusDirection.Up)
+                        Key.DirectionLeft -> {
+                            if (activeValue.selection.collapsed && activeValue.selection.start == 0) {
+                                focusManager.moveFocus(FocusDirection.Left)
+                            } else false
+                        }
+                        Key.DirectionRight -> {
+                            if (activeValue.selection.collapsed && activeValue.selection.end == activeValue.text.length) {
+                                focusManager.moveFocus(FocusDirection.Right)
+                            } else false
+                        }
+                        else -> false
+                    }
+                },
             decorationBox = { inner ->
                 Box(contentAlignment = Alignment.CenterStart) {
                     if (query.isEmpty() && !showRemoteCursor) {
@@ -1099,8 +1255,9 @@ private fun SearchHistoryColumn(
                         .background(if (focused || hovered) colors.primary2 else Color(0xFF111111))
                         .hoverable(interactionSource = interactionSource)
                         .onFocusChanged { state ->
-                            focused = state.isFocused
-                            if (!state.isFocused) deleteArmed = false
+                            val active = state.hasFocus
+                            focused = active
+                            if (!active) deleteArmed = false
                         }
                         .onPreviewKeyEvent { event ->
                             if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -1114,6 +1271,11 @@ private fun SearchHistoryColumn(
                                         deleteArmed = false
                                         false
                                     }
+                                }
+                                Key.Delete -> {
+                                    playClickSound()
+                                    onRequestDelete(term)
+                                    true
                                 }
                                 Key.DirectionRight, Key.DirectionUp, Key.DirectionDown -> {
                                     deleteArmed = false
@@ -1137,9 +1299,11 @@ private fun SearchHistoryColumn(
                         modifier = Modifier
                             .clip(RoundedCornerShape(tokens.vw * 4f))
                             .background(if (deleteArmed) Color(0xFF990000) else Color.Transparent)
-                            .clickable {
-                                playClickSound()
-                                onRequestDelete(term)
+                            .pointerInput(term) {
+                                detectTapGestures {
+                                    playClickSound()
+                                    onRequestDelete(term)
+                                }
                             }
                             .padding(horizontal = if (deleteArmed) tokens.vw * 0.35f else 0.dp)
                             .padding(end = if (deleteArmed) 0.dp else tokens.vw * 0.5f)
@@ -1166,7 +1330,7 @@ private fun SearchHistoryColumn(
                         .clip(RoundedCornerShape(tokens.vw * 4f))
                         .background(if (clearFocused || clearHovered) Color(0xFF660000) else Color.Transparent)
                         .hoverable(interactionSource = clearInteraction)
-                        .onFocusChanged { clearFocused = it.isFocused }
+                        .onFocusChanged { clearFocused = it.hasFocus }
                         .navigationClickable(onClick = onRequestClearAll)
                         .navigationFocusable()
                         .padding(horizontal = tokens.vw * 1f, vertical = tokens.vw * 0.25f),
@@ -1232,14 +1396,18 @@ private fun TouchHistoryStrip(
             ) {
                 if (query.isNotBlank()) {
                     item(key = "__reset__", contentType = "history_reset") {
+                        var focused by remember { mutableStateOf(false) }
                         val interactionSource = remember { MutableInteractionSource() }
                         val hovered by interactionSource.collectIsHoveredAsState()
+                        val active = focused || hovered
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(tokens.u * 4f))
-                                .background(if (hovered) Color(0xFF660000) else Color.Transparent)
+                                .background(if (active) Color(0xFF660000) else Color.Transparent)
                                 .hoverable(interactionSource = interactionSource)
+                                .onFocusChanged { focused = it.hasFocus }
                                 .navigationClickable(onClick = onReset)
+                                .navigationFocusable()
                                 .padding(horizontal = tokens.u * 1.2f, vertical = tokens.u * 0.5f),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.4f)
@@ -1247,12 +1415,12 @@ private fun TouchHistoryStrip(
                             Text(
                                 text = IconGlyphs.Clear,
                                 fontFamily = LocalIconFont.current,
-                                color = Color(0xFFAAAAAA),
+                                color = if (active) Color.White else Color(0xFFAAAAAA),
                                 fontSize = fsSp(tokens.fs12)
                             )
                             Text(
                                 text = "Reset",
-                                color = Color(0xFFAAAAAA),
+                                color = if (active) Color.White else Color(0xFFAAAAAA),
                                 fontSize = fsSp(tokens.fs12)
                             )
                         }
@@ -1260,14 +1428,25 @@ private fun TouchHistoryStrip(
                 }
 
                 items(history, key = { it }, contentType = { "history_chip" }) { term ->
+                    var focused by remember { mutableStateOf(false) }
                     val interactionSource = remember { MutableInteractionSource() }
                     val hovered by interactionSource.collectIsHoveredAsState()
+                    val active = focused || hovered
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(tokens.u * 4f))
-                            .background(if (hovered) colors.primary1 else Color(0xFF111111))
+                            .background(if (active) colors.primary1 else Color(0xFF111111))
                             .hoverable(interactionSource = interactionSource)
+                            .onFocusChanged { focused = it.hasFocus }
+                            .onPreviewKeyEvent { event ->
+                                if (event.type == KeyEventType.KeyDown && event.key == Key.Delete) {
+                                    playClickSound()
+                                    onRequestDelete(term)
+                                    true
+                                } else false
+                            }
                             .navigationClickable { onSelect(term) }
+                            .navigationFocusable()
                             .padding(horizontal = tokens.u * 1.2f, vertical = tokens.u * 0.5f),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.5f)
@@ -1275,16 +1454,18 @@ private fun TouchHistoryStrip(
                         Text(
                             text = IconGlyphs.Update,
                             fontFamily = LocalIconFont.current,
-                            color = Color(0xFFAAAAAA),
+                            color = if (active) Color.White else Color(0xFFAAAAAA),
                             fontSize = fsSp(tokens.fs12),
-                            modifier = Modifier.clickable {
-                                playClickSound()
-                                onRequestDelete(term)
+                            modifier = Modifier.pointerInput(term) {
+                                detectTapGestures {
+                                    playClickSound()
+                                    onRequestDelete(term)
+                                }
                             }
                         )
                         Text(
                             text = term,
-                            color = Color(0xFFAAAAAA),
+                            color = if (active) Color.White else Color(0xFFAAAAAA),
                             fontSize = fsSp(tokens.fs12),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -1295,14 +1476,18 @@ private fun TouchHistoryStrip(
 
                 if (query.isBlank() && hasAnyHistory) {
                     item(key = "__clear_all__", contentType = "history_clear") {
+                        var focused by remember { mutableStateOf(false) }
                         val interactionSource = remember { MutableInteractionSource() }
                         val hovered by interactionSource.collectIsHoveredAsState()
+                        val active = focused || hovered
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(tokens.u * 4f))
-                                .background(if (hovered) Color(0xFF660000) else Color.Transparent)
+                                .background(if (active) Color(0xFF660000) else Color.Transparent)
                                 .hoverable(interactionSource = interactionSource)
+                                .onFocusChanged { focused = it.hasFocus }
                                 .navigationClickable(onClick = onRequestClearAll)
+                                .navigationFocusable()
                                 .padding(horizontal = tokens.u * 1.2f, vertical = tokens.u * 0.5f),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.5f)
@@ -1310,12 +1495,12 @@ private fun TouchHistoryStrip(
                             Text(
                                 text = IconGlyphs.DeleteForever,
                                 fontFamily = LocalIconFont.current,
-                                color = Color(0xFFAAAAAA),
+                                color = if (active) Color.White else Color(0xFFAAAAAA),
                                 fontSize = fsSp(tokens.fs12)
                             )
                             Text(
                                 text = "Clear search history",
-                                color = Color(0xFFAAAAAA),
+                                color = if (active) Color.White else Color(0xFFAAAAAA),
                                 fontSize = fsSp(tokens.fs12)
                             )
                         }

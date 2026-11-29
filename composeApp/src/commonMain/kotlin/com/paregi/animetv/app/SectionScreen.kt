@@ -2,6 +2,7 @@ package com.paregi.animetv.app
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.unit.Dp
 import com.paregi.animetv.core.navigation.Section
 import com.paregi.animetv.domain.*
@@ -52,7 +53,17 @@ internal fun SectionScreen(
     isAdminProfile: Boolean = true,
     onReloadNeeded: () -> Unit = {},
     currentVersionName: String = "",
-    onCheckForUpdate: () -> Unit = {}
+    onCheckForUpdate: () -> Unit = {},
+    isActiveSection: Boolean = true,
+    homeHeroFocusRequester: FocusRequester = remember { FocusRequester() },
+    homeFirstShelfFocusRequester: FocusRequester = remember { FocusRequester() },
+    homeHeaderDownRequestNonce: Int = 0,
+    onNavigateUpFromHomeToHeader: (() -> Unit)? = null,
+    myListFirstShelfFocusRequester: FocusRequester = remember { FocusRequester() },
+    myListHeaderDownRequestNonce: Int = 0,
+    scheduleFirstShelfFocusRequester: FocusRequester = remember { FocusRequester() },
+    scheduleHeaderDownRequestNonce: Int = 0,
+    onNavigateUpToHeader: (() -> Unit)? = onNavigateUpFromHomeToHeader
 ) {
     when (section) {
         Section.Home -> {
@@ -70,7 +81,11 @@ internal fun SectionScreen(
                     onHistorySelected = onHistorySelected,
                     onClearWatchHistory = onClearWatchHistory,
                     onScrollOffsetChange = onScrollOffsetChange,
-                    selectedSource = settings.selectedSource
+                    selectedSource = settings.selectedSource,
+                    isActiveSection = isActiveSection,
+                    firstShelfFocusRequester = homeFirstShelfFocusRequester,
+                    headerDownRequestNonce = homeHeaderDownRequestNonce,
+                    onNavigateUpToHeader = onNavigateUpToHeader
                 )
             } else {
                 HomeScreen(
@@ -85,7 +100,12 @@ internal fun SectionScreen(
                     onScrollOffsetChange = onScrollOffsetChange,
                     onRefreshRequested = onRefreshHome,
                     onAboutFooterClick = onAboutFooterClick,
-                    sourceName = SourceCatalog.find(settings.selectedSource)?.displayName ?: "Gotaku"
+                    sourceName = SourceCatalog.find(settings.selectedSource)?.displayName ?: "Gotaku",
+                    isActiveSection = isActiveSection,
+                    heroFocusRequester = homeHeroFocusRequester,
+                    firstShelfFocusRequester = homeFirstShelfFocusRequester,
+                    headerDownRequestNonce = homeHeaderDownRequestNonce,
+                    onNavigateUpToHeader = onNavigateUpToHeader
                 )
             }
         }
@@ -118,14 +138,22 @@ internal fun SectionScreen(
             onHistorySelected = onHistorySelected,
             onClearWatchHistory = onClearWatchHistory,
             onScrollOffsetChange = onScrollOffsetChange,
-            selectedSource = settings.selectedSource
+            selectedSource = settings.selectedSource,
+            isActiveSection = isActiveSection,
+            firstShelfFocusRequester = myListFirstShelfFocusRequester,
+            headerDownRequestNonce = myListHeaderDownRequestNonce,
+            onNavigateUpToHeader = onNavigateUpToHeader
         )
         Section.Schedule -> ScheduleScreen(
             schedule,
             scheduleLoading,
             settings.largeUi,
             onAnimeSelected,
-            onScrollOffsetChange = onScrollOffsetChange
+            onScrollOffsetChange = onScrollOffsetChange,
+            isActiveSection = isActiveSection,
+            firstShelfFocusRequester = scheduleFirstShelfFocusRequester,
+            headerDownRequestNonce = scheduleHeaderDownRequestNonce,
+            onNavigateUpToHeader = onNavigateUpToHeader
         )
         Section.Settings -> SettingsScreen(
             settings,

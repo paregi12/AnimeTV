@@ -179,15 +179,16 @@ private fun SearchRemotePadKey(
             .clip(RoundedCornerShape(tokens.vw * 0.4f))
             .background(bgColor)
             .hoverable(interactionSource = interactionSource)
-            .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
             .onFocusChanged {
-                if (it.isFocused && !focused && !muted) playClickSound()
-                focused = it.isFocused
+                val active = it.hasFocus
+                if (active && !focused && !muted) playClickSound()
+                focused = active
             }
             .clickable {
                 if (!muted || playSoundOnClickEvenIfMuted) playClickSound()
                 onClick()
             }
+            .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
             .focusable(),
         contentAlignment = Alignment.Center
     ) {

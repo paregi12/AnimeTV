@@ -233,9 +233,9 @@ private fun SettingsRowFrame(
             .graphicsLayer { alpha = if (enabled) 1f else 0.3f }
             .background(rowBackground)
             .hoverable(interactionSource = interactionSource, enabled = enabled)
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged { focused = it.hasFocus }
             .navigationClickable(enabled = enabled, onClick = onClick)
-            .navigationFocusable()
+            .navigationFocusable(enabled = enabled)
             .padding(
                 start = tokens.u * 2f,
                 end = if (trailingContent != null) tokens.u * 1f else tokens.u * 5f,

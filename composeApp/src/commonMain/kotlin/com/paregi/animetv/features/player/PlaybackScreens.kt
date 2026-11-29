@@ -25,6 +25,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -74,12 +75,14 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
@@ -374,7 +377,7 @@ internal fun PlaybackScreen(
                 metadataFormat = animeFormat,
                 metadataQuality = animeQuality,
                 metadataRating = animeRating,
-                settingsOverlayOpen = settingsOverlayOpen
+                settingsOverlayOpen = settingsOverlayOpen || activeDialog != null || subtitleStyleDialogOpen
             )
 
             if (showBackHint) {
@@ -864,9 +867,9 @@ internal fun PlaybackOsdContent(
         lastInteractionTick += 1L
     }
 
-    // Pause auto-hide on pause, loading, or error so OSD stays responsive.
-    LaunchedEffect(osdVisible, isPlaying, isLoading, hasError, lastInteractionTick) {
-        if (osdVisible && isPlaying && !isLoading && !hasError) {
+    // Pause auto-hide on pause, loading, error, or open overlays/dialogs so OSD stays responsive.
+    LaunchedEffect(osdVisible, isPlaying, isLoading, hasError, settingsOverlayOpen, lastInteractionTick) {
+        if (osdVisible && isPlaying && !isLoading && !hasError && !settingsOverlayOpen) {
             delay(2_500L)
             osdVisible = false
         }
@@ -955,6 +958,18 @@ internal fun PlaybackOsdContent(
             onImmediateSeek(((range.endSeconds + 1.0) * 1000.0).toLong())
         }
     }
+
+    var skipPillTimedOut by remember { mutableStateOf(false) }
+    LaunchedEffect(activeSkip, osdVisible, tokens.isTouch, tokens.tim5s) {
+        if (!osdVisible && activeSkip != null && !tokens.isTouch) {
+            skipPillTimedOut = false
+            delay(if (tokens.tim5s == 0) 3_200L else 4_000L)
+            skipPillTimedOut = true
+        } else {
+            skipPillTimedOut = false
+        }
+    }
+    val currentSkipPillTimedOut by rememberUpdatedState(skipPillTimedOut)
 
     // Track accumulated gesture seek position via fresh state refs so pointerInput never sees stale times.
     val currentSeekSeconds by rememberUpdatedState(seekSeconds)
@@ -1138,7 +1153,7 @@ internal fun PlaybackOsdContent(
                     Key.DirectionCenter, Key.Enter -> {
                         if (!currentOsdVisible) {
                             val skip = activeSkip
-                            if (skip != null) {
+                            if (skip != null && !currentSkipPillTimedOut) {
                                 playClickSound()
                                 onImmediateSeek(((skip.endSeconds + 1.0) * 1000.0).toLong())
                             } else if (!hasError) {
@@ -1877,7 +1892,7 @@ internal fun PlaybackOsdContent(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalComposeUiApi::class)
 @Composable
 private fun PlaybackMetaLayer(
     visible: Boolean,
@@ -2084,11 +2099,18 @@ private fun PlaybackMetaLayer(
                                 Modifier.horizontalEdgeFadeMask(fadeLeft = genresFadeLeft, fadeRight = true)
                             } else Modifier
                         )
+                        .focusGroup()
+                        .focusProperties {
+                            onEnter = { if (!genresRowActive) cancelFocusChange() }
+                            onExit = { if (genresRowActive) cancelFocusChange() }
+                        }
                         .onPreviewKeyEvent { ev ->
                             if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                             when (ev.key) {
                                 Key.DirectionUp -> onMoveZone(-1)
                                 Key.DirectionDown -> onMoveZone(1)
+                                Key.DirectionLeft -> safeGenresSel == 0
+                                Key.DirectionRight -> safeGenresSel == genreItems.lastIndex
                                 else -> false
                             }
                         }
@@ -2099,7 +2121,8 @@ private fun PlaybackMetaLayer(
                             label = item.label,
                             rowActive = genresRowActive,
                             selected = idx == safeGenresSel,
-                            focusEnabled = visible,
+                            focusEnabled = genresRowActive,
+                            clickEnabled = visible,
                             shadowsDisabled = shadowsDisabled,
                             textShadowDisabled = textShadowDisabled,
                             tokens = tokens,
@@ -2292,11 +2315,18 @@ private fun PlaybackMetaLayer(
                         Modifier.horizontalEdgeFadeMask(fadeLeft = settingsFadeLeft, fadeRight = true)
                     } else Modifier
                 )
+                .focusGroup()
+                .focusProperties {
+                    onEnter = { if (!settingsRowActive) cancelFocusChange() }
+                    onExit = { if (settingsRowActive) cancelFocusChange() }
+                }
                 .onPreviewKeyEvent { ev ->
                     if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when (ev.key) {
                         Key.DirectionUp -> onMoveZone(-1)
                         Key.DirectionDown -> onMoveZone(1)
+                        Key.DirectionLeft -> safeSettingsSel == 0
+                        Key.DirectionRight -> safeSettingsSel == settingsChips.lastIndex
                         else -> false
                     }
                 }
@@ -2307,7 +2337,8 @@ private fun PlaybackMetaLayer(
                     label = item.label,
                     rowActive = settingsRowActive,
                     selected = idx == safeSettingsSel,
-                    focusEnabled = visible,
+                    focusEnabled = settingsRowActive,
+                    clickEnabled = visible,
                     shadowsDisabled = shadowsDisabled,
                     textShadowDisabled = textShadowDisabled,
                     tokens = tokens,
@@ -2342,6 +2373,7 @@ private fun PbMenuChip(
     rowActive: Boolean,
     selected: Boolean,
     focusEnabled: Boolean,
+    clickEnabled: Boolean = focusEnabled,
     shadowsDisabled: Boolean,
     textShadowDisabled: Boolean,
     tokens: AnimeTvTokens,
@@ -2374,10 +2406,13 @@ private fun PbMenuChip(
             .background(bgColor)
             .hoverable(interactionSource)
             .onFocusChanged {
-                focused = it.isFocused
-                if (it.isFocused) onFocused()
+                val active = it.hasFocus
+                focused = active
+                if (active) onFocused()
             }
-            .navigationClickable(enabled = focusEnabled, onClick = onClick)
+            .focusProperties { canFocus = focusEnabled }
+            .navigationClickable(enabled = clickEnabled, onClick = onClick)
+            .focusProperties { canFocus = focusEnabled }
             .navigationFocusable(enabled = focusEnabled)
             .padding(horizontal = tokens.u * 0.8f, vertical = tokens.u * 0.2f),
         verticalAlignment = Alignment.CenterVertically,
@@ -2905,6 +2940,7 @@ private fun PlaybackTracksSection(
                 Row(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
+                        .focusProperties { canFocus = false }
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -3048,7 +3084,7 @@ private fun PlaybackTracksSection(
                     .padding(top = (trackTopBase - outlineWidth).coerceAtLeast(0.dp))
                     .focusRequester(tracksFocusRequester)
                     .onFocusChanged {
-                        if (it.isFocused) onActivate()
+                        if (it.hasFocus) onActivate()
                     }
                     .onPreviewKeyEvent { ev ->
                         if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -3070,7 +3106,7 @@ private fun PlaybackTracksSection(
                             else -> false
                         }
                     }
-                    .navigationFocusable(enabled = focusEnabled)
+                    .navigationFocusable(enabled = active && focusEnabled)
                     .then(
                         if (!shadowsDisabled) {
                             if (active) Modifier.shadow(tokens.vw * 0.56f, outlineShape, clip = false)
@@ -3130,6 +3166,7 @@ private fun PlaybackTracksSection(
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun PlaybackEpisodesSection(
     osdVisible: Boolean,
@@ -3168,25 +3205,44 @@ private fun PlaybackEpisodesSection(
 
     val listState = rememberLazyListState()
     val selectedInPageIdx = pageEpisodes.indexOfFirst { it.id == selectedEpisodeId }
-    val initialFocusTileIdx = (episodePageFocusTarget ?: if (selectedInPageIdx >= 0) selectedInPageIdx else 0)
+    var lastFocusedTileIdx by remember(safePage, selectedEpisodeId) {
+        mutableIntStateOf(
+            (if (selectedInPageIdx >= 0) selectedInPageIdx else 0)
+                .coerceIn(0, pageEpisodes.lastIndex.coerceAtLeast(0))
+        )
+    }
+    val activeFocusTileIdx = (episodePageFocusTarget ?: lastFocusedTileIdx)
         .coerceIn(0, pageEpisodes.lastIndex.coerceAtLeast(0))
 
-    LaunchedEffect(safePage, selectedEpisodeId, episodePageFocusTarget, active, focusEnabled) {
-        val target = initialFocusTileIdx
-        if (target in pageEpisodes.indices) {
-            listState.scrollToItem(target)
+    LaunchedEffect(safePage, selectedEpisodeId) {
+        if (episodePageFocusTarget == null && lastFocusedTileIdx in pageEpisodes.indices) {
+            listState.scrollToItem(lastFocusedTileIdx)
         }
-        if (episodePageFocusTarget != null && active && focusEnabled && pageEpisodes.isNotEmpty()) {
+    }
+
+    LaunchedEffect(episodePageFocusTarget, safePage, active, focusEnabled) {
+        val jumpTarget = episodePageFocusTarget ?: return@LaunchedEffect
+        if (active && focusEnabled && pageEpisodes.isNotEmpty()) {
+            val target = jumpTarget.coerceIn(0, pageEpisodes.lastIndex)
+            lastFocusedTileIdx = target
+            listState.scrollToItem(target)
             yield()
             runCatching { focusRequester.requestFocus() }
             onEpisodePageFocusHandled()
         }
     }
 
+    LaunchedEffect(active, focusEnabled) {
+        if (active && focusEnabled && episodePageFocusTarget == null && lastFocusedTileIdx in pageEpisodes.indices) {
+            val visible = listState.layoutInfo.visibleItemsInfo.any { it.index == lastFocusedTileIdx }
+            if (!visible) {
+                listState.scrollToItem(lastFocusedTileIdx)
+            }
+        }
+    }
+
     LaunchedEffect(shelfJumpTarget, pageEpisodes.size, active, focusEnabled) {
         if (active && focusEnabled && shelfJumpTarget?.first == PlaybackMenuZone.EPISODES && pageEpisodes.isNotEmpty()) {
-            val target = if (shelfJumpTarget.second) pageEpisodes.lastIndex else 0
-            listState.scrollToItem(target)
             onEpisodePageChange(safePage, shelfJumpTarget.second)
             onShelfJumpHandled()
         }
@@ -3280,6 +3336,11 @@ private fun PlaybackEpisodesSection(
                         Modifier.horizontalEdgeFadeMask(fadeLeft = fadeLeft, fadeRight = true)
                     } else Modifier
                 )
+                .focusGroup()
+                .focusProperties {
+                    onEnter = { if (!active) cancelFocusChange() }
+                    onExit = { if (active) cancelFocusChange() }
+                }
                 .onPreviewKeyEvent { ev ->
                     if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when (ev.key) {
@@ -3317,29 +3378,39 @@ private fun PlaybackEpisodesSection(
                                 } else Modifier
                             )
                             .hoverable(interactionSource)
-                            .then(if (idx == initialFocusTileIdx) Modifier.focusRequester(focusRequester) else Modifier)
                             .onFocusChanged {
-                                focused = it.isFocused
-                                if (it.isFocused) onActivate()
+                                val isNowFocused = it.hasFocus
+                                focused = isNowFocused
+                                if (isNowFocused) {
+                                    lastFocusedTileIdx = idx
+                                    onActivate()
+                                }
                             }
                             .onPreviewKeyEvent { ev ->
-                                if (ev.type != KeyEventType.KeyDown || !hasPaging) return@onPreviewKeyEvent false
+                                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                                 when {
-                                    ev.key == Key.DirectionLeft && idx == 0 && safePage > 0 -> {
-                                        onEpisodePageChange(safePage - 1, true)
+                                    ev.key == Key.DirectionLeft && idx == 0 -> {
+                                        if (hasPaging && safePage > 0) {
+                                            onEpisodePageChange(safePage - 1, true)
+                                        }
                                         true
                                     }
-                                    ev.key == Key.DirectionRight && idx == pageEpisodes.lastIndex && safePage < totalPages - 1 -> {
-                                        onEpisodePageChange(safePage + 1, false)
+                                    ev.key == Key.DirectionRight && idx == pageEpisodes.lastIndex -> {
+                                        if (hasPaging && safePage < totalPages - 1) {
+                                            onEpisodePageChange(safePage + 1, false)
+                                        }
                                         true
                                     }
                                     else -> false
                                 }
                             }
+                            .focusProperties { canFocus = active && focusEnabled }
                             .navigationClickable(enabled = focusEnabled) {
                                 onEpisodeSelected(ep)
                             }
-                            .navigationFocusable(enabled = focusEnabled),
+                            .then(if (idx == activeFocusTileIdx) Modifier.focusRequester(focusRequester) else Modifier)
+                            .focusProperties { canFocus = active && focusEnabled }
+                            .navigationFocusable(enabled = active && focusEnabled),
                         contentAlignment = Alignment.Center
                     ) {
                         val thumbModel = remember(ep.imageUrl, imageCdn, epThumbW, epThumbH, platformContext) {
@@ -3452,6 +3523,7 @@ private fun PlaybackEpisodesSection(
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun PlaybackPosterShelf(
     title: String,
@@ -3499,6 +3571,15 @@ private fun PlaybackPosterShelf(
         }
     }
 
+    LaunchedEffect(active, focusEnabled) {
+        if (active && focusEnabled && shelfJumpTarget?.first != zone && safeSelectedIdx in animes.indices) {
+            val visible = listState.layoutInfo.visibleItemsInfo.any { it.index == safeSelectedIdx }
+            if (!visible) {
+                listState.scrollToItem(safeSelectedIdx)
+            }
+        }
+    }
+
     val fadeLeft by remember(listState) {
         derivedStateOf {
             listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
@@ -3534,44 +3615,45 @@ private fun PlaybackPosterShelf(
                         Modifier.horizontalEdgeFadeMask(fadeLeft = fadeLeft, fadeRight = true)
                     } else Modifier
                 )
+                .focusGroup()
+                .focusProperties {
+                    onEnter = { if (!active) cancelFocusChange() }
+                    onExit = { if (active) cancelFocusChange() }
+                }
                 .onPreviewKeyEvent { ev ->
                     if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when (ev.key) {
                         Key.DirectionUp -> onMoveZone(-1)
                         Key.DirectionDown -> onMoveZone(1)
+                        Key.DirectionLeft -> safeSelectedIdx == 0
+                        Key.DirectionRight -> safeSelectedIdx == animes.lastIndex
                         else -> false
                     }
                 }
         ) {
             itemsIndexed(animes, key = { idx, anime -> "${anime.id}_$idx" }) { idx, anime ->
-                Box(
-                    modifier = Modifier
-                        .then(if (idx == safeSelectedIdx) Modifier.focusRequester(focusRequester) else Modifier)
-                        .onFocusChanged {
-                            if (it.isFocused) {
-                                selectedIdx = idx
-                                onActivate()
-                            }
+                FocusCard(
+                    anime = anime,
+                    cardWidth = dims.cardWidth,
+                    cardHeight = dims.cardHeight,
+                    posterWidth = dims.posterWidth,
+                    posterHeight = dims.posterHeight,
+                    cardTitleSize = dims.titleSize,
+                    cardTitleLineHeight = dims.titleLineHeight,
+                    showBottomBadges = false,
+                    showPlayingRibbon = !playingAnimeId.isNullOrBlank() && anime.id == playingAnimeId,
+                    firstItemFocusRequester = if (idx == safeSelectedIdx) focusRequester else null,
+                    onFocused = {
+                        selectedIdx = idx
+                        onActivate()
+                    },
+                    onClick = {
+                        if (focusEnabled) {
+                            selectedIdx = idx
+                            onAnimeSelected(anime)
                         }
-                ) {
-                    FocusCard(
-                        anime = anime,
-                        cardWidth = dims.cardWidth,
-                        cardHeight = dims.cardHeight,
-                        posterWidth = dims.posterWidth,
-                        posterHeight = dims.posterHeight,
-                        cardTitleSize = dims.titleSize,
-                        cardTitleLineHeight = dims.titleLineHeight,
-                        showBottomBadges = false,
-                        showPlayingRibbon = !playingAnimeId.isNullOrBlank() && anime.id == playingAnimeId,
-                        onClick = {
-                            if (focusEnabled) {
-                                selectedIdx = idx
-                                onAnimeSelected(anime)
-                            }
-                        }
-                    )
-                }
+                    }
+                )
             }
         }
     }
@@ -3603,6 +3685,7 @@ private fun PlaybackTouchCircleButton(
             .clip(CircleShape)
             .background(bgColor)
             .hoverable(interactionSource)
+            .focusProperties { canFocus = false }
             .clickable(interactionSource = interactionSource, indication = null) {
                 playClickSound()
                 onClick()
@@ -3737,9 +3820,11 @@ private fun PlaybackSkipEventPill(
 ) {
     val pillAlphaAnim = remember(skipRange) { Animatable(1f) }
     val rippleAnim = remember(skipRange, autoSkip) { Animatable(0f) }
+    var focused by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
     val hovered by interactionSource.collectIsHoveredAsState()
     val isHoveredState = rememberUpdatedState(hovered)
+    val isFocusedState = rememberUpdatedState(focused)
 
     LaunchedEffect(skipRange, tokens.isTouch, tokens.tim5s) {
         pillAlphaAnim.snapTo(1f)
@@ -3766,9 +3851,14 @@ private fun PlaybackSkipEventPill(
     }
 
     val interactive by remember(tokens.isTouch) {
-        derivedStateOf { hovered || tokens.isTouch || pillAlphaAnim.value > 0.02f }
+        derivedStateOf { hovered || focused || tokens.isTouch || pillAlphaAnim.value > 0.02f }
     }
-    val pillBg = if (hovered) Color(200, 200, 200).copy(alpha = 0.7f) else Color.White.copy(alpha = 0.4f)
+    val pillBg = when {
+        focused -> colors.primary1
+        hovered -> Color(200, 200, 200).copy(alpha = 0.7f)
+        else -> Color.White.copy(alpha = 0.4f)
+    }
+    val borderColor = if (focused) colors.accent1 else Color.White
     val shape = remember(tokens.vw) { RoundedCornerShape(tokens.vw * 0.3f) }
     val shadow = remember(textShadowDisabled) {
         if (!textShadowDisabled) Shadow(Color.Black, Offset(1f, 1f), 4f) else null
@@ -3778,12 +3868,13 @@ private fun PlaybackSkipEventPill(
 
     Box(
         modifier = modifier
-            .graphicsLayer { alpha = if (isHoveredState.value) 1f else pillAlphaAnim.value }
+            .graphicsLayer { alpha = if (isHoveredState.value || isFocusedState.value) 1f else pillAlphaAnim.value }
             .then(if (!shadowsDisabled) Modifier.shadow(tokens.vw * 0.3f, shape, clip = false) else Modifier)
             .clip(shape)
             .background(pillBg)
-            .border((tokens.vw * 0.05f).coerceAtLeast(0.5.dp), Color.White, shape)
+            .border((tokens.vw * 0.05f).coerceAtLeast(0.5.dp), borderColor, shape)
             .hoverable(interactionSource)
+            .onFocusChanged { focused = it.hasFocus }
             .navigationClickable(enabled = interactive, onClick = onSkip)
             .navigationFocusable(enabled = interactive)
     ) {
@@ -3985,7 +4076,7 @@ internal fun PlaybackErrorScreen(
                 metadataFormat = metadataFormat,
                 metadataQuality = metadataQuality,
                 metadataRating = metadataRating,
-                settingsOverlayOpen = settingsOverlayOpen
+                settingsOverlayOpen = settingsOverlayOpen || activeDialog != null
             )
 
             PlaybackQuickOptionDialogs(

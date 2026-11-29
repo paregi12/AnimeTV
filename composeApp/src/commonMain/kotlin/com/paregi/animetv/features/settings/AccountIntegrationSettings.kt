@@ -3,6 +3,7 @@ package com.paregi.animetv.features.settings
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -44,6 +45,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -400,12 +402,19 @@ private fun MalInputField(
     accentColor: Color
 ) {
     val tokens = LocalAnimeTvTokens.current
+    val playClickSound = LocalNavigationSound.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(tokens.u * 0.4f)
+    val borderWidth = (tokens.u * 0.12f).coerceAtLeast(1.dp)
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = tokens.u * 1f, vertical = tokens.u * 0.6f)
-            .clip(RoundedCornerShape(tokens.u * 0.4f))
-            .background(Color(0xFF111111))
+            .clip(shape)
+            .background(if (focused) Color(0xFF1A1A1A) else Color(0xFF111111))
+            .border(borderWidth, if (focused) accentColor else Color.Transparent, shape)
             .padding(tokens.u * 0.6f),
         contentAlignment = Alignment.Center
     ) {
@@ -444,6 +453,23 @@ private fun MalInputField(
             modifier = Modifier
                 .fillMaxWidth()
                 .focusRequester(focusRequester)
+                .onFocusChanged { focused = it.hasFocus }
+                .onPreviewKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when (event.key) {
+                        Key.Enter, Key.NumPadEnter -> {
+                            playClickSound()
+                            onImeAction()
+                            true
+                        }
+                        Key.DirectionCenter -> {
+                            playClickSound()
+                            keyboardController?.show()
+                            true
+                        }
+                        else -> false
+                    }
+                }
         )
     }
 }
@@ -474,9 +500,9 @@ private fun MalDialogButton(
             .clip(RoundedCornerShape(tokens.u * 0.6f))
             .background(bgColor)
             .hoverable(interactionSource = interactionSource, enabled = enabled)
-            .focusRequester(focusRequester)
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged { focused = it.hasFocus }
             .navigationClickable(enabled = enabled, onClick = onClick)
+            .focusRequester(focusRequester)
             .navigationFocusable(enabled = enabled)
             .padding(tokens.u * 0.6f),
         contentAlignment = Alignment.Center

@@ -16,8 +16,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -45,11 +44,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
@@ -133,6 +137,7 @@ import com.paregi.animetv.domain.allowedForRating
 import com.paregi.animetv.domain.filteredForRating
 import com.paregi.animetv.features.details.DetailsScreen
 import com.paregi.animetv.features.home.HomeLayoutDialog
+import com.paregi.animetv.features.home.firstFocusableShelfIndex
 import com.paregi.animetv.features.mylist.MyListLayoutDialog
 import com.paregi.animetv.features.player.PlaybackErrorScreen
 import com.paregi.animetv.features.player.PlaybackLoadingScreen
@@ -147,6 +152,7 @@ import com.paregi.animetv.features.settings.SourceMirrorBenchmarkDialog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 
 @Composable
 fun AnimeTvApp(
@@ -1509,6 +1515,119 @@ fun AnimeTvApp(
                                 }
 
                                 val tvLayout = platformIsTelevision()
+                                val headerFocusRequester = remember { FocusRequester() }
+                                val homeHeroFocusRequester = remember { FocusRequester() }
+                                val homeFirstShelfFocusRequester = remember { FocusRequester() }
+                                var homeHeaderDownNonce by remember { mutableIntStateOf(0) }
+                                val myListFirstShelfFocusRequester = remember { FocusRequester() }
+                                var myListHeaderDownNonce by remember { mutableIntStateOf(0) }
+                                val scheduleFirstShelfFocusRequester = remember { FocusRequester() }
+                                var scheduleHeaderDownNonce by remember { mutableIntStateOf(0) }
+                                var headerFocusNonce by remember { mutableIntStateOf(0) }
+                                var lastHeaderSection by remember(activeProfile?.prefix, profileActivation) {
+                                    mutableStateOf<Section?>(null)
+                                }
+                                var headerHasFocus by remember { mutableStateOf(false) }
+                                var contentHasFocus by remember { mutableStateOf(false) }
+                                val currentShellHasFocus by rememberUpdatedState(headerHasFocus || contentHasFocus)
+                                var wasSidebarOpen by remember { mutableStateOf(false) }
+                                var pendingSidebarReturnFocus by remember { mutableStateOf(false) }
+                                var wasInWindowOverlay by remember { mutableStateOf(false) }
+                                var wasHeaderDialog by remember { mutableStateOf(false) }
+                                var wasAnyOverlay by remember { mutableStateOf(false) }
+
+                                val modalBlockingBackground = selectedAnime != null ||
+                                    settingsOpen ||
+                                    sidebarOpen ||
+                                    selectedEpisode != null ||
+                                    profileChooserOpen ||
+                                    profileOptionsOpen ||
+                                    navActionMenuSection != null ||
+                                    homeLayoutDialogOpen ||
+                                    myListLayoutDialogOpen ||
+                                    benchmarkSourceIndex != null ||
+                                    clearHistoryStage > 0 ||
+                                    trackingPrompt != null ||
+                                    playerTrackingDialogOpen ||
+                                    removeTrackingConfirm != null ||
+                                    pendingAppUpdate != null ||
+                                    closePlaybackConfirmation ||
+                                    exitConfirmation
+                                val inWindowOverlayActive = settingsOpen ||
+                                    sidebarOpen ||
+                                    selectedAnime != null ||
+                                    selectedEpisode != null ||
+                                    section == Section.Search
+                                val headerDialogActive = profileChooserOpen ||
+                                    navActionMenuSection != null ||
+                                    homeLayoutDialogOpen ||
+                                    myListLayoutDialogOpen
+                                val anyOverlayActive = modalBlockingBackground || section == Section.Search
+
+                                fun requestHeaderFocus() {
+                                    if (scrolledSections[mainSection] != true &&
+                                        !modalBlockingBackground &&
+                                        section != Section.Search &&
+                                        runCatching { headerFocusRequester.requestFocus() }.getOrDefault(false)
+                                    ) {
+                                        return
+                                    }
+                                    scrolledSections[mainSection] = false
+                                    headerFocusNonce += 1
+                                }
+
+                                LaunchedEffect(headerFocusNonce) {
+                                    if (headerFocusNonce > 0 && !portraitLayout && !modalBlockingBackground && section != Section.Search) {
+                                        scrolledSections[mainSection] = false
+                                        yield()
+                                        withFrameNanos {}
+                                        runCatching { headerFocusRequester.requestFocus() }
+                                    }
+                                }
+
+                                LaunchedEffect(
+                                    anyOverlayActive,
+                                    sidebarOpen,
+                                    profileOptionsOpen,
+                                    benchmarkSourceIndex,
+                                    activeProfile?.prefix,
+                                    profileActivation,
+                                    portraitLayout,
+                                    tokens.isTouch
+                                ) {
+                                    if (wasSidebarOpen && !sidebarOpen && (profileOptionsOpen || benchmarkSourceIndex != null)) {
+                                        pendingSidebarReturnFocus = true
+                                    }
+                                    val shouldRestoreImmediate = wasInWindowOverlay || wasHeaderDialog || pendingSidebarReturnFocus
+                                    val shouldRestoreOnFallback = wasAnyOverlay && !shouldRestoreImmediate
+
+                                    wasSidebarOpen = sidebarOpen
+                                    wasInWindowOverlay = inWindowOverlayActive
+                                    wasHeaderDialog = headerDialogActive
+                                    wasAnyOverlay = anyOverlayActive
+
+                                    if (!portraitLayout && !tokens.isTouch && !anyOverlayActive) {
+                                        if (shouldRestoreImmediate) {
+                                            pendingSidebarReturnFocus = false
+                                            yield()
+                                            withFrameNanos {}
+                                            if (!modalBlockingBackground && section != Section.Search && !currentShellHasFocus) {
+                                                requestHeaderFocus()
+                                            }
+                                        } else if (shouldRestoreOnFallback) {
+                                            delay(150)
+                                            if (!modalBlockingBackground && section != Section.Search && !currentShellHasFocus) {
+                                                requestHeaderFocus()
+                                            }
+                                        } else if (!currentShellHasFocus) {
+                                            yield()
+                                            withFrameNanos {}
+                                            if (!modalBlockingBackground && section != Section.Search && !currentShellHasFocus) {
+                                                requestHeaderFocus()
+                                            }
+                                        }
+                                    }
+                                }
                                 val scrollThreshold = tokens.u * 5f
                                 val currentScrollThreshold by rememberUpdatedState(scrollThreshold)
                                 val activeEpisode = selectedEpisode
@@ -2011,131 +2130,156 @@ fun AnimeTvApp(
                                                 PlaybackLoadingScreen()
                                             }
                                         } else {
-                                            AnimatedContent(
-                                                targetState = mainSection,
-                                                transitionSpec = {
-                                                    if (tokens.tim3s == 0) {
-                                                        EnterTransition.None togetherWith ExitTransition.None
-                                                    } else if (tokens.portrait) {
-                                                        val enter = fadeIn(
-                                                            tween(durationMillis = tokens.tim3s, easing = tokens.easing)
-                                                        ) + scaleIn(
-                                                            initialScale = 0.7f,
-                                                            animationSpec = tween(
-                                                                durationMillis = tokens.tim3s,
-                                                                easing = tokens.easing
-                                                            )
-                                                        ) + slideInVertically(
-                                                            tween(durationMillis = tokens.tim3s, easing = tokens.easing)
-                                                        ) { fullHeight -> (fullHeight * 0.02f).toInt() }
-                                                        val exit = fadeOut(
-                                                            tween(durationMillis = tokens.tim3s, easing = tokens.easing)
-                                                        ) + scaleOut(
-                                                            targetScale = 0.7f,
-                                                            animationSpec = tween(
-                                                                durationMillis = tokens.tim3s,
-                                                                easing = tokens.easing
-                                                            )
-                                                        ) + slideOutVertically(
-                                                            tween(durationMillis = tokens.tim3s, easing = tokens.easing)
-                                                        ) { fullHeight -> (fullHeight * 0.02f).toInt() }
-                                                        enter togetherWith exit
-                                                    } else {
-                                                        val enter = fadeIn(
-                                                            tween(durationMillis = tokens.tim3s, easing = tokens.easing)
-                                                        ) + slideInHorizontally(
-                                                            tween(durationMillis = tokens.tim3s, easing = tokens.easing)
-                                                        ) { fullWidth ->
-                                                            if (targetState == Section.MyList) {
-                                                                (fullWidth * 0.05f).toInt()
-                                                            } else {
-                                                                (-fullWidth * 0.10f).toInt()
-                                                            }
-                                                        }
-                                                        val exit = fadeOut(
-                                                            tween(durationMillis = tokens.tim3s, easing = tokens.easing)
-                                                        ) + slideOutHorizontally(
-                                                            tween(durationMillis = tokens.tim3s, easing = tokens.easing)
-                                                        ) { fullWidth ->
-                                                            if (initialState == Section.MyList) {
-                                                                (fullWidth * 0.05f).toInt()
-                                                            } else {
-                                                                (-fullWidth * 0.10f).toInt()
-                                                            }
-                                                        }
-                                                        enter togetherWith exit
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .focusProperties {
+                                                        canFocus = !modalBlockingBackground && section != Section.Search
                                                     }
-                                                },
-                                                label = "section-transition"
-                                            ) { targetSection ->
-                                                SectionScreen(
-                                                    section = targetSection,
-                                                    tvLayout = tvLayout,
-                                                    settings = appSettings,
-                                                    profileRating = profileRating,
-                                                    profileActivation = profileActivation,
-                                                    myListLayout = myListLayout,
-                                                    onMyListLayoutChange = ::saveMyListLayout,
-                                                    homeLayout = homeLayout,
-                                                    searchQuery = searchQuery,
-                                                    onSearchQueryChange = remember { { searchQuery = it } },
-                                                    onBackToHome = remember { { section = mainSection } },
-                                                    onVoiceSearchResult = remember { { openVoiceSearchResult(it) } },
-                                                    onSettingsChange = onSettingsChange,
-                                                    homeFeed = homeWithHistory,
-                                                    homeLoading = homeLoading,
-                                                    watchlist = visibleWatchlist,
-                                                    watchHistory = visibleHistory,
-                                                    schedule = visibleSchedule,
-                                                    scheduleLoading = scheduleLoading,
-                                                    onRemoveFromWatchlist = remember {
-                                                        { anime ->
-                                                            coroutineScope.launch {
-                                                                libraryRepository.removeFromWatchlist(anime.id, anime.sourceIndex)
-                                                                watchlist = libraryRepository.loadWatchlist()
+                                                    .onFocusChanged { contentHasFocus = it.hasFocus }
+                                            ) {
+                                                AnimatedContent(
+                                                    targetState = mainSection,
+                                                    transitionSpec = {
+                                                        if (tokens.tim3s == 0) {
+                                                            EnterTransition.None togetherWith ExitTransition.None
+                                                        } else if (tokens.portrait) {
+                                                            val enter = fadeIn(
+                                                                tween(durationMillis = tokens.tim3s, easing = tokens.easing)
+                                                            ) + scaleIn(
+                                                                initialScale = 0.7f,
+                                                                animationSpec = tween(
+                                                                    durationMillis = tokens.tim3s,
+                                                                    easing = tokens.easing
+                                                                )
+                                                            ) + slideInVertically(
+                                                                tween(durationMillis = tokens.tim3s, easing = tokens.easing)
+                                                            ) { fullHeight -> (fullHeight * 0.02f).toInt() }
+                                                            val exit = fadeOut(
+                                                                tween(durationMillis = tokens.tim3s, easing = tokens.easing)
+                                                            ) + scaleOut(
+                                                                targetScale = 0.7f,
+                                                                animationSpec = tween(
+                                                                    durationMillis = tokens.tim3s,
+                                                                    easing = tokens.easing
+                                                                )
+                                                            ) + slideOutVertically(
+                                                                tween(durationMillis = tokens.tim3s, easing = tokens.easing)
+                                                            ) { fullHeight -> (fullHeight * 0.02f).toInt() }
+                                                            enter togetherWith exit
+                                                        } else {
+                                                            val enter = fadeIn(
+                                                                tween(durationMillis = tokens.tim3s, easing = tokens.easing)
+                                                            ) + slideInHorizontally(
+                                                                tween(durationMillis = tokens.tim3s, easing = tokens.easing)
+                                                            ) { fullWidth ->
+                                                                if (targetState == Section.MyList) {
+                                                                    (fullWidth * 0.05f).toInt()
+                                                                } else {
+                                                                    (-fullWidth * 0.10f).toInt()
+                                                                }
                                                             }
-                                                        }
-                                                    },
-                                                    onClearWatchHistory = remember { { clearHistoryStage = 1 } },
-                                                    accountRepository = accountRepository,
-                                                    settingsRepository = settingsRepository,
-                                                    settingsReady = settingsReady,
-                                                    debugLogRepository = debugLogRepository,
-                                                    searchHistoryRepository = searchHistoryRepository,
-                                                    accountState = accountState,
-                                                    onAccountStateChange = remember { { accountState = it } },
-                                                    repository = animeRepository,
-                                                    onAnimeSelected = remember { { openAnime(it, null) } },
-                                                    onHistorySelected = remember {
-                                                        { progress ->
-                                                            progress.anime?.let { openAnime(it, null) }
-                                                        }
-                                                    },
-                                                    onContinueWatching = remember {
-                                                        { anime -> openAnime(anime, null) }
-                                                    },
-                                                    onScrollOffsetChange = remember(targetSection) {
-                                                        { offset ->
-                                                            val isScrolled = offset > currentScrollThreshold
-                                                            if (scrolledSections[targetSection] != isScrolled) {
-                                                                scrolledSections[targetSection] = isScrolled
+                                                            val exit = fadeOut(
+                                                                tween(durationMillis = tokens.tim3s, easing = tokens.easing)
+                                                            ) + slideOutHorizontally(
+                                                                tween(durationMillis = tokens.tim3s, easing = tokens.easing)
+                                                            ) { fullWidth ->
+                                                                if (initialState == Section.MyList) {
+                                                                    (fullWidth * 0.05f).toInt()
+                                                                } else {
+                                                                    (-fullWidth * 0.10f).toInt()
+                                                                }
                                                             }
+                                                            enter togetherWith exit
                                                         }
                                                     },
-                                                    onRefreshHome = remember { { refreshHome() } },
-                                                    onAboutFooterClick = remember {
-                                                        {
-                                                            settingsReloadPending = false
-                                                            settingsOpen = true
-                                                        }
-                                                    },
-                                                    isAdminProfile = activeProfile?.prefix.isNullOrEmpty(),
-                                                    onReloadNeeded = remember { { settingsReloadPending = true } },
-                                                    currentVersionName = remember(appUpdateRepository) {
-                                                        appUpdateRepository.currentVersionName()
-                                                    },
-                                                    onCheckForUpdate = ::checkForAppUpdates
-                                                )
+                                                    label = "section-transition"
+                                                ) { targetSection ->
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .focusProperties { canFocus = targetSection == mainSection }
+                                                    ) {
+                                                        SectionScreen(
+                                                            section = targetSection,
+                                                            tvLayout = tvLayout,
+                                                            settings = appSettings,
+                                                            profileRating = profileRating,
+                                                            profileActivation = profileActivation,
+                                                            myListLayout = myListLayout,
+                                                            onMyListLayoutChange = ::saveMyListLayout,
+                                                            homeLayout = homeLayout,
+                                                            searchQuery = searchQuery,
+                                                            onSearchQueryChange = remember { { searchQuery = it } },
+                                                            onBackToHome = remember { { section = mainSection } },
+                                                            onVoiceSearchResult = remember { { openVoiceSearchResult(it) } },
+                                                            onSettingsChange = onSettingsChange,
+                                                            homeFeed = homeWithHistory,
+                                                            homeLoading = homeLoading,
+                                                            watchlist = visibleWatchlist,
+                                                            watchHistory = visibleHistory,
+                                                            schedule = visibleSchedule,
+                                                            scheduleLoading = scheduleLoading,
+                                                            onRemoveFromWatchlist = remember {
+                                                                { anime ->
+                                                                    coroutineScope.launch {
+                                                                        libraryRepository.removeFromWatchlist(anime.id, anime.sourceIndex)
+                                                                        watchlist = libraryRepository.loadWatchlist()
+                                                                    }
+                                                                }
+                                                            },
+                                                            onClearWatchHistory = remember { { clearHistoryStage = 1 } },
+                                                            accountRepository = accountRepository,
+                                                            settingsRepository = settingsRepository,
+                                                            settingsReady = settingsReady,
+                                                            debugLogRepository = debugLogRepository,
+                                                            searchHistoryRepository = searchHistoryRepository,
+                                                            accountState = accountState,
+                                                            onAccountStateChange = remember { { accountState = it } },
+                                                            repository = animeRepository,
+                                                            onAnimeSelected = remember { { openAnime(it, null) } },
+                                                            onHistorySelected = remember {
+                                                                { progress ->
+                                                                    progress.anime?.let { openAnime(it, null) }
+                                                                }
+                                                            },
+                                                            onContinueWatching = remember {
+                                                                { anime -> openAnime(anime, null) }
+                                                            },
+                                                            onScrollOffsetChange = remember(targetSection) {
+                                                                { offset ->
+                                                                    val isScrolled = offset > currentScrollThreshold
+                                                                    if (scrolledSections[targetSection] != isScrolled) {
+                                                                        scrolledSections[targetSection] = isScrolled
+                                                                    }
+                                                                }
+                                                            },
+                                                            onRefreshHome = remember { { refreshHome() } },
+                                                            onAboutFooterClick = remember {
+                                                                {
+                                                                    settingsReloadPending = false
+                                                                    settingsOpen = true
+                                                                }
+                                                            },
+                                                            isAdminProfile = activeProfile?.prefix.isNullOrEmpty(),
+                                                            onReloadNeeded = remember { { settingsReloadPending = true } },
+                                                            currentVersionName = remember(appUpdateRepository) {
+                                                                appUpdateRepository.currentVersionName()
+                                                            },
+                                                            onCheckForUpdate = ::checkForAppUpdates,
+                                                            isActiveSection = targetSection == mainSection,
+                                                            homeHeroFocusRequester = homeHeroFocusRequester,
+                                                            homeFirstShelfFocusRequester = homeFirstShelfFocusRequester,
+                                                            homeHeaderDownRequestNonce = homeHeaderDownNonce,
+                                                            onNavigateUpFromHomeToHeader = ::requestHeaderFocus,
+                                                            myListFirstShelfFocusRequester = myListFirstShelfFocusRequester,
+                                                            myListHeaderDownRequestNonce = myListHeaderDownNonce,
+                                                            scheduleFirstShelfFocusRequester = scheduleFirstShelfFocusRequester,
+                                                            scheduleHeaderDownRequestNonce = scheduleHeaderDownNonce,
+                                                            onNavigateUpToHeader = ::requestHeaderFocus
+                                                        )
+                                                    }
+                                                }
                                             }
 
                                             androidx.compose.animation.AnimatedVisibility(
@@ -2148,22 +2292,28 @@ fun AnimeTvApp(
                                                 ),
                                                 label = "search-overlay"
                                             ) {
-                                                SearchScreen(
-                                                    repository = animeRepository,
-                                                    tvLayout = tvLayout,
-                                                    selectedSource = appSettings.selectedSource,
-                                                    searchHistoryRepository = searchHistoryRepository,
-                                                    query = searchQuery,
-                                                    onQueryChange = { searchQuery = it },
-                                                    onBack = { section = mainSection },
-                                                    onVoiceSearchResult = { openVoiceSearchResult(it) },
-                                                    profileRating = profileRating,
-                                                    profileActivation = profileActivation,
-                                                    onAnimeSelected = { openAnime(it, null) },
-                                                    largeUi = appSettings.largeUi,
-                                                    pendingFilterRequest = pendingSearchFilter,
-                                                    onPendingFilterConsumed = { pendingSearchFilter = null }
-                                                )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .focusProperties { canFocus = !modalBlockingBackground }
+                                                ) {
+                                                    SearchScreen(
+                                                        repository = animeRepository,
+                                                        tvLayout = tvLayout,
+                                                        selectedSource = appSettings.selectedSource,
+                                                        searchHistoryRepository = searchHistoryRepository,
+                                                        query = searchQuery,
+                                                        onQueryChange = { searchQuery = it },
+                                                        onBack = { section = mainSection },
+                                                        onVoiceSearchResult = { openVoiceSearchResult(it) },
+                                                        profileRating = profileRating,
+                                                        profileActivation = profileActivation,
+                                                        onAnimeSelected = { openAnime(it, null) },
+                                                        largeUi = appSettings.largeUi,
+                                                        pendingFilterRequest = pendingSearchFilter,
+                                                        onPendingFilterConsumed = { pendingSearchFilter = null }
+                                                    )
+                                                }
                                             }
                                         }
 
@@ -2451,9 +2601,13 @@ fun AnimeTvApp(
 
                                 if (selectedEpisode == null && section != Section.Search) {
                                     Box(
-                                        Modifier.align(
-                                            if (portraitLayout) Alignment.BottomCenter else Alignment.TopCenter
-                                        ).fillMaxWidth(),
+                                        Modifier
+                                            .align(
+                                                if (portraitLayout) Alignment.BottomCenter else Alignment.TopCenter
+                                            )
+                                            .fillMaxWidth()
+                                            .focusProperties { canFocus = !modalBlockingBackground }
+                                            .onFocusChanged { headerHasFocus = it.hasFocus },
                                         contentAlignment = if (portraitLayout) {
                                             Alignment.BottomCenter
                                         } else {
@@ -2462,6 +2616,38 @@ fun AnimeTvApp(
                                     ) {
                                         val headerScrolled by remember(mainSection) {
                                             derivedStateOf { scrolledSections[mainSection] == true }
+                                        }
+                                        val hasFocusableHomeTarget = homeWithHistory.featured.isNotEmpty() ||
+                                            homeWithHistory.firstFocusableShelfIndex(homeLayout) >= 0
+                                        val hasFocusableMyListTarget = remember(
+                                            myListLayout.sections,
+                                            accountState.malUsername,
+                                            accountState.aniListUsername,
+                                            visibleWatchlist,
+                                            visibleHistory
+                                        ) {
+                                            myListLayout.sections.any { sec ->
+                                                if (!sec.enabled) return@any false
+                                                val normId = if (sec.id == "watchlist") "fav" else sec.id
+                                                when (normId) {
+                                                    "maltab", "mal", "malplan" -> accountState.malUsername != null
+                                                    "anilisttab", "anilist", "anilistplan" -> accountState.aniListUsername != null
+                                                    "fav" -> visibleWatchlist.isNotEmpty()
+                                                    "history" -> visibleHistory.isNotEmpty()
+                                                    else -> false
+                                                }
+                                            }
+                                        }
+                                        val hasFocusableScheduleTarget = visibleSchedule.isNotEmpty()
+                                        val canNavigateDown = !modalBlockingBackground && when (section) {
+                                            Section.Home -> if (appSettings.homeWatchlist) {
+                                                hasFocusableMyListTarget
+                                            } else {
+                                                hasFocusableHomeTarget
+                                            }
+                                            Section.MyList -> hasFocusableMyListTarget
+                                            Section.Schedule -> hasFocusableScheduleTarget
+                                            else -> false
                                         }
                                         AppHeader(
                                             selected = if (settingsOpen) Section.Settings else section,
@@ -2488,7 +2674,59 @@ fun AnimeTvApp(
                                                 }
                                             },
                                             onSectionActionRequest = { navActionMenuSection = it },
-                                            onRefreshSchedule = { refreshSchedule(force = true) }
+                                            onRefreshSchedule = { refreshSchedule(force = true) },
+                                            headerFocusRequester = headerFocusRequester,
+                                            lastFocusedSection = lastHeaderSection,
+                                            onHeaderSectionFocused = { lastHeaderSection = it },
+                                            onNavigateDown = if (canNavigateDown) {
+                                                {
+                                                    when (section) {
+                                                        Section.Home -> {
+                                                            if (appSettings.homeWatchlist) {
+                                                                val moved = runCatching {
+                                                                    homeFirstShelfFocusRequester.requestFocus()
+                                                                }.getOrDefault(false)
+                                                                if (!moved) {
+                                                                    homeHeaderDownNonce += 1
+                                                                }
+                                                            } else {
+                                                                val moved = if (homeWithHistory.featured.isNotEmpty()) {
+                                                                    runCatching {
+                                                                        homeHeroFocusRequester.requestFocus()
+                                                                    }.getOrDefault(false)
+                                                                } else {
+                                                                    runCatching {
+                                                                        homeFirstShelfFocusRequester.requestFocus()
+                                                                    }.getOrDefault(false)
+                                                                }
+                                                                if (!moved) {
+                                                                    homeHeaderDownNonce += 1
+                                                                }
+                                                            }
+                                                            true
+                                                        }
+                                                        Section.MyList -> {
+                                                            val moved = runCatching {
+                                                                myListFirstShelfFocusRequester.requestFocus()
+                                                            }.getOrDefault(false)
+                                                            if (!moved) {
+                                                                myListHeaderDownNonce += 1
+                                                            }
+                                                            true
+                                                        }
+                                                        Section.Schedule -> {
+                                                            val moved = runCatching {
+                                                                scheduleFirstShelfFocusRequester.requestFocus()
+                                                            }.getOrDefault(false)
+                                                            if (!moved) {
+                                                                scheduleHeaderDownNonce += 1
+                                                            }
+                                                            true
+                                                        }
+                                                        else -> false
+                                                    }
+                                                }
+                                            } else null
                                         )
                                     }
                                 }
@@ -2531,11 +2769,11 @@ fun AnimeTvApp(
                                     label = "settings-scrim"
                                 ) {
                                     Box(
-                                        Modifier.fillMaxSize().clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null,
-                                            onClick = ::closeSettings
-                                        )
+                                        Modifier
+                                            .fillMaxSize()
+                                            .pointerInput(Unit) {
+                                                detectTapGestures { closeSettings() }
+                                            }
                                     )
                                 }
 

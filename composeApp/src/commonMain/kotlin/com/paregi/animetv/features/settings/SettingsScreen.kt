@@ -49,12 +49,14 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -94,6 +96,7 @@ import com.paregi.animetv.domain.SubtitleStyleCatalog
 import com.paregi.animetv.features.player.SubtitleStylePickerDialog
 import com.paregi.animetv.navigationClickable
 import com.paregi.animetv.navigationFocusable
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
@@ -195,14 +198,9 @@ internal fun SettingsScreen(
     val showToast = LocalAppToast.current
     val accountScope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
+    val inputModeManager = LocalInputModeManager.current
     val firstItemRequester = remember { FocusRequester() }
-
-    LaunchedEffect(Unit) {
-        if (!tokens.isTouch) {
-            yield()
-            runCatching { firstItemRequester.requestFocus() }
-        }
-    }
+    var panelHasFocus by remember { mutableStateOf(false) }
 
     var needReload by remember { mutableStateOf(false) }
     val currentOnReloadNeeded by rememberUpdatedState(onReloadNeeded)
@@ -237,6 +235,31 @@ internal fun SettingsScreen(
     var loginDialog by remember { mutableStateOf<LoginDialogState?>(null) }
     var logoutConfirmation by remember { mutableStateOf<AccountProvider?>(null) }
     var loginGeneration by remember { mutableIntStateOf(0) }
+
+    val anyDialogOpen = activeValuePicker != null ||
+        performanceDialog ||
+        subtitleLanguageDialog ||
+        subtitleStyleDialog ||
+        audioLanguageDialog ||
+        wallpaperDialog ||
+        clearCacheConfirmation ||
+        diagnosticLogsOpen ||
+        aboutUri != null ||
+        malLoginTypeDialog ||
+        malPasswordDialog ||
+        malPasswordSubmitting ||
+        loginDialog != null ||
+        logoutConfirmation != null
+
+    LaunchedEffect(tokens.isTouch, tvLayout, inputModeManager.inputMode, anyDialogOpen) {
+        if (!anyDialogOpen &&
+            (!tokens.isTouch || tvLayout || inputModeManager.inputMode == InputMode.Keyboard) &&
+            !panelHasFocus
+        ) {
+            yield()
+            runCatching { firstItemRequester.requestFocus() }
+        }
+    }
 
     LaunchedEffect(accountRepository, settingsReady) {
         if (!settingsReady) return@LaunchedEffect
@@ -417,11 +440,13 @@ internal fun SettingsScreen(
         listOf(g0Header, g1Header, g2Header, g3Header, g4Header, g5Header, g6Header, g7Header)
     }
 
+    var groupJumpJob by remember { mutableStateOf<Job?>(null) }
     fun jumpToSettingsGroup(delta: Int) {
         val nextGroup = (focusedGroupIndex + delta + groupHeaderIndices.size) % groupHeaderIndices.size
         focusedGroupIndex = nextGroup
         playClickSound()
-        accountScope.launch {
+        groupJumpJob?.cancel()
+        groupJumpJob = accountScope.launch {
             listState.scrollToItem(groupHeaderIndices[nextGroup])
             yield()
             runCatching { groupRequesters[nextGroup].requestFocus() }
@@ -431,6 +456,7 @@ internal fun SettingsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .onFocusChanged { panelHasFocus = it.hasFocus }
             .focusGroup()
             .focusProperties { onExit = { cancelFocusChange() } }
             .onPreviewKeyEvent { event ->
@@ -444,6 +470,12 @@ internal fun SettingsScreen(
                         jumpToSettingsGroup(1)
                         true
                     }
+                    Key.Escape -> if (onClose != null) {
+                        playClickSound()
+                        flushReloadIfNeeded()
+                        onClose()
+                        true
+                    } else false
                     else -> false
                 }
             }
@@ -1215,8 +1247,9 @@ private fun SettingsPanelHeader(onBack: (() -> Unit)?) {
                         .clip(CircleShape)
                         .background(backHighlight)
                         .hoverable(interactionSource = interactionSource)
-                        .onFocusChanged { backFocused = it.isFocused }
+                        .onFocusChanged { backFocused = it.hasFocus }
                         .navigationClickable(onClick = onBack)
+                        .navigationFocusable()
                         .padding(tokens.u * 1f),
                     contentAlignment = Alignment.Center
                 ) {
@@ -1447,9 +1480,9 @@ private fun LogcatButton(
                 RoundedCornerShape(tokens.u * 0.4f)
             )
             .hoverable(interactionSource = interactionSource)
-            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged { focused = it.hasFocus }
             .navigationClickable(onClick = onClick)
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .navigationFocusable()
             .padding(horizontal = tokens.u * 1.4f, vertical = tokens.u * 0.6f),
         horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.4f),

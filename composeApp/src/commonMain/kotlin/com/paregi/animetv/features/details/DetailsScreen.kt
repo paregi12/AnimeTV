@@ -3,8 +3,9 @@ package com.paregi.animetv.features.details
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -49,6 +50,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
@@ -223,23 +225,39 @@ internal fun DetailsScreen(
     val nextPickerEpisode = if (episodePickerIndex in 0 until episodes.lastIndex) episodes.getOrNull(episodePickerIndex + 1) else null
     val episodeTotal = detailAnime.episodeCount?.takeIf { it > 0 } ?: episodes.size
 
+    val playClickSound = LocalNavigationSound.current
     var showAniListInfo by remember(anime.id) { mutableStateOf(false) }
     var selectedTrailerId by remember(anime.id) { mutableStateOf<String?>(null) }
+    val loadingFocusRequester = remember(anime.id) { FocusRequester() }
     val initialDetailsFocusRequester = remember(anime.id) { FocusRequester() }
     val aniListInfoFocusRequester = remember(anime.id) { FocusRequester() }
+    var hasPanelFocus by remember(anime.id) { mutableStateOf(false) }
+
+    LaunchedEffect(isTouch, showAniListInfo, isLoading) {
+        if (isTouch) return@LaunchedEffect
+        val requester = when {
+            showAniListInfo -> aniListInfoFocusRequester
+            isLoading -> loadingFocusRequester
+            else -> initialDetailsFocusRequester
+        }
+        runCatching { requester.requestFocus() }
+    }
 
     LaunchedEffect(
-        showAniListInfo,
         isTouch,
-        isLoading,
+        showAniListInfo,
+        aniListInfoLoading,
         aniListInfoLoaded,
-        aniListInfo != null,
-        firstPlayableEpisode?.id,
-        resumeEpisode?.id
+        aniListInfo != null
     ) {
-        if (!isTouch && !isLoading) {
-            val requester = if (showAniListInfo) aniListInfoFocusRequester else initialDetailsFocusRequester
-            runCatching { requester.requestFocus() }
+        if (!isTouch && showAniListInfo) {
+            runCatching { aniListInfoFocusRequester.requestFocus() }
+        }
+    }
+
+    LaunchedEffect(isTouch, showAniListInfo, isLoading, firstPlayableEpisode?.id, resumeEpisode?.id) {
+        if (!isTouch && !showAniListInfo && !isLoading && !hasPanelFocus) {
+            runCatching { initialDetailsFocusRequester.requestFocus() }
         }
     }
 
@@ -252,8 +270,8 @@ internal fun DetailsScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Transparent)
-            .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) {
-                onDismiss()
+            .pointerInput(onDismiss) {
+                detectTapGestures { onDismiss() }
             },
         contentAlignment = if (portrait && showAniListInfo) Alignment.BottomCenter else Alignment.Center
     ) {
@@ -292,9 +310,22 @@ internal fun DetailsScreen(
             )
             .clip(cardShape)
             .background(surfaceColor)
-            .focusGroup()
             .focusProperties { onExit = { cancelFocusChange() } }
-            .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) {}
+            .focusGroup()
+            .onFocusChanged { hasPanelFocus = it.hasFocus }
+            .onPreviewKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+                    playClickSound()
+                    if (showAniListInfo) {
+                        selectedTrailerId = null
+                        showAniListInfo = false
+                    } else {
+                        onDismiss()
+                    }
+                    true
+                } else false
+            }
+            .pointerInput(Unit) { detectTapGestures {} }
 
         if (showAniListInfo) {
             AniListInfoDialog(
@@ -316,20 +347,28 @@ internal fun DetailsScreen(
             )
         } else if (isLoading) {
             Box(containerModifier, contentAlignment = Alignment.Center) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.8f)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .focusRequester(loadingFocusRequester)
+                        .focusable(),
+                    contentAlignment = Alignment.Center
                 ) {
-                    AnimeTvSpinner(
-                        size = tokens.u * 2f,
-                        strokeWidth = tokens.u * 0.25f,
-                        color = Color.White
-                    )
-                    Text(
-                        text = "Loading Data...",
-                        color = Color.White,
-                        fontSize = fsSp(tokens.fs14)
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.8f)
+                    ) {
+                        AnimeTvSpinner(
+                            size = tokens.u * 2f,
+                            strokeWidth = tokens.u * 0.25f,
+                            color = Color.White
+                        )
+                        Text(
+                            text = "Loading Data...",
+                            color = Color.White,
+                            fontSize = fsSp(tokens.fs14)
+                        )
+                    }
                 }
             }
         } else {
@@ -574,9 +613,9 @@ private fun FloatingMoreInfoButton(
             .clip(RoundedCornerShape(tokens.u * 4f))
             .background(bgColor)
             .hoverable(interactionSource = interactionSource)
-            .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged { focused = it.hasFocus }
             .navigationClickable(onClick = onClick)
+            .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
             .navigationFocusable()
             .padding(tokens.u * 0.4f),
         verticalAlignment = Alignment.CenterVertically,
@@ -632,6 +671,17 @@ private fun DetailPlaybackActions(
     val tokens = LocalAnimeTvTokens.current
     val rowSpacing = tokens.u * 0.45f
     val resumeLabel = if (openedFromCard && resumeEpisode == null) "Play Episode" else "Resume"
+    val watchlistFocusRequester = remember { FocusRequester() }
+    var historyFocused by remember { mutableStateOf(false) }
+
+    LaunchedEffect(inHistory, isTouch) {
+        if (!inHistory && historyFocused) {
+            historyFocused = false
+            if (!isTouch) {
+                runCatching { watchlistFocusRequester.requestFocus() }
+            }
+        }
+    }
 
     Column(
         modifier = modifier.verticalScroll(rememberScrollState()),
@@ -686,13 +736,20 @@ private fun DetailPlaybackActions(
             DetailWatchlistChip(
                 inWatchlist = inWatchlist,
                 isPortrait = isPortrait,
+                focusRequester = watchlistFocusRequester,
                 onClick = { onWatchlistChange(!inWatchlist) },
                 modifier = Modifier.weight(1f)
             )
             DetailHistoryChip(
                 inHistory = inHistory,
                 isPortrait = isPortrait,
-                onClick = { onHistoryChange(false) },
+                onFocusChange = { historyFocused = it },
+                onClick = {
+                    if (!isTouch) {
+                        runCatching { watchlistFocusRequester.requestFocus() }
+                    }
+                    onHistoryChange(false)
+                },
                 modifier = Modifier.weight(1f)
             )
         }
@@ -733,9 +790,9 @@ private fun DetailPlaybackAction(
             .clip(RoundedCornerShape(tokens.u * 0.5f))
             .background(bgColor)
             .hoverable(interactionSource = interactionSource, enabled = enabled)
-            .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged { focused = it.hasFocus }
             .navigationClickable(enabled = enabled, onClick = onClick)
+            .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
             .navigationFocusable(enabled = enabled)
             .padding(horizontal = tokens.u * 0.5f),
         contentAlignment = Alignment.CenterStart
@@ -866,7 +923,7 @@ private fun DetailEpisodeStepper(
                     else -> false
                 }
             }
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged { focused = it.hasFocus }
             .navigationClickable(enabled = enabled) { activeEpisode?.let(onPlay) }
             .navigationFocusable(enabled = enabled)
             .padding(horizontal = tokens.u * 0.5f),
@@ -886,9 +943,11 @@ private fun DetailEpisodeStepper(
                 .hoverable(interactionSource = prevHover, enabled = enabled && previousEpisode != null)
                 .then(
                     if (enabled && previousEpisode != null) {
-                        Modifier.clickable {
-                            playClickSound()
-                            onStepEpisode(previousEpisode)
+                        Modifier.pointerInput(previousEpisode.id) {
+                            detectTapGestures {
+                                playClickSound()
+                                onStepEpisode(previousEpisode)
+                            }
                         }
                     } else Modifier
                 )
@@ -923,9 +982,11 @@ private fun DetailEpisodeStepper(
                 .hoverable(interactionSource = nextHover, enabled = enabled && nextPickerEpisode != null)
                 .then(
                     if (enabled && nextPickerEpisode != null) {
-                        Modifier.clickable {
-                            playClickSound()
-                            onStepEpisode(nextPickerEpisode)
+                        Modifier.pointerInput(nextPickerEpisode.id) {
+                            detectTapGestures {
+                                playClickSound()
+                                onStepEpisode(nextPickerEpisode)
+                            }
                         }
                     } else Modifier
                 )
@@ -942,7 +1003,8 @@ private fun DetailWatchlistChip(
     inWatchlist: Boolean,
     isPortrait: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    focusRequester: FocusRequester? = null
 ) {
     val tokens = LocalAnimeTvTokens.current
     val colors = LocalAnimeTvColors.current
@@ -962,8 +1024,9 @@ private fun DetailWatchlistChip(
             .clip(RoundedCornerShape(tokens.u * 0.5f))
             .background(bgColor)
             .hoverable(interactionSource = interactionSource)
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged { focused = it.hasFocus }
             .navigationClickable(onClick = onClick)
+            .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
             .navigationFocusable()
             .padding(horizontal = tokens.u * 0.4f),
         verticalAlignment = Alignment.CenterVertically,
@@ -991,7 +1054,8 @@ private fun DetailHistoryChip(
     inHistory: Boolean,
     isPortrait: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onFocusChange: (Boolean) -> Unit = {}
 ) {
     val tokens = LocalAnimeTvTokens.current
     val colors = LocalAnimeTvColors.current
@@ -1014,7 +1078,11 @@ private fun DetailHistoryChip(
             .clip(RoundedCornerShape(tokens.u * 0.5f))
             .background(bgColor)
             .hoverable(interactionSource = interactionSource, enabled = inHistory)
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged {
+                val active = it.hasFocus
+                focused = active
+                onFocusChange(active)
+            }
             .navigationClickable(enabled = inHistory, onClick = onClick)
             .navigationFocusable(enabled = inHistory)
             .padding(horizontal = tokens.u * 0.4f),

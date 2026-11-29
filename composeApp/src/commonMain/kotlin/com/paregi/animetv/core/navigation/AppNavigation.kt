@@ -5,7 +5,9 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -38,12 +40,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
@@ -109,7 +113,11 @@ internal fun AppHeader(
     onVoiceSearchResult: (String) -> Unit,
     onSelect: (Section) -> Unit,
     onSectionActionRequest: (Section) -> Unit = {},
-    onRefreshSchedule: () -> Unit = {}
+    onRefreshSchedule: () -> Unit = {},
+    headerFocusRequester: FocusRequester? = null,
+    onNavigateDown: (() -> Boolean)? = null,
+    lastFocusedSection: Section? = null,
+    onHeaderSectionFocused: ((Section) -> Unit)? = null
 ) {
     if (portraitLayout) {
         PortraitNavCapsule(
@@ -134,7 +142,11 @@ internal fun AppHeader(
             onVoiceSearchResult = onVoiceSearchResult,
             onSelect = onSelect,
             onSectionActionRequest = onSectionActionRequest,
-            onRefreshSchedule = onRefreshSchedule
+            onRefreshSchedule = onRefreshSchedule,
+            headerFocusRequester = headerFocusRequester,
+            onNavigateDown = onNavigateDown,
+            lastFocusedSection = lastFocusedSection,
+            onHeaderSectionFocused = onHeaderSectionFocused
         )
     }
 }
@@ -289,7 +301,11 @@ private fun TvHeader(
     onVoiceSearchResult: (String) -> Unit,
     onSelect: (Section) -> Unit,
     onSectionActionRequest: (Section) -> Unit,
-    onRefreshSchedule: () -> Unit
+    onRefreshSchedule: () -> Unit,
+    headerFocusRequester: FocusRequester? = null,
+    onNavigateDown: (() -> Boolean)? = null,
+    lastFocusedSection: Section? = null,
+    onHeaderSectionFocused: ((Section) -> Unit)? = null
 ) {
     val tokens = LocalAnimeTvTokens.current
     val density = LocalDensity.current
@@ -333,12 +349,24 @@ private fun TvHeader(
         animationSpec = tween(durationMillis = tokens.tim2s, easing = tokens.easing)
     )
     val showMenuIcon by remember { derivedStateOf { menuIconAlphaState.value > 0.01f } }
+    var internalLastSection by remember { mutableStateOf<Section?>(null) }
+    val effectiveLastSection = lastFocusedSection ?: internalLastSection
+    val targetReturnSection = effectiveLastSection ?: selected.takeIf { it != Section.Settings } ?: Section.Home
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .graphicsLayer {
                 translationY = with(density) { scrollOffsetYState.value.toPx() }
+            }
+            .focusProperties { canFocus = !headerScrolled }
+            .onPreviewKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown &&
+                    event.key == Key.DirectionDown &&
+                    onNavigateDown != null
+                ) {
+                    onNavigateDown()
+                } else false
             }
             .padding(
                 start = tokens.vw * 5f,
@@ -352,14 +380,15 @@ private fun TvHeader(
             modifier = Modifier
                 .padding(end = tokens.vw * 0.4f)
                 .hoverable(logoInteraction)
-                .navigationClickable(onClick = onOpenSidebar)
                 .onFocusChanged { focusState ->
-                    logoFocused = focusState.isFocused
-                    if (focusState.isFocused && tvLayout && directSidebar && !sidebarOpen && !autoOpenedSidebar) {
+                    val active = focusState.hasFocus
+                    logoFocused = active
+                    if (active && tvLayout && directSidebar && !sidebarOpen && !autoOpenedSidebar) {
                         autoOpenedSidebar = true
                         onOpenSidebar()
                     }
                 }
+                .navigationClickable(onClick = onOpenSidebar)
                 .navigationFocusable(),
             contentAlignment = Alignment.CenterStart
         ) {
@@ -407,6 +436,11 @@ private fun TvHeader(
                 selected = isSelected,
                 directPageSwitch = directPageSwitch,
                 headerShadow = headerShadow,
+                focusRequester = if (targetReturnSection == item) headerFocusRequester else null,
+                onFocused = {
+                    internalLastSection = item
+                    onHeaderSectionFocused?.invoke(item)
+                },
                 onFocusSelect = {
                     if (item != Section.Search && directPageSwitch && !isSelected) {
                         onSelect(item)
@@ -430,6 +464,11 @@ private fun TvHeader(
             selected = selected == Section.Schedule,
             directPageSwitch = directPageSwitch,
             headerShadow = headerShadow,
+            focusRequester = if (targetReturnSection == Section.Schedule) headerFocusRequester else null,
+            onFocused = {
+                internalLastSection = Section.Schedule
+                onHeaderSectionFocused?.invoke(Section.Schedule)
+            },
             onFocusSelect = {
                 if (directPageSwitch && selected != Section.Schedule) {
                     onSelect(Section.Schedule)
@@ -449,6 +488,11 @@ private fun TvHeader(
             selected = false,
             directPageSwitch = false,
             headerShadow = headerShadow,
+            focusRequester = if (targetReturnSection == Section.Settings) headerFocusRequester else null,
+            onFocused = {
+                internalLastSection = Section.Settings
+                onHeaderSectionFocused?.invoke(Section.Settings)
+            },
             onFocusSelect = {},
             onClick = { onSelect(Section.Settings) }
         )
@@ -488,6 +532,8 @@ private fun TvHeaderItem(
     selected: Boolean,
     directPageSwitch: Boolean,
     headerShadow: Shadow?,
+    focusRequester: FocusRequester? = null,
+    onFocused: () -> Unit = {},
     onFocusSelect: () -> Unit,
     onClick: () -> Unit
 ) {
@@ -532,13 +578,18 @@ private fun TvHeaderItem(
             .clip(RoundedCornerShape(tokens.vw * 2f))
             .background(pillBg)
             .hoverable(interactionSource)
-            .navigationClickable(onClick = onClick)
             .onFocusChanged { state ->
-                focused = state.isFocused
-                if (state.isFocused && directPageSwitch) {
-                    onFocusSelect()
+                val active = state.hasFocus
+                focused = active
+                if (active) {
+                    onFocused()
+                    if (directPageSwitch) {
+                        onFocusSelect()
+                    }
                 }
             }
+            .navigationClickable(onClick = onClick)
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .navigationFocusable()
             .padding(horizontal = tokens.vw * 1f),
         contentAlignment = Alignment.Center
@@ -576,6 +627,8 @@ private fun TvHeaderIconItem(
     selected: Boolean,
     directPageSwitch: Boolean,
     headerShadow: Shadow?,
+    focusRequester: FocusRequester? = null,
+    onFocused: () -> Unit = {},
     onFocusSelect: () -> Unit,
     onClick: () -> Unit
 ) {
@@ -630,13 +683,18 @@ private fun TvHeaderIconItem(
                 .clip(RoundedCornerShape(tokens.vw * 2f))
                 .background(pillBg)
                 .hoverable(interactionSource)
-                .navigationClickable(onClick = onClick)
                 .onFocusChanged { state ->
-                    focused = state.isFocused
-                    if (state.isFocused && directPageSwitch) {
-                        onFocusSelect()
+                    val active = state.hasFocus
+                    focused = active
+                    if (active) {
+                        onFocused()
+                        if (directPageSwitch) {
+                            onFocusSelect()
+                        }
                     }
                 }
+                .navigationClickable(onClick = onClick)
+                .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
                 .navigationFocusable(),
             contentAlignment = Alignment.Center
         ) {
@@ -674,6 +732,7 @@ private fun TvHeaderIconItem(
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun SidebarDialog(
     visible: Boolean,
@@ -769,23 +828,23 @@ internal fun SidebarDialog(
             .drawBehind {
                 drawRect(brush = scrimBrush, alpha = animProgressState.value)
             }
-            .then(
+            .pointerInput(visible) {
                 if (visible) {
-                    Modifier.clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onDismiss
-                    )
-                } else Modifier
-            )
+                    detectTapGestures {
+                        onDisarmExit()
+                        onDismiss()
+                    }
+                }
+            }
             .onPreviewKeyEvent { event ->
                 if (!visible || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (event.key) {
-                    Key.DirectionRight -> {
+                    Key.DirectionRight, Key.Escape -> {
                         onDisarmExit()
                         onDismiss()
                         true
                     }
+                    Key.DirectionLeft -> true
                     Key.DirectionDown -> {
                         val next = (activeIndex + 1).coerceAtMost(SourceCatalog.sources.size)
                         if (next != activeIndex) {
@@ -821,12 +880,25 @@ internal fun SidebarDialog(
                     alpha = p
                 }
                 .then(maskModifier)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss
+                .then(
+                    if (visible) {
+                        Modifier
+                            .focusProperties { onExit = { cancelFocusChange() } }
+                            .focusGroup()
+                    } else {
+                        Modifier.focusProperties { canFocus = false }
+                    }
                 )
                 .pointerInput(visible) {
+                    if (visible) {
+                        detectTapGestures {
+                            onDisarmExit()
+                            onDismiss()
+                        }
+                    }
+                }
+                .pointerInput(visible) {
+                    if (!visible) return@pointerInput
                     detectHorizontalDragGestures { change, dragAmount ->
                         if (dragAmount < -15f) {
                             change.consume()
@@ -867,17 +939,18 @@ internal fun SidebarDialog(
                     .clip(RoundedCornerShape(tokens.u * 8f))
                     .background(profileBg)
                     .hoverable(profileInteraction)
-                    .focusRequester(profileRequester)
                     .onFocusChanged { state ->
-                        profileFocused = state.isFocused
-                        if (state.isFocused) activeIndex = 0
+                        val active = state.hasFocus
+                        profileFocused = active
+                        if (active) activeIndex = 0
                     }
-                    .navigationClickable {
+                    .navigationClickable(enabled = visible) {
                         activeIndex = 0
                         onDisarmExit()
                         onOpenProfileMenu()
                     }
-                    .navigationFocusable()
+                    .focusRequester(profileRequester)
+                    .navigationFocusable(enabled = visible)
                     .padding(tokens.u * 1f),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -960,15 +1033,15 @@ internal fun SidebarDialog(
                             .clip(RoundedCornerShape(itemRadius))
                             .background(rowBg)
                             .hoverable(interactionSource)
-                            .focusRequester(sourceRequesters[idx])
                             .onFocusChanged { state ->
-                                rowFocused = state.isFocused
-                                if (state.isFocused) {
+                                val active = state.hasFocus
+                                rowFocused = active
+                                if (active) {
                                     activeIndex = itemIdx
                                     onDisarmExit()
                                 }
                             }
-                            .navigationClickable {
+                            .navigationClickable(enabled = visible) {
                                 onDisarmExit()
                                 if (activeIndex != itemIdx) {
                                     activeIndex = itemIdx
@@ -979,7 +1052,8 @@ internal fun SidebarDialog(
                                     onSourceSelected(source.index)
                                 }
                             }
-                            .navigationFocusable()
+                            .focusRequester(sourceRequesters[idx])
+                            .navigationFocusable(enabled = visible)
                             .padding(itemPad),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -997,7 +1071,7 @@ internal fun SidebarDialog(
                                 .clip(RoundedCornerShape(tokens.u * 5f))
                                 .background(iconBadgeBg)
                                 .then(
-                                    if (isRowActive) {
+                                    if (visible && isRowActive) {
                                         Modifier.navigationClickable {
                                             onDisarmExit()
                                             onConfigureSource(source.index)

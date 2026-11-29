@@ -11,7 +11,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -36,13 +37,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
@@ -57,6 +61,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
@@ -258,7 +263,7 @@ internal fun ProfileChooserScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalComposeUiApi::class)
 @Composable
 private fun ProfileChooserContent(
     profiles: List<UserProfile>,
@@ -300,6 +305,27 @@ private fun ProfileChooserContent(
     var focusedProfilePrefix by remember(profiles, initialFocusedPrefix) {
         mutableStateOf(initialFocusedPrefix)
     }
+    var wasPinOpen by remember { mutableStateOf(false) }
+    val profileRequesters = remember(profiles) {
+        profiles.associate { it.prefix to FocusRequester() }
+    }
+
+    LaunchedEffect(initialFocusedPrefix, pinProfile, profileRequesters) {
+        if (pinProfile == null) {
+            val targetPrefix = if (wasPinOpen) {
+                focusedProfilePrefix ?: initialFocusedPrefix
+            } else {
+                initialFocusedPrefix
+            }
+            wasPinOpen = false
+            if (targetPrefix != null) {
+                yield()
+                runCatching { profileRequesters[targetPrefix]?.requestFocus() }
+            }
+        } else {
+            wasPinOpen = true
+        }
+    }
 
     val animatedBackdrop by animateColorAsState(
         targetValue = backdropColor,
@@ -313,7 +339,21 @@ private fun ProfileChooserContent(
         onBackPress()
     }
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .onPreviewKeyEvent { event ->
+                if (pinProfile == null && allowCancel &&
+                    event.type == KeyEventType.KeyDown &&
+                    event.key == Key.Escape
+                ) {
+                    playClickSound()
+                    onBackPress()
+                    true
+                } else false
+            }
+    ) {
         Crossfade(
             targetState = visibleWallpaper,
             animationSpec = tween(
@@ -381,16 +421,9 @@ private fun ProfileChooserContent(
 
                 val itemBuilder: @Composable (UserProfile) -> Unit = { profile ->
                     val selected = focusedProfilePrefix == profile.prefix
-                    val requester = remember(profile.prefix) { FocusRequester() }
+                    val requester = profileRequesters[profile.prefix] ?: remember(profile.prefix) { FocusRequester() }
                     val interactionSource = remember { MutableInteractionSource() }
                     val hovered by interactionSource.collectIsHoveredAsState()
-
-                    LaunchedEffect(initialFocusedPrefix) {
-                        if (profile.prefix == initialFocusedPrefix && pinProfile == null) {
-                            yield()
-                            runCatching { requester.requestFocus() }
-                        }
-                    }
 
                     val itemHorizontalPad = tokens.u * 1f
                     val itemTopPad = if (tokens.portrait) tokens.vh * 3f else tokens.vw * 1f
@@ -407,15 +440,15 @@ private fun ProfileChooserContent(
                                 bottom = itemBottomPad
                             )
                             .width(tokens.u * 15f)
+                            .focusProperties { canFocus = pinProfile == null }
                             .hoverable(interactionSource)
-                            .focusRequester(requester)
                             .onFocusChanged {
-                                if (it.isFocused) {
+                                if (it.hasFocus) {
                                     focusedProfilePrefix = profile.prefix
                                     onPreviewProfile(profile)
                                 }
                             }
-                            .navigationClickable {
+                            .navigationClickable(enabled = pinProfile == null) {
                                 focusedProfilePrefix = profile.prefix
                                 onPreviewProfile(profile)
                                 if (profile.pin.isBlank()) {
@@ -426,7 +459,8 @@ private fun ProfileChooserContent(
                                     onPinErrorActiveChange(false)
                                 }
                             }
-                            .navigationFocusable(),
+                            .focusRequester(requester)
+                            .navigationFocusable(enabled = pinProfile == null),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         val isHighlighted = selected || hovered
@@ -568,21 +602,22 @@ private fun ProfileChooserContent(
             }
             val pinU = (modalWidth / 47f).coerceAtMost(tokens.u)
 
+            val currentPinValue by rememberUpdatedState(pinValue)
+
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.7f * modalProgress))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) {
-                        if (pinValue.isNotEmpty()) {
-                            onPinValueChange("")
-                            onPinErrorActiveChange(false)
-                        } else {
-                            playClickSound()
-                            onPinProfileChange(null)
-                            onPinErrorActiveChange(false)
+                    .pointerInput(profile.prefix) {
+                        detectTapGestures {
+                            if (currentPinValue.isNotEmpty()) {
+                                onPinValueChange("")
+                                onPinErrorActiveChange(false)
+                            } else {
+                                playClickSound()
+                                onPinProfileChange(null)
+                                onPinErrorActiveChange(false)
+                            }
                         }
                     }
                     .onPreviewKeyEvent { event ->
@@ -631,11 +666,9 @@ private fun ProfileChooserContent(
                         )
                         .clip(RoundedCornerShape(pinU * 0.8f))
                         .background(Color(0xD91E1E1E))
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {}
-                        )
+                        .focusProperties { onExit = { cancelFocusChange() } }
+                        .focusGroup()
+                        .pointerInput(Unit) { detectTapGestures {} }
                         .padding(pinU * 1f),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -738,12 +771,12 @@ private fun ProfileChooserContent(
                                                 }
                                             )
                                             .hoverable(interactionSource)
-                                            .then(requesterModifier)
-                                            .onFocusChanged { if (it.isFocused) focusedPinKey = key }
+                                            .onFocusChanged { if (it.hasFocus) focusedPinKey = key }
                                             .navigationClickable {
                                                 focusedPinKey = key
                                                 handlePinKey(key)
                                             }
+                                            .then(requesterModifier)
                                             .navigationFocusable(),
                                         contentAlignment = Alignment.Center
                                     ) {

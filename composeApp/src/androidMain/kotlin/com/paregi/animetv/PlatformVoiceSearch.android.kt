@@ -48,6 +48,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -58,6 +60,11 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
@@ -76,6 +83,7 @@ import com.paregi.animetv.core.theme.LocalIconFont
 import com.paregi.animetv.core.theme.LocalPerformanceEffects
 import com.paregi.animetv.core.theme.fsSp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.yield
 import kotlin.math.roundToInt
 
 @Composable
@@ -246,13 +254,15 @@ actual fun PlatformVoiceSearchButton(
         else permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
     }
 
+    val playClickSound = LocalNavigationSound.current
+
     Box(
         modifier = Modifier
             .size(buttonSize)
             .clip(CircleShape)
-            .background(if (highlighted && !tokens.portrait) Color.White else Color.Transparent)
+            .background(if (highlighted) Color.White else Color.Transparent)
             .hoverable(interactionSource = interactionSource)
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged { focused = it.hasFocus }
             .navigationClickable(onClick = ::handleMicTrigger)
             .navigationFocusable(),
         contentAlignment = Alignment.Center
@@ -307,12 +317,21 @@ actual fun PlatformVoiceSearchButton(
             val pillCornerRadius = tokens.u * 8f
             val pillShape = remember(pillCornerRadius) { RoundedCornerShape(pillCornerRadius) }
             val pillBorderWidth = tokens.u * 0.2f
+            val pillFocusRequester = remember { FocusRequester() }
 
             Popup(
                 alignment = Alignment.TopStart,
                 offset = IntOffset(offsetX, offsetY),
-                properties = PopupProperties(focusable = false)
+                onDismissRequest = {
+                    closeRecognizer(cancel = true)
+                    voiceActive = false
+                },
+                properties = PopupProperties(focusable = true)
             ) {
+                LaunchedEffect(Unit) {
+                    yield()
+                    runCatching { pillFocusRequester.requestFocus() }
+                }
                 Box(
                     modifier = Modifier
                         .width(targetPillWidth)
@@ -336,10 +355,25 @@ actual fun PlatformVoiceSearchButton(
                                 style = Stroke(width = strokePx)
                             )
                         }
+                        .onPreviewKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when (event.key) {
+                                Key.Back, Key.Escape, Key.Enter, Key.NumPadEnter, Key.DirectionCenter -> {
+                                    playClickSound()
+                                    closeRecognizer(cancel = true)
+                                    voiceActive = false
+                                    true
+                                }
+                                Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight -> true
+                                else -> false
+                            }
+                        }
                         .navigationClickable {
                             closeRecognizer(cancel = true)
                             voiceActive = false
                         }
+                        .focusRequester(pillFocusRequester)
+                        .navigationFocusable()
                 ) {
                     Text(
                         text = displayText,
@@ -389,6 +423,15 @@ actual fun PlatformVoiceSearchButton(
     }
 
     if (!inlineSearchBar && voiceActive) {
+        val closeRequester = remember { FocusRequester() }
+        var closeFocused by remember { mutableStateOf(false) }
+        val closeShape = remember(tokens.u) { RoundedCornerShape(tokens.u * 0.4f) }
+
+        LaunchedEffect(Unit) {
+            yield()
+            runCatching { closeRequester.requestFocus() }
+        }
+
         Dialog(
             onDismissRequest = {
                 closeRecognizer(cancel = true)
@@ -399,6 +442,14 @@ actual fun PlatformVoiceSearchButton(
                 Modifier.widthIn(max = 380.dp)
                     .clip(RoundedCornerShape(tokens.u * 0.8f))
                     .background(Color(0xFF222222))
+                    .onPreviewKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyDown && (event.key == Key.Back || event.key == Key.Escape)) {
+                            playClickSound()
+                            closeRecognizer(cancel = true)
+                            voiceActive = false
+                            true
+                        } else false
+                    }
                     .padding(24.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -424,11 +475,18 @@ actual fun PlatformVoiceSearchButton(
                 }
                 Text(
                     text = if (listening) "Cancel" else "Close",
-                    color = colors.accent1,
-                    modifier = Modifier.navigationClickable {
-                        closeRecognizer(cancel = true)
-                        voiceActive = false
-                    }.navigationFocusable().padding(8.dp)
+                    color = if (closeFocused) Color.White else colors.accent1,
+                    modifier = Modifier
+                        .clip(closeShape)
+                        .background(if (closeFocused) colors.primary1 else Color.Transparent)
+                        .onFocusChanged { closeFocused = it.hasFocus }
+                        .navigationClickable {
+                            closeRecognizer(cancel = true)
+                            voiceActive = false
+                        }
+                        .focusRequester(closeRequester)
+                        .navigationFocusable()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
                 )
             }
         }

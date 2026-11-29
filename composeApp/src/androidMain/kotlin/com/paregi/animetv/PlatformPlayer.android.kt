@@ -20,6 +20,7 @@ import android.text.Spanned
 import android.text.style.StyleSpan
 import android.text.style.UnderlineSpan
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -37,6 +38,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -1041,6 +1043,7 @@ actual fun PlatformPlayer(
                             setKeepContentOnPlayerReset(true)
                             isFocusable = false
                             isFocusableInTouchMode = false
+                            descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
                             appliedState.player = player
                             appliedState.showNativeSubtitles = showNativeSubtitleViewState.value
                             appliedState.subtitleStyle = subtitleStyle
@@ -1087,7 +1090,9 @@ actual fun PlatformPlayer(
                         }
                     },
                     onRelease = { it.player = null },
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .focusProperties { canFocus = false }
                 )
                 if (useComposeCueOverlay) {
                     VttSubtitleCueOverlay(

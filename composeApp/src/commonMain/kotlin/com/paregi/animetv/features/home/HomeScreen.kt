@@ -12,8 +12,8 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -49,12 +49,16 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
@@ -121,8 +125,19 @@ import com.paregi.animetv.navigationClickable
 import com.paregi.animetv.navigationFocusable
 import com.paregi.animetv.platformScheduleDays
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+internal fun HomeLayout.visibleHomeSections() =
+    sections.filter { it.enabled && it.id != "continue_watching" }
+
+internal fun HomeFeed.firstFocusableShelfIndex(homeLayout: HomeLayout): Int {
+    val sectionById = sections.associateBy { it.id }
+    return homeLayout.visibleHomeSections().indexOfFirst { pref ->
+        pref.id == "altab" || sectionById[pref.id]?.items.orEmpty().isNotEmpty()
+    }
+}
 
 @Composable
 internal fun HomeScreen(
@@ -138,7 +153,12 @@ internal fun HomeScreen(
     onRefreshRequested: () -> Unit = {},
     onAboutFooterClick: (() -> Unit)? = null,
     wallpaperUrl: String = "",
-    sourceName: String = "Gotaku"
+    sourceName: String = "Gotaku",
+    isActiveSection: Boolean = true,
+    heroFocusRequester: FocusRequester = remember { FocusRequester() },
+    firstShelfFocusRequester: FocusRequester = remember { FocusRequester() },
+    headerDownRequestNonce: Int = 0,
+    onNavigateUpToHeader: (() -> Unit)? = null
 ) {
     val tokens = LocalAnimeTvTokens.current
     val colors = LocalAnimeTvColors.current
@@ -166,7 +186,87 @@ internal fun HomeScreen(
     }
 
     val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
     val portrait = tokens.portrait
+    val enabledHomeSections = remember(homeLayout.sections) {
+        homeLayout.visibleHomeSections()
+    }
+    val sectionById = remember(feed.sections) {
+        feed.sections.associateBy { it.id }
+    }
+    val firstFocusableShelfSectionIndex = remember(feed.sections, homeLayout.sections) {
+        feed.firstFocusableShelfIndex(homeLayout)
+    }
+    val firstFocusableShelfLazyIndex = if (firstFocusableShelfSectionIndex >= 0) {
+        (if (featuredCount > 0 || loading) 1 else 0) + firstFocusableShelfSectionIndex
+    } else -1
+
+    fun focusFirstShelf(): Boolean {
+        if (firstFocusableShelfLazyIndex < 0) return false
+        if (runCatching { firstShelfFocusRequester.requestFocus() }.getOrDefault(false)) {
+            return true
+        }
+        coroutineScope.launch {
+            listState.animateScrollToItem(firstFocusableShelfLazyIndex)
+            withFrameNanos {}
+            runCatching { firstShelfFocusRequester.requestFocus() }
+        }
+        return true
+    }
+
+    val navigateUpFromFirstShelf: () -> Boolean = {
+        if (featuredCount > 0) {
+            if (listState.firstVisibleItemIndex > 0 ||
+                listState.firstVisibleItemScrollOffset > 0 ||
+                !runCatching { heroFocusRequester.requestFocus() }.getOrDefault(false)
+            ) {
+                coroutineScope.launch {
+                    listState.animateScrollToItem(0)
+                    onScrollOffsetChange(0.dp)
+                    withFrameNanos {}
+                    runCatching { heroFocusRequester.requestFocus() }
+                }
+            }
+            true
+        } else if (onNavigateUpToHeader != null) {
+            if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+                coroutineScope.launch {
+                    listState.animateScrollToItem(0)
+                    onScrollOffsetChange(0.dp)
+                    withFrameNanos {}
+                    onNavigateUpToHeader()
+                }
+            } else {
+                onScrollOffsetChange(0.dp)
+                onNavigateUpToHeader()
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    LaunchedEffect(headerDownRequestNonce) {
+        if (headerDownRequestNonce > 0 && isActiveSection) {
+            if (featuredCount > 0) {
+                if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+                    listState.animateScrollToItem(0)
+                    withFrameNanos {}
+                }
+                runCatching { heroFocusRequester.requestFocus() }
+            } else if (firstFocusableShelfLazyIndex >= 0) {
+                if (listState.firstVisibleItemIndex > firstFocusableShelfLazyIndex) {
+                    listState.animateScrollToItem(firstFocusableShelfLazyIndex)
+                    withFrameNanos {}
+                }
+                if (!runCatching { firstShelfFocusRequester.requestFocus() }.getOrDefault(false)) {
+                    listState.animateScrollToItem(firstFocusableShelfLazyIndex)
+                    withFrameNanos {}
+                    runCatching { firstShelfFocusRequester.requestFocus() }
+                }
+            }
+        }
+    }
     val effectiveLargeUi = largeUi && !portrait
     val horizontalInset = if (portrait) tokens.vh * 2f else tokens.vw * 5f
     val shelfSpacing = tokens.u * 1f
@@ -263,19 +363,17 @@ internal fun HomeScreen(
     ) {
         val cardDims = calculateCardDimensions(maxWidth, maxHeight, portrait, largeUi)
         val screenWidthPx = with(density) { maxWidth.toPx().coerceAtLeast(1f) }
-        val enabledHomeSections = remember(homeLayout.sections) {
-            homeLayout.sections.filter { it.enabled && it.id != "continue_watching" }
-        }
-        val sectionById = remember(feed.sections) {
-            feed.sections.associateBy { it.id }
-        }
         val showPullIndicator by remember(pullEnabled) {
             derivedStateOf { pullEnabled && (pullDistancePx > 0f || isRefreshingAnim) }
         }
+        val topPad = if (featuredCount == 0 && !loading) {
+            if (portrait) tokens.vh * 2f + tokens.sysStatHeight else tokens.vw * 8f
+        } else 0.dp
 
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = topPad),
             verticalArrangement = Arrangement.spacedBy(shelfSpacing)
         ) {
             if (featuredCount > 0) {
@@ -285,23 +383,53 @@ internal fun HomeScreen(
                             .fillMaxWidth()
                             .height(heroHeight)
                             .onPreviewKeyEvent { event ->
-                                if (featuredCount > 1 && event.type == KeyEventType.KeyDown) {
-                                    when (event.key) {
-                                        Key.DirectionLeft -> {
-                                            playClickSound()
-                                            lastHeroTouchMs = System.currentTimeMillis()
-                                            currentSlideIndex = (currentSlideIndex - 1 + featuredCount) % featuredCount
-                                            true
+                                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                when {
+                                    featuredCount > 1 && event.key == Key.DirectionLeft -> {
+                                        playClickSound()
+                                        lastHeroTouchMs = System.currentTimeMillis()
+                                        val keepFocus = featuredFocused
+                                        currentSlideIndex = (currentSlideIndex - 1 + featuredCount) % featuredCount
+                                        if (keepFocus && isActiveSection) {
+                                            coroutineScope.launch {
+                                                withFrameNanos {}
+                                                runCatching { heroFocusRequester.requestFocus() }
+                                            }
                                         }
-                                        Key.DirectionRight -> {
-                                            playClickSound()
-                                            lastHeroTouchMs = System.currentTimeMillis()
-                                            currentSlideIndex = (currentSlideIndex + 1) % featuredCount
-                                            true
-                                        }
-                                        else -> false
+                                        true
                                     }
-                                } else false
+                                    featuredCount > 1 && event.key == Key.DirectionRight -> {
+                                        playClickSound()
+                                        lastHeroTouchMs = System.currentTimeMillis()
+                                        val keepFocus = featuredFocused
+                                        currentSlideIndex = (currentSlideIndex + 1) % featuredCount
+                                        if (keepFocus && isActiveSection) {
+                                            coroutineScope.launch {
+                                                withFrameNanos {}
+                                                runCatching { heroFocusRequester.requestFocus() }
+                                            }
+                                        }
+                                        true
+                                    }
+                                    event.key == Key.DirectionUp && onNavigateUpToHeader != null -> {
+                                        if (listState.firstVisibleItemIndex > 0 ||
+                                            listState.firstVisibleItemScrollOffset > 0
+                                        ) {
+                                            coroutineScope.launch {
+                                                listState.scrollToItem(0)
+                                                onScrollOffsetChange(0.dp)
+                                                withFrameNanos {}
+                                                onNavigateUpToHeader()
+                                            }
+                                        } else {
+                                            onScrollOffsetChange(0.dp)
+                                            onNavigateUpToHeader()
+                                        }
+                                        true
+                                    }
+                                    event.key == Key.DirectionDown -> focusFirstShelf()
+                                    else -> false
+                                }
                             }
                             .pointerInput(featuredCount, screenWidthPx) {
                                 if (featuredCount <= 1) return@pointerInput
@@ -343,6 +471,7 @@ internal fun HomeScreen(
                                 heroHeight = heroHeight,
                                 isActivePage = pageIndex == safeIndex,
                                 wallpaperActive = wallpaperUrl.isNotBlank(),
+                                focusRequester = if (isActiveSection && pageIndex == safeIndex) heroFocusRequester else null,
                                 onFocusChanged = { featuredFocused = it },
                                 onClick = { onAnimeSelected(anime) }
                             )
@@ -375,9 +504,11 @@ internal fun HomeScreen(
                                             .height(tokens.u * 0.7f)
                                             .clip(CircleShape)
                                             .background(Color.White.copy(alpha = if (isSelected) 1f else 0.5f))
-                                            .clickable {
-                                                lastHeroTouchMs = System.currentTimeMillis()
-                                                currentSlideIndex = index
+                                            .pointerInput(index) {
+                                                detectTapGestures {
+                                                    lastHeroTouchMs = System.currentTimeMillis()
+                                                    currentSlideIndex = index
+                                                }
                                             }
                                     )
                                 }
@@ -403,8 +534,11 @@ internal fun HomeScreen(
             }
 
             var firstShelfAfterFeatured = true
-            enabledHomeSections.forEach { pref ->
+            enabledHomeSections.forEachIndexed { shelfIdx, pref ->
                 val shelfOverlap = if (featuredCount > 0 && firstShelfAfterFeatured) firstShelfOverlap else 0.dp
+                val isFirstFocusableShelf = isActiveSection && shelfIdx == firstFocusableShelfSectionIndex
+                val rowRequester = if (isFirstFocusableShelf) firstShelfFocusRequester else null
+                val rowUpHandler = if (isFirstFocusableShelf) navigateUpFromFirstShelf else null
                 if (pref.id == "altab") {
                     val tabItems = sectionById[alTabSelected]?.items.orEmpty()
                     item(key = "home_shelf_altab", contentType = "home_tabbed_shelf") {
@@ -419,6 +553,8 @@ internal fun HomeScreen(
                                 cardDims = cardDims,
                                 largeUi = effectiveLargeUi,
                                 maskEnabled = maskEnabled,
+                                firstFocusRequester = rowRequester,
+                                onNavigateUpFromTopShelf = rowUpHandler,
                                 onAnimeSelected = onAnimeSelected
                             )
                         }
@@ -439,6 +575,8 @@ internal fun HomeScreen(
                                 largeUi = effectiveLargeUi,
                                 maskEnabled = maskEnabled,
                                 isAniListCatalogShelf = pref.id.startsWith("al"),
+                                firstFocusRequester = rowRequester,
+                                onNavigateUpFromTopShelf = rowUpHandler,
                                 onAnimeSelected = onAnimeSelected
                             )
                         }
@@ -450,12 +588,16 @@ internal fun HomeScreen(
             item(key = "home_about", contentType = "home_about") {
                 val resolvedSource = sourceName.ifBlank { "Gotaku" }
                 val aboutShadow = animeTvTextShadow(blurMultiplier = 0.2f, offsetMultiplier = 0.2f)
+                var aboutFocused by remember { mutableStateOf(false) }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .then(
                             if (onAboutFooterClick != null) {
-                                Modifier.clickable(onClick = onAboutFooterClick)
+                                Modifier
+                                    .onFocusChanged { aboutFocused = it.hasFocus }
+                                    .navigationClickable(onClick = onAboutFooterClick)
+                                    .navigationFocusable()
                             } else Modifier
                         )
                         .padding(
@@ -466,9 +608,9 @@ internal fun HomeScreen(
                 ) {
                     Text(
                         text = "AnimeTV",
-                        color = Color.White.copy(alpha = 0.65f),
+                        color = if (aboutFocused) colors.accent1 else Color.White.copy(alpha = 0.65f),
                         fontSize = fsSp(tokens.fs12),
-                        fontWeight = FontWeight.Normal,
+                        fontWeight = if (aboutFocused) FontWeight.Bold else FontWeight.Normal,
                         style = LocalTextStyle.current.copy(shadow = aboutShadow),
                         textAlign = TextAlign.Center
                     )
@@ -567,6 +709,7 @@ private fun FeaturedHero(
     heroHeight: Dp,
     isActivePage: Boolean,
     wallpaperActive: Boolean,
+    focusRequester: FocusRequester? = null,
     onFocusChanged: (Boolean) -> Unit,
     onClick: () -> Unit
 ) {
@@ -625,11 +768,13 @@ private fun FeaturedHero(
             .height(heroHeight)
             .background(Color.Black)
             .hoverable(interactionSource)
-            .navigationClickable(onClick = onClick)
             .onFocusChanged {
-                focused = it.isFocused
-                onFocusChanged(it.isFocused)
+                val active = it.hasFocus
+                focused = active
+                onFocusChanged(active)
             }
+            .navigationClickable(onClick = onClick)
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .navigationFocusable()
     ) {
         val heroImageRequest = remember(imageUrl, imageCdn, maxWidth, heroHeight, portrait, isLowRam, platformContext) {
@@ -970,9 +1115,14 @@ private fun HomeStandardShelf(
     largeUi: Boolean,
     maskEnabled: Boolean,
     isAniListCatalogShelf: Boolean = false,
+    firstFocusRequester: FocusRequester? = null,
+    onNavigateUpFromTopShelf: (() -> Boolean)? = null,
     onAnimeSelected: (Anime) -> Unit
 ) {
     val rowState = rememberLazyListState()
+    val firstVisibleIdx by remember(rowState) {
+        derivedStateOf { rowState.firstVisibleItemIndex }
+    }
     AnimeTvTitledShelf(
         title = title,
         horizontalInset = horizontalInset,
@@ -982,13 +1132,14 @@ private fun HomeStandardShelf(
         cardHeight = cardDims.cardHeight,
         cardGap = cardDims.cardGap,
         rowState = rowState,
-        maskEnabled = maskEnabled
+        maskEnabled = maskEnabled,
+        onRowUpKey = onNavigateUpFromTopShelf
     ) {
         itemsIndexed(
             animes,
             key = { idx, anime -> "${idx}:${anime.id}" },
             contentType = { _, _ -> "anime_card" }
-        ) { _, anime ->
+        ) { idx, anime ->
             FocusCard(
                 anime = anime,
                 cardWidth = cardDims.cardWidth,
@@ -999,7 +1150,8 @@ private fun HomeStandardShelf(
                 cardTitleLineHeight = cardDims.titleLineHeight,
                 onClick = { onAnimeSelected(anime) },
                 largeUi = largeUi,
-                showBottomBadges = isAniListCatalogShelf && anime.id.startsWith("anilist:")
+                showBottomBadges = isAniListCatalogShelf && anime.id.startsWith("anilist:"),
+                firstItemFocusRequester = if (idx == firstVisibleIdx) firstFocusRequester else null
             )
         }
     }
@@ -1016,6 +1168,8 @@ private fun HomeTabbedAniListShelf(
     cardDims: CardDimensions,
     largeUi: Boolean,
     maskEnabled: Boolean,
+    firstFocusRequester: FocusRequester? = null,
+    onNavigateUpFromTopShelf: (() -> Boolean)? = null,
     onAnimeSelected: (Anime) -> Unit
 ) {
     val rowState = rememberLazyListState()
@@ -1043,7 +1197,9 @@ private fun HomeTabbedAniListShelf(
             selectedTabId = selectedTabId,
             contentActive = contentActive,
             horizontalInset = horizontalInset,
-            onTabSelected = onSelectTab
+            onTabSelected = onSelectTab,
+            tabFocusRequester = firstFocusRequester,
+            onUpKey = onNavigateUpFromTopShelf
         )
         Box(
             modifier = Modifier

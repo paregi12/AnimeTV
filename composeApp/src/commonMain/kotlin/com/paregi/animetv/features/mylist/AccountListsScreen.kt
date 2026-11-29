@@ -22,20 +22,27 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.paregi.animetv.core.theme.IconGlyphs
 import com.paregi.animetv.core.theme.LocalAnimeTvTokens
@@ -48,7 +55,6 @@ import com.paregi.animetv.core.ui.AnimeTvShelfPlaceholder
 import com.paregi.animetv.core.ui.AnimeTvTitledShelf
 import com.paregi.animetv.core.ui.CardBadgeMode
 import com.paregi.animetv.core.ui.CardDimensions
-import com.paregi.animetv.core.ui.ConfirmDialog
 import com.paregi.animetv.core.ui.FocusCard
 import com.paregi.animetv.core.ui.calculateCardDimensions
 import com.paregi.animetv.core.ui.pbMenuEdgeFadeMask
@@ -121,7 +127,11 @@ internal fun OriginalStyleMyListScreen(
     onHistorySelected: (WatchProgress) -> Unit,
     onClearWatchHistory: () -> Unit,
     onScrollOffsetChange: (Dp) -> Unit = {},
-    selectedSource: Int? = null
+    selectedSource: Int? = null,
+    isActiveSection: Boolean = true,
+    firstShelfFocusRequester: FocusRequester = remember { FocusRequester() },
+    headerDownRequestNonce: Int = 0,
+    onNavigateUpToHeader: (() -> Unit)? = null
 ) {
     UnifiedMyListScreen(
         watchlist = watchlist,
@@ -136,7 +146,11 @@ internal fun OriginalStyleMyListScreen(
         onHistorySelected = onHistorySelected,
         onClearWatchHistory = onClearWatchHistory,
         onScrollOffsetChange = onScrollOffsetChange,
-        selectedSource = selectedSource
+        selectedSource = selectedSource,
+        isActiveSection = isActiveSection,
+        firstShelfFocusRequester = firstShelfFocusRequester,
+        headerDownRequestNonce = headerDownRequestNonce,
+        onNavigateUpToHeader = onNavigateUpToHeader
     )
 }
 
@@ -154,7 +168,11 @@ internal fun AccountListsScreen(
     onHistorySelected: (WatchProgress) -> Unit,
     onClearWatchHistory: () -> Unit,
     onScrollOffsetChange: (Dp) -> Unit = {},
-    selectedSource: Int? = null
+    selectedSource: Int? = null,
+    isActiveSection: Boolean = true,
+    firstShelfFocusRequester: FocusRequester = remember { FocusRequester() },
+    headerDownRequestNonce: Int = 0,
+    onNavigateUpToHeader: (() -> Unit)? = null
 ) {
     UnifiedMyListScreen(
         watchlist = watchlist,
@@ -169,7 +187,11 @@ internal fun AccountListsScreen(
         onHistorySelected = onHistorySelected,
         onClearWatchHistory = onClearWatchHistory,
         onScrollOffsetChange = onScrollOffsetChange,
-        selectedSource = selectedSource
+        selectedSource = selectedSource,
+        isActiveSection = isActiveSection,
+        firstShelfFocusRequester = firstShelfFocusRequester,
+        headerDownRequestNonce = headerDownRequestNonce,
+        onNavigateUpToHeader = onNavigateUpToHeader
     )
 }
 
@@ -194,7 +216,11 @@ private fun UnifiedMyListScreen(
     onHistorySelected: (WatchProgress) -> Unit,
     onClearWatchHistory: () -> Unit,
     onScrollOffsetChange: (Dp) -> Unit = {},
-    selectedSource: Int? = null
+    selectedSource: Int? = null,
+    isActiveSection: Boolean = true,
+    firstShelfFocusRequester: FocusRequester = remember { FocusRequester() },
+    headerDownRequestNonce: Int = 0,
+    onNavigateUpToHeader: (() -> Unit)? = null
 ) {
     @Suppress("UNUSED_VARIABLE")
     val unusedLayoutCb = onMyListLayoutChange
@@ -205,7 +231,6 @@ private fun UnifiedMyListScreen(
     val density = LocalDensity.current
     val maskEnabled = !LocalPerformanceEffects.current.performanceEffectDisabled(3)
 
-    var clearHistoryStage by remember { mutableIntStateOf(0) }
     var malTabStatus by remember { mutableStateOf("watching") }
     var aniListTabStatus by remember { mutableStateOf("CURRENT") }
 
@@ -320,6 +345,78 @@ private fun UnifiedMyListScreen(
         visibleHistory.associateBy { it.animeId to (it.anime?.sourceIndex ?: SourceCatalog.GOTAKU_INDEX) }
     }
 
+    val firstFocusableSectionIndex = visibleSections.indexOfFirst { sectionId ->
+        when (sectionId) {
+            "maltab", "anilisttab" -> true
+            "mal" -> pagedCache[shelfKey(AccountProvider.MAL, "watching")]?.entries.orEmpty().isNotEmpty()
+            "malplan" -> pagedCache[shelfKey(AccountProvider.MAL, "plan_to_watch")]?.entries.orEmpty().isNotEmpty()
+            "anilist" -> pagedCache[shelfKey(AccountProvider.ANILIST, "CURRENT")]?.entries.orEmpty().isNotEmpty()
+            "anilistplan" -> pagedCache[shelfKey(AccountProvider.ANILIST, "PLANNING")]?.entries.orEmpty().isNotEmpty()
+            "fav" -> visibleWatchlist.isNotEmpty()
+            "history" -> visibleHistory.isNotEmpty()
+            else -> false
+        }
+    }
+    val firstFocusableLazyIndex = if (firstFocusableSectionIndex >= 0) {
+        (if (tokens.portrait) 1 else 0) + firstFocusableSectionIndex
+    } else -1
+
+    val navigateUpFromFirstShelf: (() -> Boolean)? = if (isActiveSection && onNavigateUpToHeader != null) {
+        {
+            if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+                paginationScope.launch {
+                    listState.animateScrollToItem(0)
+                    onScrollOffsetChange(0.dp)
+                    withFrameNanos {}
+                    onNavigateUpToHeader()
+                }
+            } else {
+                onScrollOffsetChange(0.dp)
+                onNavigateUpToHeader()
+            }
+            true
+        }
+    } else null
+
+    LaunchedEffect(headerDownRequestNonce) {
+        if (headerDownRequestNonce > 0 && isActiveSection && firstFocusableLazyIndex >= 0) {
+            if (listState.firstVisibleItemIndex > firstFocusableLazyIndex) {
+                listState.animateScrollToItem(firstFocusableLazyIndex)
+                withFrameNanos {}
+            }
+            if (!runCatching { firstShelfFocusRequester.requestFocus() }.getOrDefault(false)) {
+                listState.animateScrollToItem(firstFocusableLazyIndex)
+                withFrameNanos {}
+                runCatching { firstShelfFocusRequester.requestFocus() }
+            }
+        }
+    }
+
+    var historyHasFocus by remember { mutableStateOf(false) }
+    var prevHistoryNonEmpty by remember { mutableStateOf(visibleHistory.isNotEmpty()) }
+    LaunchedEffect(visibleHistory.isEmpty()) {
+        val wasNonEmpty = prevHistoryNonEmpty
+        prevHistoryNonEmpty = visibleHistory.isNotEmpty()
+        if (wasNonEmpty && visibleHistory.isEmpty() && historyHasFocus && isActiveSection) {
+            historyHasFocus = false
+            if (firstFocusableLazyIndex >= 0) {
+                listState.animateScrollToItem(firstFocusableLazyIndex)
+                withFrameNanos {}
+                if (!runCatching { firstShelfFocusRequester.requestFocus() }.getOrDefault(false)) {
+                    listState.scrollToItem(0)
+                    onScrollOffsetChange(0.dp)
+                    withFrameNanos {}
+                    onNavigateUpToHeader?.invoke()
+                }
+            } else {
+                listState.animateScrollToItem(0)
+                onScrollOffsetChange(0.dp)
+                withFrameNanos {}
+                onNavigateUpToHeader?.invoke()
+            }
+        }
+    }
+
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val portrait = tokens.portrait
         val horizontalInset = if (portrait) tokens.vh * 2f else tokens.vw * 5f
@@ -376,7 +473,10 @@ private fun UnifiedMyListScreen(
                     )
                 }
             } else {
-                visibleSections.forEach { sectionId ->
+                visibleSections.forEachIndexed { shelfIdx, sectionId ->
+                    val isFirstFocusableShelf = isActiveSection && shelfIdx == firstFocusableSectionIndex
+                    val rowRequester = if (isFirstFocusableShelf) firstShelfFocusRequester else null
+                    val rowUpHandler = if (isFirstFocusableShelf) navigateUpFromFirstShelf else null
                     when (sectionId) {
                         "maltab" -> {
                             item(key = "mylist_maltab", contentType = "mylist_tabbed_shelf") {
@@ -392,6 +492,8 @@ private fun UnifiedMyListScreen(
                                     cardDims = cardDims,
                                     largeUi = tokens.largeUi,
                                     maskEnabled = maskEnabled,
+                                    firstFocusRequester = rowRequester,
+                                    onNavigateUpFromTopShelf = rowUpHandler,
                                     onOpenAnime = openAccountAnime,
                                     onNearEnd = { requestNextPage(AccountProvider.MAL, malTabStatus) }
                                 )
@@ -408,6 +510,8 @@ private fun UnifiedMyListScreen(
                                     cardDims = cardDims,
                                     largeUi = tokens.largeUi,
                                     maskEnabled = maskEnabled,
+                                    firstFocusRequester = rowRequester,
+                                    onNavigateUpFromTopShelf = rowUpHandler,
                                     onOpenAnime = openAccountAnime,
                                     onNearEnd = { requestNextPage(AccountProvider.MAL, "watching") }
                                 )
@@ -424,6 +528,8 @@ private fun UnifiedMyListScreen(
                                     cardDims = cardDims,
                                     largeUi = tokens.largeUi,
                                     maskEnabled = maskEnabled,
+                                    firstFocusRequester = rowRequester,
+                                    onNavigateUpFromTopShelf = rowUpHandler,
                                     onOpenAnime = openAccountAnime,
                                     onNearEnd = { requestNextPage(AccountProvider.MAL, "plan_to_watch") }
                                 )
@@ -443,6 +549,8 @@ private fun UnifiedMyListScreen(
                                     cardDims = cardDims,
                                     largeUi = tokens.largeUi,
                                     maskEnabled = maskEnabled,
+                                    firstFocusRequester = rowRequester,
+                                    onNavigateUpFromTopShelf = rowUpHandler,
                                     onOpenAnime = openAccountAnime,
                                     onNearEnd = { requestNextPage(AccountProvider.ANILIST, aniListTabStatus) }
                                 )
@@ -459,6 +567,8 @@ private fun UnifiedMyListScreen(
                                     cardDims = cardDims,
                                     largeUi = tokens.largeUi,
                                     maskEnabled = maskEnabled,
+                                    firstFocusRequester = rowRequester,
+                                    onNavigateUpFromTopShelf = rowUpHandler,
                                     onOpenAnime = openAccountAnime,
                                     onNearEnd = { requestNextPage(AccountProvider.ANILIST, "CURRENT") }
                                 )
@@ -475,6 +585,8 @@ private fun UnifiedMyListScreen(
                                     cardDims = cardDims,
                                     largeUi = tokens.largeUi,
                                     maskEnabled = maskEnabled,
+                                    firstFocusRequester = rowRequester,
+                                    onNavigateUpFromTopShelf = rowUpHandler,
                                     onOpenAnime = openAccountAnime,
                                     onNearEnd = { requestNextPage(AccountProvider.ANILIST, "PLANNING") }
                                 )
@@ -491,53 +603,38 @@ private fun UnifiedMyListScreen(
                                     cardDims = cardDims,
                                     largeUi = tokens.largeUi,
                                     maskEnabled = maskEnabled,
+                                    firstFocusRequester = rowRequester,
+                                    onNavigateUpFromTopShelf = rowUpHandler,
                                     onOpenAnime = onOpenAnime
                                 )
                             }
                         }
                         "history" -> {
                             item(key = "mylist_history", contentType = "mylist_history_shelf") {
-                                HistoryListShelf(
-                                    title = myListSectionTitle("history"),
-                                    history = visibleHistory,
-                                    horizontalInset = horizontalInset,
-                                    cardDims = cardDims,
-                                    largeUi = tokens.largeUi,
-                                    maskEnabled = maskEnabled,
-                                    onHistorySelected = onHistorySelected,
-                                    onRequestClear = { clearHistoryStage = 1 }
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .onFocusChanged { historyHasFocus = it.hasFocus }
+                                ) {
+                                    HistoryListShelf(
+                                        title = myListSectionTitle("history"),
+                                        history = visibleHistory,
+                                        horizontalInset = horizontalInset,
+                                        cardDims = cardDims,
+                                        largeUi = tokens.largeUi,
+                                        maskEnabled = maskEnabled,
+                                        firstFocusRequester = rowRequester,
+                                        onNavigateUpFromTopShelf = rowUpHandler,
+                                        onHistorySelected = onHistorySelected,
+                                        onRequestClear = onClearWatchHistory
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
         }
-    }
-
-    if (clearHistoryStage > 0) {
-        ConfirmDialog(
-            title = if (clearHistoryStage == 1) "Clear Watch History" else "Confirm Watch History",
-            titleIcon = IconGlyphs.Warning,
-            message = if (clearHistoryStage == 1) {
-                "<h6><c>warning</c> WARNING!!!</h6>" +
-                    "This action will clear your watch history, and <b>can't be restored</b>.<br>" +
-                    "<b>You want to continue?</b>"
-            } else {
-                "<h6><c>warning</c> WARNING!!!</h6>" +
-                    "You Have <b>${visibleHistory.size}</b> anime in your watch history.<br>" +
-                    "<b>Clear it now?</b>"
-            },
-            onConfirm = {
-                if (clearHistoryStage == 1) {
-                    clearHistoryStage = 2
-                } else {
-                    clearHistoryStage = 0
-                    onClearWatchHistory()
-                }
-            },
-            onDismiss = { clearHistoryStage = 0 }
-        )
     }
 }
 
@@ -550,10 +647,15 @@ private fun AccountShelf(
     cardDims: CardDimensions,
     largeUi: Boolean,
     maskEnabled: Boolean,
+    firstFocusRequester: FocusRequester? = null,
+    onNavigateUpFromTopShelf: (() -> Boolean)? = null,
     onOpenAnime: (Anime) -> Unit,
     onNearEnd: () -> Unit
 ) {
     val rowState = rememberLazyListState()
+    val firstVisibleIdx by remember(rowState) {
+        derivedStateOf { rowState.firstVisibleItemIndex }
+    }
     val nearEnd by remember(state.entries.size, state.hasNextPage, state.loading) {
         derivedStateOf {
             if (!state.hasNextPage || state.loading || state.entries.isEmpty()) false
@@ -576,13 +678,16 @@ private fun AccountShelf(
         cardHeight = cardDims.cardHeight,
         cardGap = cardDims.cardGap,
         rowState = rowState,
-        maskEnabled = maskEnabled
+        maskEnabled = maskEnabled,
+        onRowUpKey = onNavigateUpFromTopShelf
     ) {
         accountEntryCards(
             entries = state.entries,
             cardDims = cardDims,
             largeUi = largeUi,
             isAniList = isAniList,
+            firstFocusRequester = firstFocusRequester,
+            firstVisibleIdx = firstVisibleIdx,
             onOpenAnime = onOpenAnime
         )
     }
@@ -600,6 +705,8 @@ private fun AccountTabbedShelf(
     cardDims: CardDimensions,
     largeUi: Boolean,
     maskEnabled: Boolean,
+    firstFocusRequester: FocusRequester? = null,
+    onNavigateUpFromTopShelf: (() -> Boolean)? = null,
     onOpenAnime: (Anime) -> Unit,
     onNearEnd: () -> Unit
 ) {
@@ -615,7 +722,9 @@ private fun AccountTabbedShelf(
             selectedTabId = selectedStatus,
             contentActive = contentActive,
             horizontalInset = horizontalInset,
-            onTabSelected = onSelectStatus
+            onTabSelected = onSelectStatus,
+            tabFocusRequester = firstFocusRequester,
+            onUpKey = onNavigateUpFromTopShelf
         )
         Box(
             modifier = Modifier
@@ -623,6 +732,7 @@ private fun AccountTabbedShelf(
                 .onFocusChanged { contentActive = it.hasFocus }
         ) {
             AccountEntriesRow(
+                selectedStatus = selectedStatus,
                 entries = state.entries,
                 loading = state.loading,
                 hasNextPage = state.hasNextPage,
@@ -640,6 +750,7 @@ private fun AccountTabbedShelf(
 
 @Composable
 private fun AccountEntriesRow(
+    selectedStatus: String,
     entries: List<TrackedAnimeEntry>,
     loading: Boolean,
     hasNextPage: Boolean,
@@ -651,6 +762,10 @@ private fun AccountEntriesRow(
     onOpenAnime: (Anime) -> Unit,
     onNearEnd: () -> Unit
 ) {
+    val rowState = rememberLazyListState()
+    LaunchedEffect(selectedStatus) {
+        rowState.scrollToItem(0)
+    }
     if (entries.isEmpty()) {
         AnimeTvShelfPlaceholder(
             loading = loading,
@@ -659,7 +774,6 @@ private fun AccountEntriesRow(
         )
         return
     }
-    val rowState = rememberLazyListState()
     val nearEnd by remember(entries.size, hasNextPage, loading) {
         derivedStateOf {
             if (!hasNextPage || loading) false
@@ -696,6 +810,8 @@ private fun LazyListScope.accountEntryCards(
     cardDims: CardDimensions,
     largeUi: Boolean,
     isAniList: Boolean,
+    firstFocusRequester: FocusRequester? = null,
+    firstVisibleIdx: Int = 0,
     onOpenAnime: (Anime) -> Unit
 ) {
     val badgeMode = if (isAniList) CardBadgeMode.AniListMyList else CardBadgeMode.MalMyList
@@ -703,7 +819,7 @@ private fun LazyListScope.accountEntryCards(
         entries,
         key = { idx, it -> "${idx}:${it.status}:${it.anime.id}" },
         contentType = { _, _ -> "anime_card" }
-    ) { _, entry ->
+    ) { idx, entry ->
         val epLabel = if (entry.progress > 0) "${entry.progress}" else "-"
         FocusCard(
             anime = entry.anime,
@@ -717,7 +833,8 @@ private fun LazyListScope.accountEntryCards(
             progressEpisode = epLabel,
             largeUi = largeUi,
             isAniListCard = isAniList,
-            badgeMode = badgeMode
+            badgeMode = badgeMode,
+            firstItemFocusRequester = if (idx == firstVisibleIdx) firstFocusRequester else null
         )
     }
 }
@@ -732,9 +849,14 @@ private fun LocalListShelf(
     cardDims: CardDimensions,
     largeUi: Boolean,
     maskEnabled: Boolean,
+    firstFocusRequester: FocusRequester? = null,
+    onNavigateUpFromTopShelf: (() -> Boolean)? = null,
     onOpenAnime: (Anime) -> Unit
 ) {
     val rowState = rememberLazyListState()
+    val firstVisibleIdx by remember(rowState) {
+        derivedStateOf { rowState.firstVisibleItemIndex }
+    }
     AnimeTvTitledShelf(
         title = title,
         horizontalInset = horizontalInset,
@@ -744,13 +866,14 @@ private fun LocalListShelf(
         cardHeight = cardDims.cardHeight,
         cardGap = cardDims.cardGap,
         rowState = rowState,
-        maskEnabled = maskEnabled
+        maskEnabled = maskEnabled,
+        onRowUpKey = onNavigateUpFromTopShelf
     ) {
         itemsIndexed(
             animes,
             key = { idx, it -> "fav:${idx}:${it.sourceIndex}:${it.id}" },
             contentType = { _, _ -> "anime_card" }
-        ) { _, anime ->
+        ) { idx, anime ->
             val progress = historyByAnimeKey[anime.id to anime.sourceIndex]
             val progressFormat = progress?.anime?.format?.takeIf { it.isNotBlank() }
             val cardAnime = if (anime.format.isNullOrBlank() && progressFormat != null) {
@@ -773,7 +896,8 @@ private fun LocalListShelf(
                 progressPercent = pct,
                 progressEpisode = epLabel,
                 largeUi = largeUi,
-                badgeMode = CardBadgeMode.LocalMyList
+                badgeMode = CardBadgeMode.LocalMyList,
+                firstItemFocusRequester = if (idx == firstVisibleIdx) firstFocusRequester else null
             )
         }
     }
@@ -787,11 +911,16 @@ private fun HistoryListShelf(
     cardDims: CardDimensions,
     largeUi: Boolean,
     maskEnabled: Boolean,
+    firstFocusRequester: FocusRequester? = null,
+    onNavigateUpFromTopShelf: (() -> Boolean)? = null,
     onHistorySelected: (WatchProgress) -> Unit,
     onRequestClear: () -> Unit
 ) {
     val tokens = LocalAnimeTvTokens.current
     val rowState = rememberLazyListState()
+    val firstVisibleIdx by remember(rowState) {
+        derivedStateOf { rowState.firstVisibleItemIndex }
+    }
     var clearFocused by remember { mutableStateOf(false) }
 
     AnimeTvTitledShelf(
@@ -804,13 +933,23 @@ private fun HistoryListShelf(
         cardGap = cardDims.cardGap,
         rowState = rowState,
         maskEnabled = maskEnabled,
+        onRowUpKey = onNavigateUpFromTopShelf,
         trailingHeaderContent = if (history.isNotEmpty()) {
             {
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(tokens.u * 0.4f))
                         .background(if (clearFocused) Color(0xFF880000) else Color(0x22FF5555))
-                        .onFocusChanged { clearFocused = it.isFocused }
+                        .onFocusChanged { clearFocused = it.hasFocus }
+                        .then(
+                            if (onNavigateUpFromTopShelf != null) {
+                                Modifier.onPreviewKeyEvent { event ->
+                                    if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp) {
+                                        onNavigateUpFromTopShelf()
+                                    } else false
+                                }
+                            } else Modifier
+                        )
                         .navigationClickable(onClick = onRequestClear)
                         .navigationFocusable()
                         .padding(horizontal = tokens.u * 0.8f, vertical = tokens.u * 0.25f),
@@ -837,7 +976,7 @@ private fun HistoryListShelf(
             history,
             key = { idx, it -> "history:${idx}:${it.anime?.sourceIndex ?: SourceCatalog.GOTAKU_INDEX}:${it.animeId}:${it.episodeId}" },
             contentType = { _, _ -> "anime_card" }
-        ) { _, progress ->
+        ) { idx, progress ->
             val anime = progress.anime ?: return@itemsIndexed
             val pct = progress.durationMs.takeIf { it > 0 }?.let {
                 (progress.positionMs.toFloat() / it.toFloat()).coerceIn(0f, 1f)
@@ -856,7 +995,8 @@ private fun HistoryListShelf(
                 progressPercent = pct,
                 progressEpisode = epLabel,
                 largeUi = largeUi,
-                badgeMode = CardBadgeMode.LocalMyList
+                badgeMode = CardBadgeMode.LocalMyList,
+                firstItemFocusRequester = if (idx == firstVisibleIdx) firstFocusRequester else null
             )
         }
     }

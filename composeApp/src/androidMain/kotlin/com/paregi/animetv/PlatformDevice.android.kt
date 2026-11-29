@@ -7,6 +7,7 @@ import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.view.InputDevice
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.Window
 import androidx.compose.runtime.Composable
@@ -42,16 +43,15 @@ actual fun platformIsTouchDevice(): Boolean {
     }
     val window = remember(context) { context.findActivity()?.window }
 
-    DisposableEffect(window, view, isTouch) {
-        if (isTouch) {
-            return@DisposableEffect onDispose {}
-        }
+    DisposableEffect(window, view) {
         if (window != null) {
             val originalCallback = window.callback
             if (originalCallback != null) {
-                val wrapper = TouchObservingWindowCallback(originalCallback) {
-                    isTouch = true
-                }
+                val wrapper = TouchObservingWindowCallback(
+                    delegate = originalCallback,
+                    onTouchDetected = { if (!isTouch) isTouch = true },
+                    onDpadDetected = { if (isTouch) isTouch = false }
+                )
                 window.callback = wrapper
                 return@DisposableEffect onDispose {
                     if (window.callback === wrapper) {
@@ -61,13 +61,20 @@ actual fun platformIsTouchDevice(): Boolean {
             }
         }
         view.setOnTouchListener { _, event ->
-            if (isPhysicalTouchDown(event)) {
+            if (isPhysicalTouchDown(event) && !isTouch) {
                 isTouch = true
+            }
+            false
+        }
+        view.setOnKeyListener { _, _, event ->
+            if (event != null && isDpadNavigationKeyDown(event) && isTouch) {
+                isTouch = false
             }
             false
         }
         onDispose {
             view.setOnTouchListener(null)
+            view.setOnKeyListener(null)
         }
     }
 
@@ -85,13 +92,33 @@ actual fun platformIsLowRamDevice(): Boolean {
 
 private class TouchObservingWindowCallback(
     private val delegate: Window.Callback,
-    private val onTouchDetected: () -> Unit
+    private val onTouchDetected: () -> Unit,
+    private val onDpadDetected: () -> Unit
 ) : Window.Callback by delegate {
     override fun dispatchTouchEvent(event: MotionEvent?): Boolean {
         if (event != null && isPhysicalTouchDown(event)) {
             onTouchDetected()
         }
         return delegate.dispatchTouchEvent(event)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent?): Boolean {
+        if (event != null && isDpadNavigationKeyDown(event)) {
+            onDpadDetected()
+        }
+        return delegate.dispatchKeyEvent(event)
+    }
+}
+
+private fun isDpadNavigationKeyDown(event: KeyEvent): Boolean {
+    if (event.action != KeyEvent.ACTION_DOWN) return false
+    return when (event.keyCode) {
+        KeyEvent.KEYCODE_DPAD_UP,
+        KeyEvent.KEYCODE_DPAD_DOWN,
+        KeyEvent.KEYCODE_DPAD_LEFT,
+        KeyEvent.KEYCODE_DPAD_RIGHT,
+        KeyEvent.KEYCODE_DPAD_CENTER -> true
+        else -> false
     }
 }
 

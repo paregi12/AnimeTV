@@ -41,7 +41,7 @@ internal fun FilterChip(label: String, value: String, selected: Boolean = false,
         modifier = Modifier
             .clip(chipShape)
             .background(chipBackground)
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged { focused = it.hasFocus }
             .navigationClickable(onClick = onClick)
             .navigationFocusable()
             .padding(horizontal = tokens.u * 0.8f, vertical = tokens.u * 0.2f),

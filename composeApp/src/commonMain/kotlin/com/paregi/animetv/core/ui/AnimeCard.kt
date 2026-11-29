@@ -37,18 +37,23 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
@@ -57,6 +62,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -166,6 +176,7 @@ internal fun FocusCard(
     badgeMode: CardBadgeMode? = null,
     showBottomBadges: Boolean = false,
     showPlayingRibbon: Boolean = false,
+    firstItemFocusRequester: FocusRequester? = null,
     onFocused: (() -> Unit)? = null
 ) {
     val tokens = LocalAnimeTvTokens.current
@@ -312,10 +323,13 @@ internal fun FocusCard(
             }
             .hoverable(interactionSource = interactionSource)
             .onFocusChanged { state ->
-                focused = state.isFocused
-                if (state.isFocused) onFocused?.invoke()
+                val active = state.hasFocus
+                val becameFocused = active && !focused
+                focused = active
+                if (becameFocused) onFocused?.invoke()
             }
             .navigationClickable(onClick = onClick)
+            .then(if (firstItemFocusRequester != null) Modifier.focusRequester(firstItemFocusRequester) else Modifier)
             .navigationFocusable()
     ) {
         if (isActive) {
@@ -923,6 +937,7 @@ internal fun AnimeTvTitledShelf(
     rowState: LazyListState,
     maskEnabled: Boolean,
     trailingHeaderContent: (@Composable () -> Unit)? = null,
+    onRowUpKey: (() -> Boolean)? = null,
     content: LazyListScope.() -> Unit
 ) {
     val tokens = LocalAnimeTvTokens.current
@@ -970,6 +985,15 @@ internal fun AnimeTvTitledShelf(
                 state = rowState,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(
+                        if (onRowUpKey != null) {
+                            Modifier.onPreviewKeyEvent { event ->
+                                if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp) {
+                                    onRowUpKey()
+                                } else false
+                            }
+                        } else Modifier
+                    )
                     .pbMenuEdgeFadeMask(rowState, enabled = maskEnabled),
                 contentPadding = PaddingValues(horizontal = horizontalInset),
                 horizontalArrangement = Arrangement.spacedBy(cardGap),
@@ -987,6 +1011,8 @@ internal fun AnimeTvInlineTabs(
     contentActive: Boolean,
     horizontalInset: Dp,
     onTabSelected: (String) -> Unit,
+    tabFocusRequester: FocusRequester? = null,
+    onUpKey: (() -> Boolean)? = null,
     onTabFocused: () -> Unit = {}
 ) {
     val tokens = LocalAnimeTvTokens.current
@@ -994,11 +1020,42 @@ internal fun AnimeTvInlineTabs(
     val maskEnabled = !LocalPerformanceEffects.current.getOrElse(3) { true }
     val rowState = rememberLazyListState()
     var anyTabFocused by remember { mutableStateOf(false) }
+    val selectedIdx = tabs.indexOfFirst { it.first == selectedTabId }
+    val selectedVisible by remember(rowState, selectedIdx) {
+        derivedStateOf {
+            val visible = rowState.layoutInfo.visibleItemsInfo
+            visible.isEmpty() || (selectedIdx >= 0 && visible.any { it.index == selectedIdx })
+        }
+    }
+    val firstVisibleTabIdx by remember(rowState) {
+        derivedStateOf { rowState.firstVisibleItemIndex }
+    }
+
+    LaunchedEffect(selectedTabId, tabs) {
+        if (selectedIdx >= 0) {
+            if (rowState.layoutInfo.visibleItemsInfo.isEmpty()) {
+                withFrameNanos {}
+            }
+            val visible = rowState.layoutInfo.visibleItemsInfo
+            if (visible.isNotEmpty() && visible.none { it.index == selectedIdx }) {
+                rowState.scrollToItem(selectedIdx)
+            }
+        }
+    }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .onFocusChanged { anyTabFocused = it.hasFocus }
+            .then(
+                if (onUpKey != null) {
+                    Modifier.onPreviewKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp) {
+                            onUpKey()
+                        } else false
+                    }
+                } else Modifier
+            )
             .padding(bottom = tokens.u * 0.5f),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1016,9 +1073,15 @@ internal fun AnimeTvInlineTabs(
             horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.5f),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            itemsIndexed(tabs, key = { _, tab -> tab.first }) { _, (tabId, tabLabel) ->
+            itemsIndexed(tabs, key = { _, tab -> tab.first }) { idx, (tabId, tabLabel) ->
                 var tabFocused by remember { mutableStateOf(false) }
                 val isSelected = tabId == selectedTabId
+                val attachToSelected = if (selectedIdx >= 0 && selectedVisible) {
+                    isSelected
+                } else {
+                    idx == firstVisibleTabIdx
+                }
+                val attachedRequester = tabFocusRequester.takeIf { attachToSelected }
                 val bgColor = when {
                     tabFocused || (isSelected && contentActive) -> colors.primary1
                     isSelected -> Color(0xFF333333)
@@ -1036,13 +1099,16 @@ internal fun AnimeTvInlineTabs(
                         .background(bgColor)
                         .border((tokens.u * 0.1f).coerceAtLeast(1.dp), borderColor, pillShape)
                         .onFocusChanged { state ->
-                            tabFocused = state.isFocused
-                            if (state.isFocused) {
+                            val active = state.hasFocus
+                            val becameFocused = active && !tabFocused
+                            tabFocused = active
+                            if (becameFocused) {
                                 onTabFocused()
                                 onTabSelected(tabId)
                             }
                         }
                         .navigationClickable { onTabSelected(tabId) }
+                        .then(if (attachedRequester != null) Modifier.focusRequester(attachedRequester) else Modifier)
                         .navigationFocusable()
                         .padding(horizontal = tokens.u * 0.8f, vertical = tokens.u * 0.25f),
                     contentAlignment = Alignment.Center

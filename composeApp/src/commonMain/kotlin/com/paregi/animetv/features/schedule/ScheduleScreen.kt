@@ -8,19 +8,25 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.paregi.animetv.PlatformAiringInfo
 import com.paregi.animetv.core.theme.IconGlyphs
 import com.paregi.animetv.core.theme.LocalAnimeTvColors
@@ -36,6 +42,7 @@ import com.paregi.animetv.domain.AiringEntry
 import com.paregi.animetv.domain.Anime
 import com.paregi.animetv.platformAiringInfo
 import com.paregi.animetv.platformScheduleDays
+import kotlinx.coroutines.launch
 
 private data class ScheduleEntry(
     val airing: AiringEntry,
@@ -54,7 +61,11 @@ internal fun ScheduleScreen(
     loading: Boolean,
     largeUi: Boolean,
     onAnimeSelected: (Anime) -> Unit,
-    onScrollOffsetChange: (Dp) -> Unit = {}
+    onScrollOffsetChange: (Dp) -> Unit = {},
+    isActiveSection: Boolean = true,
+    firstShelfFocusRequester: FocusRequester = remember { FocusRequester() },
+    headerDownRequestNonce: Int = 0,
+    onNavigateUpToHeader: (() -> Unit)? = null
 ) {
     val tokens = LocalAnimeTvTokens.current
     val colors = LocalAnimeTvColors.current
@@ -76,15 +87,65 @@ internal fun ScheduleScreen(
         entriesByOffset[todayOffset].orEmpty()
     }
 
-    val todayShelfState = remember(todayEntries) {
-        val firstUnairIndex = todayEntries.indexOfFirst { !it.hasAired }.coerceAtLeast(0)
-        LazyListState(firstVisibleItemIndex = firstUnairIndex)
+    var todayInitialScrollApplied by remember(todayOffset) { mutableStateOf(todayEntries.isNotEmpty()) }
+    val todayShelfState = remember(todayOffset) {
+        val initialIdx = if (todayEntries.isNotEmpty()) {
+            todayEntries.indexOfFirst { !it.hasAired }.coerceAtLeast(0)
+        } else 0
+        LazyListState(firstVisibleItemIndex = initialIdx)
+    }
+    LaunchedEffect(todayOffset, todayEntries) {
+        if (!todayInitialScrollApplied && todayEntries.isNotEmpty()) {
+            val firstUnairIndex = todayEntries.indexOfFirst { !it.hasAired }.coerceAtLeast(0)
+            if (firstUnairIndex > 0) {
+                todayShelfState.scrollToItem(firstUnairIndex)
+            }
+            todayInitialScrollApplied = true
+        }
     }
     val dayShelfStates = remember(scheduleDays) {
         scheduleDays.associate { it.offset to LazyListState() }
     }
 
     val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
+    val firstFocusableDayIndex = scheduleDays.indexOfFirst { day ->
+        entriesByOffset[day.offset].orEmpty().isNotEmpty()
+    }
+    val firstFocusableLazyIndex = if (firstFocusableDayIndex >= 0) {
+        (if (tokens.portrait) 1 else 0) + firstFocusableDayIndex
+    } else -1
+
+    val navigateUpFromFirstShelf: (() -> Boolean)? = if (isActiveSection && onNavigateUpToHeader != null) {
+        {
+            if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+                coroutineScope.launch {
+                    listState.animateScrollToItem(0)
+                    onScrollOffsetChange(0.dp)
+                    withFrameNanos {}
+                    onNavigateUpToHeader()
+                }
+            } else {
+                onScrollOffsetChange(0.dp)
+                onNavigateUpToHeader()
+            }
+            true
+        }
+    } else null
+
+    LaunchedEffect(headerDownRequestNonce) {
+        if (headerDownRequestNonce > 0 && isActiveSection && firstFocusableLazyIndex >= 0 && !(loading && entries.isEmpty())) {
+            if (listState.firstVisibleItemIndex > firstFocusableLazyIndex) {
+                listState.animateScrollToItem(firstFocusableLazyIndex)
+                withFrameNanos {}
+            }
+            if (!runCatching { firstShelfFocusRequester.requestFocus() }.getOrDefault(false)) {
+                listState.animateScrollToItem(firstFocusableLazyIndex)
+                withFrameNanos {}
+                runCatching { firstShelfFocusRequester.requestFocus() }
+            }
+        }
+    }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val portrait = tokens.portrait
@@ -141,9 +202,10 @@ internal fun ScheduleScreen(
                     }
                 }
 
-                scheduleDays.forEach { day ->
+                scheduleDays.forEachIndexed { dayIdx, day ->
                     val dayEntries = entriesByOffset[day.offset].orEmpty()
                     val headerTitle = if (day.isToday) "${day.dayName} (Today)" else day.dayName
+                    val isFirstFocusableDay = isActiveSection && dayIdx == firstFocusableDayIndex
                     item(key = "schedule_day_${day.offset}", contentType = "schedule_day") {
                         ScheduleDayShelf(
                             title = headerTitle,
@@ -153,6 +215,8 @@ internal fun ScheduleScreen(
                             cardDims = cardDims,
                             largeUi = largeUi && !portrait,
                             maskEnabled = maskEnabled,
+                            firstFocusRequester = if (isFirstFocusableDay) firstShelfFocusRequester else null,
+                            onNavigateUpFromTopShelf = if (isFirstFocusableDay) navigateUpFromFirstShelf else null,
                             onAnimeSelected = onAnimeSelected
                         )
                     }
@@ -171,8 +235,13 @@ private fun ScheduleDayShelf(
     cardDims: com.paregi.animetv.core.ui.CardDimensions,
     largeUi: Boolean,
     maskEnabled: Boolean,
+    firstFocusRequester: FocusRequester? = null,
+    onNavigateUpFromTopShelf: (() -> Boolean)? = null,
     onAnimeSelected: (Anime) -> Unit
 ) {
+    val firstVisibleIdx by remember(shelfState) {
+        derivedStateOf { shelfState.firstVisibleItemIndex }
+    }
     AnimeTvTitledShelf(
         title = title,
         horizontalInset = horizontalInset,
@@ -182,13 +251,14 @@ private fun ScheduleDayShelf(
         cardHeight = cardDims.cardHeight,
         cardGap = cardDims.cardGap,
         rowState = shelfState,
-        maskEnabled = maskEnabled
+        maskEnabled = maskEnabled,
+        onRowUpKey = onNavigateUpFromTopShelf
     ) {
-        items(
+        itemsIndexed(
             items = entries,
-            key = { "${it.anime.id}:${it.airingAtEpochSeconds}" },
-            contentType = { "anime_card" }
-        ) { entry ->
+            key = { _, it -> "${it.anime.id}:${it.airingAtEpochSeconds}" },
+            contentType = { _, _ -> "anime_card" }
+        ) { idx, entry ->
             FocusCard(
                 anime = entry.anime,
                 cardWidth = cardDims.cardWidth,
@@ -203,7 +273,8 @@ private fun ScheduleDayShelf(
                 posterBottomIcon = if (entry.hasAired) IconGlyphs.Done else IconGlyphs.Schedule,
                 posterBottomAired = entry.hasAired,
                 largeUi = largeUi,
-                useScheduleBadges = true
+                useScheduleBadges = true,
+                firstItemFocusRequester = if (idx == firstVisibleIdx) firstFocusRequester else null
             )
         }
     }

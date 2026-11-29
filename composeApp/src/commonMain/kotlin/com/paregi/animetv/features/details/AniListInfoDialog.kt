@@ -3,6 +3,7 @@ package com.paregi.animetv.features.details
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -128,13 +129,14 @@ internal fun AniListInfoDialog(
     val trailerController = rememberPlatformTrailerController()
     val scrollState = rememberScrollState()
     val coroutineScope = rememberCoroutineScope()
+    val density = LocalDensity.current
 
     val titleShadow = if (!textShadowDisabled) Shadow(Color.Black, Offset(0f, 1.5f), 3f) else null
 
     Column(
         modifier = modifier
-            .focusGroup()
             .focusProperties { onExit = { cancelFocusChange() } }
+            .focusGroup()
     ) {
         Box(
             modifier = Modifier
@@ -143,7 +145,13 @@ internal fun AniListInfoDialog(
                 .background(Color(0x66080808))
         ) {
             when {
-                loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                loading -> Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(initialFocusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
+                        .focusable(),
+                    contentAlignment = Alignment.Center
+                ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.8f)
@@ -161,6 +169,15 @@ internal fun AniListInfoDialog(
                     verticalArrangement = Arrangement.spacedBy(tokens.u * 1f),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    var retryFocused by remember { mutableStateOf(false) }
+                    val retryInteraction = remember { MutableInteractionSource() }
+                    val retryHovered by retryInteraction.collectIsHoveredAsState()
+                    val retryShape = RoundedCornerShape(tokens.u * 0.5f)
+                    val retryBg = when {
+                        retryFocused -> colors.primary1
+                        retryHovered -> colors.primary3
+                        else -> Color(0xFF333333)
+                    }
                     Text(
                         text = error ?: if (loaded) "Matching AniList Not Found." else "AniList details are unavailable.",
                         color = if (error != null) Color(0xFFFF7A8A) else TextSecondary,
@@ -172,10 +189,17 @@ internal fun AniListInfoDialog(
                         color = Color.White,
                         fontSize = fsSp(tokens.fs13),
                         modifier = Modifier
-                            .clip(RoundedCornerShape(tokens.u * 0.5f))
-                            .background(colors.primary1)
-                            .then(initialFocusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
+                            .clip(retryShape)
+                            .background(retryBg)
+                            .then(
+                                if (retryFocused) {
+                                    Modifier.border((tokens.u * 0.15f).coerceAtLeast(1.dp), Color.White, retryShape)
+                                } else Modifier
+                            )
+                            .hoverable(retryInteraction)
+                            .onFocusChanged { retryFocused = it.hasFocus }
                             .navigationClickable(onClick = onRetry)
+                            .then(initialFocusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
                             .navigationFocusable()
                             .padding(horizontal = tokens.u * 1.4f, vertical = tokens.u * 0.5f)
                     )
@@ -535,22 +559,22 @@ internal fun AniListInfoDialog(
                     .padding(tokens.u * 0.6f)
                     .onPreviewKeyEvent { event ->
                         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                        val step = tokens.screenHeight.value * 0.20f
+                        val step = with(density) { (tokens.screenHeight * 0.20f).roundToPx().coerceAtLeast(1) }
                         when (event.key) {
                             Key.DirectionUp -> {
-                                coroutineScope.launch { scrollState.animateScrollTo((scrollState.value - step.toInt()).coerceAtLeast(0)) }
+                                coroutineScope.launch { scrollState.animateScrollTo((scrollState.value - step).coerceAtLeast(0)) }
                                 true
                             }
                             Key.DirectionDown -> {
-                                coroutineScope.launch { scrollState.animateScrollTo((scrollState.value + step.toInt()).coerceAtMost(scrollState.maxValue)) }
+                                coroutineScope.launch { scrollState.animateScrollTo((scrollState.value + step).coerceAtMost(scrollState.maxValue)) }
                                 true
                             }
                             Key.PageUp -> {
-                                coroutineScope.launch { scrollState.animateScrollTo((scrollState.value - (step * 2).toInt()).coerceAtLeast(0)) }
+                                coroutineScope.launch { scrollState.animateScrollTo((scrollState.value - step * 2).coerceAtLeast(0)) }
                                 true
                             }
                             Key.PageDown -> {
-                                coroutineScope.launch { scrollState.animateScrollTo((scrollState.value + (step * 2).toInt()).coerceAtMost(scrollState.maxValue)) }
+                                coroutineScope.launch { scrollState.animateScrollTo((scrollState.value + step * 2).coerceAtMost(scrollState.maxValue)) }
                                 true
                             }
                             else -> false
@@ -1069,9 +1093,9 @@ private fun AniListToolButton(
             .clip(RoundedCornerShape(tokens.u * 0.5f))
             .background(bg)
             .hoverable(interactionSource = interactionSource)
-            .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged { focused = it.hasFocus }
             .navigationClickable(onClick = onClick)
+            .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
             .navigationFocusable()
             .padding(
                 start = if (tokens.portrait) tokens.vh * 0.5f else tokens.vw * 1f,
