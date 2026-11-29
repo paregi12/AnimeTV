@@ -1,14 +1,14 @@
 {
   "domain": "gotaku.to",
-  "update": "1.0.0",
-  "appnum": 10000,
-  "appver": "1.0.0",
-  "appsize": "33MB",
-  "appurl": "https://github.com/paregi12/AnimeTV/releases/download/kmp-v1.0.0/animetv-v1.0.0.apk",
-  "appnote": "- Migrated AnimeTV to the Kotlin Multiplatform (KMP) and Compose Multiplatform framework\n- Rebuilt the TV (DPAD) and mobile touch UI natively in Jetpack Compose Multiplatform\n- Migrated Gotaku and Reanime sources with local stream proxy and AES/XOR decryption\n- Added native AniList and MyAnimeList tracking, lists, review scores, and trailer playback\n- Built native Media3/ExoPlayer video player with customizable styled subtitles, subtitle translation, and intro/outro skip\n- Added in-app updater, low-end device memory and rendering optimizations, and signed release builds",
-  "pcnum": 10000,
-  "pcver": "1.0.0",
-  "pcsize": "33MB",
-  "pcurl": "https://github.com/paregi12/AnimeTV/releases/download/kmp-v1.0.0/animetv-v1.0.0.apk",
-  "pcnote": "AnimeTV KMP 1.0.0 update"
+  "update": "1.0.1",
+  "appnum": 10001,
+  "appver": "1.0.1",
+  "appsize": "34MB",
+  "appurl": "https://github.com/paregi12/AnimeTV/releases/download/kmp-v1.0.1/animetv.apk",
+  "appnote": "- Fix D-pad navigation across Home, Search genres, Player Back/Escape exit, and Settings\n- Fix Large and Larger font scaling visual cutoffs across dialogs, Hero UI, and Player OSD\n- Add horizontal infinite scroll pagination on Home shelves\n- Fix missing app icon in APK installer window and publish `animetv.apk` as Latest release",
+  "pcnum": 10001,
+  "pcver": "1.0.1",
+  "pcsize": "34MB",
+  "pcurl": "https://github.com/paregi12/AnimeTV/releases/download/kmp-v1.0.1/animetv.apk",
+  "pcnote": "AnimeTV KMP 1.0.1 update"
 }
