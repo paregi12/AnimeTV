@@ -98,6 +98,7 @@ internal fun settingIcon(label: String): String? = when (label) {
     "Use DoH" -> IconGlyphs.Encrypted
     "Cache Size" -> IconGlyphs.DiscFull
     "Progressive Cache" -> IconGlyphs.FactCheck
+    "Auto-Clear Playback Cache" -> IconGlyphs.DeleteForever
     "Use Image CDN" -> IconGlyphs.CleaningBucket
     "HLS Stream Proxy" -> IconGlyphs.Bolt
     "Debug Logging" -> IconGlyphs.Build
@@ -137,7 +138,8 @@ internal fun settingDescription(label: String): String? = when (label) {
     "HTTP Client" -> "Select HTTP Client that works for your connection"
     "Use DoH" -> "Use dns over https for securely resolving domain name. Enable if your ISP blocked source domain (Only works with OkHttp)"
     "Cache Size" -> "Set maximum disk cache size for HTTP Client. Only works for okHttp and Cronet"
-    "Progressive Cache" -> "Cache content progressively for better performance. Turn off if image or playback not working"
+    "Progressive Cache" -> "Cache streamed video segments on storage during playback for smoother seeking. Turn off to buffer in RAM only."
+    "Auto-Clear Playback Cache" -> "Automatically delete temporary playback cache when the stream ends, switches episodes, or exits."
     "Use Image CDN" -> "Use image CDN from wsrv.nl to improve cache and performance"
     "HLS Stream Proxy" -> "Use hls streaming proxy if you have a problem with streaming"
     "Update watch progress" -> "Set on what state it should update MAL/AniList watch progress"
