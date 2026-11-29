@@ -1,4 +1,6 @@
 # Changelogs
+- **1.0.2**
+  - Improved app caching and added automatic playback cache cleanup
 - **1.0.1**
   - Fix D-pad navigation across Home, Search genres, Player Back/Escape exit, and Settings
   - Fix Large and Larger font scaling visual cutoffs across dialogs, Hero UI, and Player OSD
