@@ -618,7 +618,13 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
                 put("Range", rangeValue)
             }
         }
-        return networkStack.execute(url, headers = headers, connectTimeoutMs = 15_000, readTimeoutMs = 30_000)
+        return networkStack.execute(
+            url,
+            headers = headers,
+            connectTimeoutMs = 15_000,
+            readTimeoutMs = 30_000,
+            bypassDiskCache = true
+        )
     }
 
     private fun segmentCipher(key: ByteArray, url: String, fullPath: Boolean, rangeStart: Long): Cipher? =

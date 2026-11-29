@@ -1,6 +1,10 @@
 package com.paregi.animetv
 
 import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import okhttp3.Cache
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -12,6 +16,7 @@ import okhttp3.dnsoverhttps.DnsOverHttps
 import org.chromium.net.CronetEngine
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
+import java.io.File
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.InetAddress
@@ -29,6 +34,7 @@ class AndroidNetworkStack(
     internal val context: Context get() = appContext
     internal val cacheGeneration = AtomicLong(0L)
     private val clients = ConcurrentHashMap<NetworkConfig, NetworkClients>()
+    private val configureMutex = Mutex()
 
     @Volatile
     private var activeConfig = NetworkConfig()
@@ -40,28 +46,32 @@ class AndroidNetworkStack(
             cacheSizeMb = cacheSizeMb.coerceIn(5, 150)
         )
         if (config == activeConfig && clients.containsKey(config)) return
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            val evicted = synchronized(clients) {
-                clients.getOrPut(config) { createClients(config) }
-                activeConfig = config
-                clients.keys.filter { it != config }.mapNotNull { clients.remove(it) }
+        configureMutex.withLock {
+            if (config == activeConfig && clients.containsKey(config)) return@withLock
+            withContext(Dispatchers.IO) {
+                synchronized(clients) {
+                    val evicted = clients.keys.filter { it != config }.mapNotNull { clients.remove(it) }
+                    evicted.forEach { runCatching { it.close() } }
+                    activeConfig = config
+                    clients.getOrPut(config) { createClients(config) }
+                }
+                pruneStaleCacheDirs(config)
             }
-            evicted.forEach { runCatching { it.close() } }
         }
     }
 
     suspend fun clearCache() {
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            synchronized(clients) {
-                clients.values.toSet().forEach { runCatching { it.close() } }
-                clients.clear()
-                val undeleted = appContext.cacheDir.listFiles()
-                    ?.filter { it.name.startsWith("http-okhttp-") || it.name.startsWith("http-cronet-") }
-                    ?.filter { it.exists() && !it.deleteRecursively() && it.exists() }
-                    .orEmpty()
-                check(undeleted.isEmpty()) { "Could not remove the HTTP cache" }
-                cacheGeneration.incrementAndGet()
-                clients[activeConfig] = createClients(activeConfig)
+        configureMutex.withLock {
+            withContext(Dispatchers.IO) {
+                synchronized(clients) {
+                    clients.values.toSet().forEach { runCatching { it.close() } }
+                    clients.clear()
+                    val undeleted = httpCacheDirs()
+                        .filter { it.exists() && !it.deleteRecursively() && it.exists() }
+                    check(undeleted.isEmpty()) { "Could not remove the HTTP cache" }
+                    cacheGeneration.incrementAndGet()
+                    clients[activeConfig] = createClients(activeConfig)
+                }
             }
         }
     }
@@ -72,16 +82,37 @@ class AndroidNetworkStack(
         headers: Map<String, String> = emptyMap(),
         body: ByteArray? = null,
         connectTimeoutMs: Int = DEFAULT_CONNECT_TIMEOUT_MS,
-        readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS
+        readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS,
+        bypassDiskCache: Boolean = false
     ): AndroidNetworkResponse {
-        val config = activeConfig
-        val network = clients[config] ?: synchronized(clients) {
-            clients.getOrPut(config) { createClients(config) }
+        val initialConfig = activeConfig
+        var resolvedConfig = initialConfig
+        val network = clients[initialConfig] ?: synchronized(clients) {
+            resolvedConfig = activeConfig
+            clients.getOrPut(resolvedConfig) { createClients(resolvedConfig) }
         }
-        return if (config.httpClient == 0) {
-            executeWithOkHttp(network, url, method, headers, body, connectTimeoutMs, readTimeoutMs)
+        return if (resolvedConfig.httpClient == 0) {
+            executeWithOkHttp(
+                network = network,
+                url = url,
+                method = method,
+                headers = headers,
+                body = body,
+                connectTimeoutMs = connectTimeoutMs,
+                readTimeoutMs = readTimeoutMs,
+                bypassDiskCache = bypassDiskCache
+            )
         } else {
-            executeWithUrlConnection(network, url, method, headers, body, connectTimeoutMs, readTimeoutMs)
+            executeWithUrlConnection(
+                network = network,
+                url = url,
+                method = method,
+                headers = headers,
+                body = body,
+                connectTimeoutMs = connectTimeoutMs,
+                readTimeoutMs = readTimeoutMs,
+                bypassDiskCache = bypassDiskCache
+            )
         }
     }
 
@@ -92,13 +123,42 @@ class AndroidNetworkStack(
         current.forEach { runCatching { it.close() } }
     }
 
+    private fun okHttpCacheDirName(config: NetworkConfig): String? =
+        if (enableDiskCache && config.httpClient == 0) "okhttpcache" else null
+
+    private fun cronetCacheDirName(config: NetworkConfig): String? =
+        if (enableDiskCache && config.httpClient == 2) "cronet" else null
+
+    private fun httpCacheDirs(): List<File> = appContext.cacheDir.listFiles()
+        ?.filter {
+            it.name == "okhttpcache" ||
+                it.name == "cronet" ||
+                it.name.startsWith("http-okhttp-") ||
+                it.name.startsWith("http-cronet-")
+        }
+        .orEmpty()
+
+    private fun pruneStaleCacheDirs(config: NetworkConfig) {
+        runCatching {
+            val activeDirs = buildSet {
+                val liveConfigs = synchronized(clients) { clients.keys + activeConfig + config }
+                liveConfigs.forEach { cfg ->
+                    okHttpCacheDirName(cfg)?.let(::add)
+                    cronetCacheDirName(cfg)?.let(::add)
+                }
+            }
+            httpCacheDirs()
+                .filter { it.name !in activeDirs }
+                .forEach { it.deleteRecursively() }
+        }
+    }
+
     private fun createClients(config: NetworkConfig): NetworkClients {
-        val cacheBytes = config.cacheSizeMb.toLong() * 1024L * 1024L
+        val cacheBytes = (config.cacheSizeMb.coerceIn(5, 150) * 20L / 100L).coerceAtLeast(1L) * 1024L * 1024L
         val cacheDir = appContext.cacheDir
-        val okHttpCache = if (enableDiskCache && config.httpClient == 0) Cache(
-            cacheDir.resolve("http-okhttp-${config.useDnsOverHttps}-${config.cacheSizeMb}"),
-            cacheBytes
-        ) else null
+        val okHttpCache = okHttpCacheDirName(config)?.let { dirName ->
+            Cache(cacheDir.resolve(dirName), cacheBytes)
+        }
         val bootstrapClient = OkHttpClient.Builder().apply {
             connectTimeout(DOH_TIMEOUT_MS, TimeUnit.MILLISECONDS)
             readTimeout(DOH_TIMEOUT_MS, TimeUnit.MILLISECONDS)
@@ -129,12 +189,10 @@ class AndroidNetworkStack(
         val cronet = if (config.httpClient == 2) {
             runCatching {
                 CronetEngine.Builder(appContext).apply {
-                    if (enableDiskCache) {
-                        setStoragePath(
-                            cacheDir.resolve(
-                                "http-cronet-${config.httpClient}-${config.useDnsOverHttps}-${config.cacheSizeMb}"
-                            ).absolutePath
-                        )
+                    val cronetDir = cronetCacheDirName(config)
+                        ?.let { cacheDir.resolve(it).apply { mkdirs() } }
+                    if (cronetDir != null) {
+                        setStoragePath(cronetDir.absolutePath)
                         enableHttpCache(CronetEngine.Builder.HTTP_CACHE_DISK, cacheBytes)
                     } else {
                         enableHttpCache(CronetEngine.Builder.HTTP_CACHE_DISABLED, 0L)
@@ -155,7 +213,8 @@ class AndroidNetworkStack(
         headers: Map<String, String>,
         body: ByteArray?,
         connectTimeoutMs: Int,
-        readTimeoutMs: Int
+        readTimeoutMs: Int,
+        bypassDiskCache: Boolean
     ): AndroidNetworkResponse {
         val request = Request.Builder().url(url).apply {
             headers.forEach { (name, value) -> header(name, value) }
@@ -165,7 +224,7 @@ class AndroidNetworkStack(
                 ?: if (method in BODY_METHODS) ByteArray(0).toRequestBody(contentType) else null
             method(method, requestBody)
         }.build()
-        val client = network.clientFor(connectTimeoutMs, readTimeoutMs)
+        val client = network.clientFor(connectTimeoutMs, readTimeoutMs, bypassDiskCache)
         val response = client.newCall(request).execute()
         return AndroidNetworkResponse(response)
     }
@@ -177,7 +236,8 @@ class AndroidNetworkStack(
         headers: Map<String, String>,
         body: ByteArray?,
         connectTimeoutMs: Int,
-        readTimeoutMs: Int
+        readTimeoutMs: Int,
+        bypassDiskCache: Boolean
     ): AndroidNetworkResponse {
         val connection = if (network.cronet != null) {
             runCatching { network.cronet.openConnection(URL(url)) as HttpURLConnection }
@@ -185,6 +245,7 @@ class AndroidNetworkStack(
         } else {
             URL(url).openConnection() as HttpURLConnection
         }
+        connection.useCaches = !bypassDiskCache
         connection.requestMethod = method
         connection.connectTimeout = connectTimeoutMs
         connection.readTimeout = readTimeoutMs
@@ -203,22 +264,34 @@ class AndroidNetworkStack(
         val cacheSizeMb: Int = 100
     )
 
+    private data class TimeoutClientKey(
+        val connectTimeoutMs: Int,
+        val readTimeoutMs: Int,
+        val bypassDiskCache: Boolean
+    )
+
     private class NetworkClients(
         val okHttp: OkHttpClient,
         val okHttpCache: Cache?,
         val cronet: CronetEngine?
     ) : Closeable {
-        private val timeoutClients = ConcurrentHashMap<Long, OkHttpClient>()
+        private val uncachedOkHttp: OkHttpClient = okHttp.newBuilder().cache(null).build()
+        private val timeoutClients = ConcurrentHashMap<TimeoutClientKey, OkHttpClient>()
 
-        fun clientFor(connectTimeoutMs: Int, readTimeoutMs: Int): OkHttpClient {
+        fun clientFor(
+            connectTimeoutMs: Int,
+            readTimeoutMs: Int,
+            bypassDiskCache: Boolean = false
+        ): OkHttpClient {
+            val baseClient = if (bypassDiskCache) uncachedOkHttp else okHttp
             if (connectTimeoutMs == DEFAULT_CONNECT_TIMEOUT_MS && readTimeoutMs == DEFAULT_READ_TIMEOUT_MS) {
-                return okHttp
+                return baseClient
             }
-            val key = (connectTimeoutMs.toLong() shl 32) or (readTimeoutMs.toLong() and 0xFFFF_FFFFL)
+            val key = TimeoutClientKey(connectTimeoutMs, readTimeoutMs, bypassDiskCache)
             timeoutClients[key]?.let { return it }
             return synchronized(timeoutClients) {
                 timeoutClients.getOrPut(key) {
-                    okHttp.newBuilder()
+                    baseClient.newBuilder()
                         .connectTimeout(connectTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
                         .readTimeout(readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
                         .callTimeout(defaultCallTimeoutMs(connectTimeoutMs, readTimeoutMs), TimeUnit.MILLISECONDS)

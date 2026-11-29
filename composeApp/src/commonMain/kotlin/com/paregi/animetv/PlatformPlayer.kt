@@ -81,7 +81,8 @@ expect fun PlatformPlayer(
     metadataFormat: String? = null,
     metadataQuality: String? = null,
     metadataRating: String? = null,
-    settingsOverlayOpen: Boolean = false
+    settingsOverlayOpen: Boolean = false,
+    autoClearPlaybackCache: Boolean = true
 )
 
 @Composable
@@ -94,3 +95,5 @@ expect fun PlatformSubtitlePreviewOverlay(
 )
 
 expect fun clearPlatformPlaybackCache()
+
+expect fun clearPlatformPlaybackCacheAsync()

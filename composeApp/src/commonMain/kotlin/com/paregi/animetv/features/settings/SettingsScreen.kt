@@ -438,7 +438,7 @@ internal fun SettingsScreen(
         val g3Header = g2Header + 5 + (if (isAdminProfile) 1 else 0) + 1
         val g4Header = g3Header + 8 + (if (isAdminProfile) 1 else 0) + 1
         val g5Header = g4Header + 6 + 1
-        val g6Header = g5Header + 7 + (if (isAdminProfile) 2 else 0) + 1
+        val g6Header = g5Header + 8 + (if (isAdminProfile) 2 else 0) + 1
         val g7Header = g6Header + 2
         listOf(g0Header, g1Header, g2Header, g3Header, g4Header, g5Header, g6Header, g7Header)
     }
@@ -785,6 +785,14 @@ internal fun SettingsScreen(
                 SettingToggleRow(
                     item = SettingToggle("Progressive Cache", settings.progressiveCache) {
                         onChange(settings.copy(progressiveCache = it))
+                    },
+                    modifier = Modifier.onFocusChanged { if (it.hasFocus) focusedGroupIndex = 5 }
+                )
+            }
+            item(key = "row_auto_clear_playback_cache", contentType = "toggle_row") {
+                SettingToggleRow(
+                    item = SettingToggle("Auto-Clear Playback Cache", settings.autoClearPlaybackCache) {
+                        onChange(settings.copy(autoClearPlaybackCache = it))
                     },
                     modifier = Modifier.onFocusChanged { if (it.hasFocus) focusedGroupIndex = 5 }
                 )

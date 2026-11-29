@@ -14,6 +14,7 @@ data class Anime(
     val synopsis: String? = null,
     val genres: List<String> = emptyList(),
     val year: Int? = null,
+    val startMonth: Int? = null,
     val score: Float? = null,
     val status: String? = null,
     val duration: String? = null,

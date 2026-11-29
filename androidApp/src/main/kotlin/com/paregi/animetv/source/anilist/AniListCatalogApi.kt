@@ -638,7 +638,12 @@ internal class AniListCatalogApi(private val client: AniListGraphQlClient) {
         }
         val nextAiringEpisode = optJSONObject("nextAiringEpisode")?.optInt("episode")?.takeIf { it > 0 }
             ?: fallbackAiredEpisode?.takeIf { it > 0 }?.plus(1)
-        val startYear = optJSONObject("startDate")?.optInt("year")?.takeIf { it > 0 }
+        val status = optNonBlank("status")
+        val startDateObj = optJSONObject("startDate")
+        val startYear = startDateObj?.optInt("year")?.takeIf { it > 0 }
+        val startMonth = startDateObj?.optInt("month")?.takeIf { it in 1..12 }
+        val seasonYear = optInt("seasonYear").takeIf { it > 0 }
+        val isUpcoming = status.equals("NOT_YET_RELEASED", ignoreCase = true)
         return Anime(
             id = "anilist:$id|${Uri.encode(title)}",
             title = title,
@@ -647,9 +652,10 @@ internal class AniListCatalogApi(private val client: AniListGraphQlClient) {
             posterUrl = poster,
             synopsis = if (includeDescription) optNonBlank("description") else null,
             genres = if (includeDescription) optJSONArray("genres").toSourceStringList() else emptyList(),
-            year = optInt("seasonYear").takeIf { it > 0 } ?: startYear,
+            year = if (isUpcoming) (startYear ?: seasonYear) else (seasonYear ?: startYear),
+            startMonth = startMonth,
             score = optInt("averageScore").takeIf { it > 0 }?.div(10f),
-            status = optNonBlank("status"),
+            status = status,
             duration = optInt("duration").takeIf { it > 0 }?.let { "${it}MIN" },
             episodeCount = optInt("episodes").takeIf { it > 0 },
             format = optNonBlank("format"),

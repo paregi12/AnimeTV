@@ -20,6 +20,11 @@ import coil3.request.ImageRequest
 import coil3.request.allowRgb565
 import coil3.size.Precision
 import java.io.File
+import java.lang.ref.WeakReference
+
+private val imageLoaderLock = Any()
+private var cachedImageLoaderRef: WeakReference<ImageLoader>? = null
+private var cachedAppContext: Context? = null
 
 private fun isLowRam(context: Context): Boolean {
     val am = context.applicationContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
@@ -27,21 +32,46 @@ private fun isLowRam(context: Context): Boolean {
 }
 
 actual fun buildPlatformImageLoader(context: PlatformContext): ImageLoader {
-    val lowRam = isLowRam(context)
-    return ImageLoader.Builder(context)
+    val appContext = context.applicationContext
+    val lowRam = isLowRam(appContext)
+    val cacheSizeMb = appContext.getSharedPreferences("SERVER", Context.MODE_PRIVATE)
+        .getInt("cache-size", 100)
+        .coerceIn(5, 150)
+    val imageDiskMb = (cacheSizeMb * 15L / 100L).coerceAtLeast(1L)
+    val cappedImageMb = if (lowRam) minOf(imageDiskMb, 12L) else imageDiskMb
+    return ImageLoader.Builder(appContext)
         .memoryCache {
             MemoryCache.Builder()
-                .maxSizePercent(context, if (lowRam) 0.12 else 0.18)
+                .maxSizePercent(appContext, if (lowRam) 0.12 else 0.18)
                 .build()
         }
         .diskCache {
             DiskCache.Builder()
-                .directory(File(context.cacheDir, "coil_image_cache"))
-                .maxSizeBytes(if (lowRam) 40L * 1024 * 1024 else 80L * 1024 * 1024)
+                .directory(File(appContext.cacheDir, "coil_image_cache"))
+                .maxSizeBytes(cappedImageMb * 1024L * 1024L)
                 .build()
         }
         .allowRgb565(true)
         .build()
+        .also { loader ->
+            synchronized(imageLoaderLock) {
+                cachedAppContext = appContext
+                cachedImageLoaderRef = WeakReference(loader)
+            }
+        }
+}
+
+actual fun clearPlatformImageCache() {
+    val (loader, appContext) = synchronized(imageLoaderLock) {
+        cachedImageLoaderRef?.get() to cachedAppContext
+    }
+    loader?.memoryCache?.clear()
+    val diskCache = loader?.diskCache
+    if (diskCache != null) {
+        runCatching { diskCache.clear() }
+    } else if (appContext != null) {
+        runCatching { File(appContext.cacheDir, "coil_image_cache").deleteRecursively() }
+    }
 }
 
 @Composable

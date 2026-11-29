@@ -118,7 +118,8 @@ internal fun DetailsScreen(
     onEpisodeSelected: (Episode, Long?) -> Unit,
     onDismiss: () -> Unit = {},
     loading: Boolean = false,
-    openedFromCard: Boolean = true
+    openedFromCard: Boolean = true,
+    directAniListInfoOnly: Boolean = false
 ) {
     val tokens = LocalAnimeTvTokens.current
     val colors = LocalAnimeTvColors.current
@@ -226,12 +227,26 @@ internal fun DetailsScreen(
     val episodeTotal = detailAnime.episodeCount?.takeIf { it > 0 } ?: episodes.size
 
     val playClickSound = LocalNavigationSound.current
-    var showAniListInfo by remember(anime.id) { mutableStateOf(false) }
+    var showAniListInfo by remember(anime.id) { mutableStateOf(directAniListInfoOnly) }
     var selectedTrailerId by remember(anime.id) { mutableStateOf<String?>(null) }
     val loadingFocusRequester = remember(anime.id) { FocusRequester() }
     val initialDetailsFocusRequester = remember(anime.id) { FocusRequester() }
     val aniListInfoFocusRequester = remember(anime.id) { FocusRequester() }
     var hasPanelFocus by remember(anime.id) { mutableStateOf(false) }
+
+    fun handleBack() {
+        when {
+            showAniListInfo && selectedTrailerId != null -> selectedTrailerId = null
+            showAniListInfo && !directAniListInfoOnly -> showAniListInfo = false
+            else -> onDismiss()
+        }
+    }
+
+    LaunchedEffect(anime.id, directAniListInfoOnly) {
+        if (directAniListInfoOnly) {
+            showAniListInfo = true
+        }
+    }
 
     LaunchedEffect(isTouch, showAniListInfo, isLoading) {
         if (isTouch) return@LaunchedEffect
@@ -262,8 +277,7 @@ internal fun DetailsScreen(
     }
 
     PlatformBackHandler(enabled = showAniListInfo) {
-        selectedTrailerId = null
-        showAniListInfo = false
+        handleBack()
     }
 
     BoxWithConstraints(
@@ -316,12 +330,7 @@ internal fun DetailsScreen(
             .onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
                     playClickSound()
-                    if (showAniListInfo) {
-                        selectedTrailerId = null
-                        showAniListInfo = false
-                    } else {
-                        onDismiss()
-                    }
+                    handleBack()
                     true
                 } else false
             }

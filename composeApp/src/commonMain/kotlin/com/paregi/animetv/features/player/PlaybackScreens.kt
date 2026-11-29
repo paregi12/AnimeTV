@@ -272,7 +272,8 @@ internal fun PlaybackScreen(
     animeFormat: String? = null,
     animeQuality: String? = null,
     animeRating: String? = null,
-    settingsOverlayOpen: Boolean = false
+    settingsOverlayOpen: Boolean = false,
+    autoClearPlaybackCache: Boolean = true
 ) {
     var activeDialog by remember { mutableStateOf<PlaybackQuickDialog?>(null) }
     var subtitleStyleDialogOpen by remember { mutableStateOf(false) }
@@ -348,6 +349,7 @@ internal fun PlaybackScreen(
                 videoBuffer = videoBuffer,
                 progressiveCache = progressiveCache,
                 cacheSizeMb = cacheSizeMb,
+                autoClearPlaybackCache = autoClearPlaybackCache,
                 disableTouchGestures = disableTouchGestures,
                 onProgress = onProgress,
                 onEnded = onEnded,

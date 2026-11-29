@@ -101,9 +101,13 @@ import com.paregi.animetv.features.player.PlaybackOsdContent
 import com.paregi.animetv.features.player.PlayerOsdHudState
 import com.paregi.animetv.features.player.VttSubtitleCueOverlay
 import com.paregi.animetv.features.player.subtitleBoldSpanWeight
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.floor
@@ -119,31 +123,49 @@ private class LazyCacheDataSourceFactory(
     private val appContext = context.applicationContext
 
     @Volatile
-    private var delegate: CacheDataSource.Factory? = null
+    private var cachedFactory: Pair<Cache, CacheDataSource.Factory>? = null
 
     override fun createDataSource(): DataSource {
-        val factory = delegate ?: synchronized(this) {
-            delegate ?: CacheDataSource.Factory()
-                .setCache(PlaybackCache.get(appContext, sizeMb))
-                .setUpstreamDataSourceFactory(upstreamFactory)
-                .setCacheKeyFactory { dataSpec ->
-                    dataSpec.key ?: dataSpec.uri.toString().replaceFirst(LOCALHOST_PORT_REGEX, "http://127.0.0.1")
+        val activeCache = PlaybackCache.get(appContext, sizeMb)
+        val current = cachedFactory
+        val factory = if (current != null && current.first === activeCache) {
+            current.second
+        } else {
+            synchronized(this) {
+                val syncedCache = PlaybackCache.get(appContext, sizeMb)
+                val syncedCurrent = cachedFactory
+                if (syncedCurrent != null && syncedCurrent.first === syncedCache) {
+                    syncedCurrent.second
+                } else {
+                    CacheDataSource.Factory()
+                        .setCache(syncedCache)
+                        .setUpstreamDataSourceFactory(upstreamFactory)
+                        .setCacheKeyFactory { dataSpec ->
+                            dataSpec.key ?: dataSpec.uri.toString().replaceFirst(LOCALHOST_PORT_REGEX, "http://127.0.0.1")
+                        }
+                        .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+                        .also { created -> cachedFactory = syncedCache to created }
                 }
-                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
-                .also { delegate = it }
+            }
         }
         return factory.createDataSource()
     }
 }
 
 private object PlaybackCache {
+    private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var cache: SimpleCache? = null
     private var maxBytes: Long = -1
     private var appContext: Context? = null
+    private var clearEpoch: Long = 0L
+    private var pendingClear: Boolean = false
 
     @Synchronized
     fun get(context: Context, sizeMb: Int): Cache {
-        val desiredMaxBytes = sizeMb.coerceIn(5, 150).toLong() * 1024 * 1024
+        if (pendingClear) {
+            clear(context)
+        }
+        val desiredMaxBytes = (sizeMb.coerceIn(5, 150) * 60L / 100L).coerceAtLeast(3L) * 1024L * 1024L
         cache?.takeIf { maxBytes == desiredMaxBytes }?.let { return it }
 
         cache?.release()
@@ -162,16 +184,63 @@ private object PlaybackCache {
     }
 
     @Synchronized
-    fun clear() {
+    fun clear(context: Context? = null) {
+        val targetContext = context?.applicationContext ?: appContext
+        if (targetContext != null) {
+            appContext = targetContext
+        }
+        pendingClear = false
+        clearEpoch += 1L
         runCatching { cache?.release() }
         cache = null
         maxBytes = -1
-        appContext?.cacheDir?.resolve("playback-cache")?.deleteRecursively()
+        targetContext?.cacheDir?.resolve("playback-cache")?.deleteRecursively()
     }
+
+    @Synchronized
+    private fun clearIfPending(
+        context: Context?,
+        scheduledClearEpoch: Long,
+        scheduledCache: SimpleCache?
+    ) {
+        if (!pendingClear || clearEpoch != scheduledClearEpoch || cache !== scheduledCache) {
+            return
+        }
+        clear(context)
+    }
+
+    @Synchronized
+    fun seedContext(context: Context) {
+        if (appContext == null) {
+            appContext = context.applicationContext
+        }
+    }
+
+    @Synchronized
+    fun clearAsync(context: Context? = null) {
+        val targetContext = context?.applicationContext ?: appContext
+        if (targetContext != null) {
+            appContext = targetContext
+        }
+        pendingClear = true
+        val scheduledClearEpoch = clearEpoch
+        val scheduledCache = cache
+        cleanupScope.launch {
+            clearIfPending(targetContext, scheduledClearEpoch, scheduledCache)
+        }
+    }
+}
+
+fun seedPlatformPlaybackCacheContext(context: Context) {
+    PlaybackCache.seedContext(context)
 }
 
 actual fun clearPlatformPlaybackCache() {
     PlaybackCache.clear()
+}
+
+actual fun clearPlatformPlaybackCacheAsync() {
+    PlaybackCache.clearAsync()
 }
 
 private object SubtitleFontFamilyCache {
@@ -331,9 +400,11 @@ actual fun PlatformPlayer(
     metadataFormat: String?,
     metadataQuality: String?,
     metadataRating: String?,
-    settingsOverlayOpen: Boolean
+    settingsOverlayOpen: Boolean,
+    autoClearPlaybackCache: Boolean
 ) {
     val context = LocalContext.current
+    val appContext = remember(context) { context.applicationContext }
     val lifecycleOwner = LocalLifecycleOwner.current
     val colors = LocalAnimeTvColors.current
     val tokens = LocalAnimeTvTokens.current
@@ -388,6 +459,7 @@ actual fun PlatformPlayer(
     val latestHasNext = rememberUpdatedState(hasNext)
     val latestHasPrevious = rememberUpdatedState(hasPrevious)
     val latestPlaybackSpeed = rememberUpdatedState(playbackSpeed)
+    val latestAutoClearPlaybackCache = rememberUpdatedState(autoClearPlaybackCache)
     val availableVideoHeightsState = rememberUpdatedState(availableVideoHeights)
     val detectedVideoHeightState = rememberUpdatedState(detectedVideoHeight)
 
@@ -400,7 +472,6 @@ actual fun PlatformPlayer(
         DefaultHttpDataSource.Factory()
     }
     val player = remember(context, videoBuffer, progressiveCache, cacheSizeMb, isLowRam) {
-        val appContext = context.applicationContext
         val upstreamFactory: DataSource.Factory = DefaultDataSource.Factory(appContext, httpFactory)
         val dataSourceFactory: DataSource.Factory = if (progressiveCache) {
             LazyCacheDataSourceFactory(appContext, cacheSizeMb, upstreamFactory)
@@ -541,6 +612,9 @@ actual fun PlatformPlayer(
             seekDebounceJob?.cancel()
             seekDebounceJob = null
             player.release()
+            if (progressiveCache && latestAutoClearPlaybackCache.value) {
+                PlaybackCache.clearAsync(appContext)
+            }
         }
     }
 
@@ -647,7 +721,8 @@ actual fun PlatformPlayer(
     LaunchedEffect(player, url, headers, subtitles) {
         val subtitleUrls = subtitles.map { it.url }
         if (appliedUrl != url || appliedHeaders != headers) {
-            val targetPos = if (appliedUrl == null) positionMs.coerceAtLeast(0L) else startPositionMs.coerceAtLeast(0L)
+            val previousAppliedUrl = appliedUrl
+            val targetPos = if (previousAppliedUrl == null) positionMs.coerceAtLeast(0L) else startPositionMs.coerceAtLeast(0L)
             durationMs = 0L
             bufferedPositionMs = 0L
             playing = true
@@ -666,6 +741,12 @@ actual fun PlatformPlayer(
             seekDebounceJob = null
             retryCount = 0
 
+            if (previousAppliedUrl != null && progressiveCache && latestAutoClearPlaybackCache.value) {
+                player.stop()
+                withContext(Dispatchers.IO) {
+                    PlaybackCache.clear(appContext)
+                }
+            }
             httpFactory.setDefaultRequestProperties(headers)
             player.setMediaItem(buildPlaybackMediaItem(url, subtitles), targetPos)
             player.playWhenReady = true
@@ -778,6 +859,9 @@ actual fun PlatformPlayer(
                 if (!endedReported) {
                     latestOnProgress.value(currentPosition(), currentDuration())
                     latestOnEnded.value()
+                    if (progressiveCache && latestAutoClearPlaybackCache.value) {
+                        PlaybackCache.clearAsync(appContext)
+                    }
                     endedReported = true
                 }
                 continue

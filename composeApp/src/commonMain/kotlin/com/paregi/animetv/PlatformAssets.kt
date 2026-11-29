@@ -8,6 +8,8 @@ import coil3.PlatformContext
 
 expect fun buildPlatformImageLoader(context: PlatformContext): ImageLoader
 
+expect fun clearPlatformImageCache()
+
 @Composable
 expect fun platformImagePainter(resourceName: String): Painter
 

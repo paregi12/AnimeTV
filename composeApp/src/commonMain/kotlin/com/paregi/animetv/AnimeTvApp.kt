@@ -207,6 +207,7 @@ fun AnimeTvApp(
     var selectedEpisode by rememberSaveable(stateSaver = episodeStateSaver) { mutableStateOf<Episode?>(null) }
     var resumeEpisodeId by rememberSaveable { mutableStateOf<String?>(null) }
     var animeDetails by remember { mutableStateOf<AnimeDetails?>(null) }
+    var directAniListInfoAnimeId by remember { mutableStateOf<String?>(null) }
     var aniListInfoAnimeId by remember { mutableStateOf<String?>(null) }
     var aniListInfo by remember { mutableStateOf<AniListAnimeInfo?>(null) }
     var aniListInfoLoading by remember { mutableStateOf(false) }
@@ -301,6 +302,16 @@ fun AnimeTvApp(
     var pendingAppUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
     var checkingForUpdate by remember { mutableStateOf(false) }
     var startupUpdateChecked by remember(appUpdateRepository) { mutableStateOf(false) }
+    var didStartupPlaybackCacheSweep by remember { mutableStateOf(false) }
+
+    LaunchedEffect(settingsReady) {
+        if (settingsReady && !didStartupPlaybackCacheSweep) {
+            didStartupPlaybackCacheSweep = true
+            if (selectedEpisode == null && (!appSettings.progressiveCache || appSettings.autoClearPlaybackCache)) {
+                clearPlatformPlaybackCacheAsync()
+            }
+        }
+    }
 
     LaunchedEffect(appUpdateRepository, profileLoading, settingsReady) {
         if (startupUpdateChecked || profileLoading) return@LaunchedEffect
@@ -540,6 +551,7 @@ fun AnimeTvApp(
         retainedSynopsis = null
         detailsLoading = false
         animeDetails = null
+        directAniListInfoAnimeId = null
         aniListInfoAnimeId = null
         aniListInfo = null
         aniListInfoLoading = false
@@ -882,17 +894,27 @@ fun AnimeTvApp(
             val loadedDetails = detailResult.getOrNull()
             if (selectedAnime?.id != anime.id) return@LaunchedEffect
             detailsLoading = false
+            val detailErrorMessage = detailResult.exceptionOrNull()?.message
             if (loadedDetails == null &&
-                detailResult.exceptionOrNull()?.message == "This title is not available from the selected source"
+                (detailErrorMessage == "This title is not available from the selected source" ||
+                    detailErrorMessage == "AniList title could not be resolved to a source title")
             ) {
-                searchQuery = anime.title
-                selectedAnime = null
-                retainedDetailAnime = null
-                retainedAnimeDetails = null
-                retainedSynopsis = null
-                resumeEpisodeId = null
-                section = Section.Search
+                if (anime.id.startsWith("anilist:") || !anime.aniListId.isNullOrBlank()) {
+                    directAniListInfoAnimeId = anime.id
+                    requestAniListInfo(anime, anime, retry = false)
+                } else {
+                    searchQuery = anime.title
+                    selectedAnime = null
+                    retainedDetailAnime = null
+                    retainedAnimeDetails = null
+                    retainedSynopsis = null
+                    resumeEpisodeId = null
+                    section = Section.Search
+                }
                 return@LaunchedEffect
+            }
+            if (loadedDetails != null) {
+                directAniListInfoAnimeId = null
             }
             animeDetails = loadedDetails
             if (loadedDetails != null &&
@@ -1226,6 +1248,7 @@ fun AnimeTvApp(
             playbackError = null
             tvResumePosition = null
             playbackStartOverride = null
+            directAniListInfoAnimeId = null
             aniListInfoAnimeId = null
             aniListInfo = null
             aniListInfoLoading = false
@@ -2011,6 +2034,7 @@ fun AnimeTvApp(
                                                     videoBuffer = appSettings.videoBuffer,
                                                     progressiveCache = appSettings.progressiveCache,
                                                     cacheSizeMb = appSettings.cacheSizeMb,
+                                                    autoClearPlaybackCache = appSettings.autoClearPlaybackCache,
                                                     disableTouchGestures = appSettings.disableTouchGestures,
                                                     onProgress = { position, duration ->
                                                         livePlaybackPosition[0] = position
@@ -2594,7 +2618,8 @@ fun AnimeTvApp(
                                                     },
                                                     onDismiss = { selectedAnime = null },
                                                     loading = activeAnime?.id == detailAnime.id && detailsLoading,
-                                                    openedFromCard = true
+                                                    openedFromCard = true,
+                                                    directAniListInfoOnly = directAniListInfoAnimeId == detailAnime.id
                                                 )
                                             }
                                         }

@@ -777,7 +777,8 @@ private fun SegmentedBadgePill(
                         fontSize = fontSize,
                         lineHeight = lineHeight,
                         maxLines = 1,
-                        softWrap = false
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -813,7 +814,8 @@ private fun SegmentedBadgePill(
                     fontSize = fontSize,
                     lineHeight = lineHeight,
                     maxLines = 1,
-                    softWrap = false
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }

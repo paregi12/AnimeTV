@@ -300,7 +300,13 @@ internal class ReAnimeHlsProxy(
                 put("Range", rangeValue)
             }
         }
-        return networkStack.execute(url, headers = headers, connectTimeoutMs = 15_000, readTimeoutMs = 30_000)
+        return networkStack.execute(
+            url,
+            headers = headers,
+            connectTimeoutMs = 15_000,
+            readTimeoutMs = 30_000,
+            bypassDiskCache = true
+        )
     }
 
     private fun response(out: OutputStream, status: Int, label: String, type: String, body: ByteArray) {

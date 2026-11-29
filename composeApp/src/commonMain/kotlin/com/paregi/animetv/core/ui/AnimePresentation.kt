@@ -21,6 +21,7 @@ private val SYNOPSIS_GT_REGEX = Regex("(?i)&gt;")
 private val SYNOPSIS_SPACES_REGEX = Regex("[ \\t]+")
 private val SYNOPSIS_NEWLINES_REGEX = Regex("\\n{2,}")
 private val DIGITS_REGEX = Regex("\\d+")
+private val UPCOMING_MONTH_NAMES = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 internal fun imageCdnUrl(url: String?, enabled: Boolean): String? {
     if (url.isNullOrBlank() || !enabled || url.contains("wsrv.nl", ignoreCase = true)) return url
@@ -194,6 +195,15 @@ internal fun resolveCardBadges(
                     } else null
                 }
                 val isUpcoming = allowBottom && anime.status?.contains("not_yet", ignoreCase = true) == true
+                val displayYear = anime.year
+                val monthShort = anime.startMonth?.let { UPCOMING_MONTH_NAMES.getOrNull(it - 1) }
+                val yearBadge = if (!allowBottom) {
+                    null
+                } else if (isUpcoming && displayYear != null && monthShort != null) {
+                    "$monthShort $displayYear"
+                } else {
+                    displayYear?.toString()
+                }
                 CardBadgeData(
                     format = normFormat,
                     totalEpisodes = totalEpisodes,
@@ -203,7 +213,7 @@ internal fun resolveCardBadges(
                     score = scorePercent,
                     scoreFormatted = scoreFormatted,
                     duration = durationFormatted,
-                    year = if (allowBottom) anime.year?.toString() else null,
+                    year = yearBadge,
                     isUpcoming = isUpcoming,
                     progressPercent = progressPercent,
                     progressEpisode = progressEpisode,

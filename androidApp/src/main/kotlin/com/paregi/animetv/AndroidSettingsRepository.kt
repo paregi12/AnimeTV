@@ -33,6 +33,10 @@ class AndroidSettingsRepository(
     private val appContext = context.applicationContext
     private val preferences: SharedPreferences =
         appContext.getSharedPreferences("SERVER", Context.MODE_PRIVATE)
+
+    init {
+        seedPlatformPlaybackCacheContext(appContext)
+    }
     private val isLowRamDevice: Boolean by lazy {
         (appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true
     }
@@ -82,7 +86,8 @@ class AndroidSettingsRepository(
             preloadNextEpisode = config.optBoolean("preloadep", true),
             hlsProxy = config.optBoolean("hlsproxy", false),
             japaneseTitles = config.optBoolean("jptitle", false),
-            progressiveCache = config.optBoolean("progcache", true),
+            progressiveCache = config.optBoolean("progcache", false),
+            autoClearPlaybackCache = config.optBoolean("autoclearplaybackcache", true),
             useImageCdn = (preferences.getString("viewstorage_imgcdnl", "1") ?: "1") == "1",
             useDnsOverHttps = config.optBoolean("usedoh", true),
             includeChineseAnime = config.optBoolean("nonjapan", false),
@@ -145,6 +150,7 @@ class AndroidSettingsRepository(
                 .put("hlsproxy", settings.hlsProxy)
                 .put("jptitle", settings.japaneseTitles)
                 .put("progcache", settings.progressiveCache)
+                .put("autoclearplaybackcache", settings.autoClearPlaybackCache)
                 .put("usedoh", settings.useDnsOverHttps)
                 .put("nonjapan", settings.includeChineseAnime)
                 .put("alisthomess", settings.aniListSlideshow)
@@ -326,9 +332,21 @@ class AndroidSettingsRepository(
         networkStack.clearCache()
         withContext(Dispatchers.IO) {
             clearPlatformPlaybackCache()
+            clearPlatformImageCache()
             val playbackCache = File(appContext.cacheDir, "playback-cache")
             check(!playbackCache.exists() || playbackCache.deleteRecursively() || !playbackCache.exists()) {
                 "Could not remove the playback cache"
+            }
+            val coilCache = File(appContext.cacheDir, "coil_image_cache")
+            if (coilCache.exists()) {
+                // Keep an active DiskLruCache journal intact; delete leftover or unowned cache files.
+                val remaining = coilCache.listFiles().orEmpty()
+                val journalOnly = remaining.isNotEmpty() && remaining.all {
+                    it.name == "journal" || it.name == "journal.tmp" || it.name == "journal.bkp"
+                }
+                if (!journalOnly) {
+                    runCatching { coilCache.deleteRecursively() }
+                }
             }
             val translatedSubtitleCache = File(appContext.cacheDir, "translated-subtitles")
             check(!translatedSubtitleCache.exists() || translatedSubtitleCache.deleteRecursively() || !translatedSubtitleCache.exists()) {

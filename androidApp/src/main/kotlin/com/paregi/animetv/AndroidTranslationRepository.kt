@@ -18,8 +18,9 @@ class AndroidTranslationRepository(
     context: Context,
     private val networkStack: AndroidNetworkStack
 ) : TranslationRepository {
+    private val appContext = context.applicationContext
     private val translatedSubtitleDirectory =
-        context.applicationContext.cacheDir.resolve("translated-subtitles")
+        appContext.cacheDir.resolve("translated-subtitles")
 
     override suspend fun translateText(text: String, targetLanguage: String): String =
         withContext(Dispatchers.IO) {
@@ -286,6 +287,12 @@ class AndroidTranslationRepository(
 
     private fun pruneSubtitleCache() {
         runCatching {
+            val cacheSizeMb = appContext
+                .getSharedPreferences("SERVER", Context.MODE_PRIVATE)
+                .getInt("cache-size", 100)
+                .coerceIn(5, 150)
+            val maxBytes = (cacheSizeMb * 5L / 100L).coerceAtLeast(1L) * 1024L * 1024L
+            val maxFiles = (cacheSizeMb * 30 / 100).coerceIn(5, 45)
             val now = System.currentTimeMillis()
             val files = translatedSubtitleDirectory.listFiles()?.filter(File::isFile).orEmpty()
             val kept = ArrayList<File>(files.size)
@@ -298,11 +305,11 @@ class AndroidTranslationRepository(
                     totalBytes += file.length()
                 }
             }
-            if (kept.size <= MAX_SUBTITLE_CACHE_FILES && totalBytes <= MAX_SUBTITLE_CACHE_BYTES) return
+            if (kept.size <= maxFiles && totalBytes <= maxBytes) return
             kept.sortBy(File::lastModified)
             var remainingCount = kept.size
             for (file in kept) {
-                if (remainingCount <= MAX_SUBTITLE_CACHE_FILES && totalBytes <= MAX_SUBTITLE_CACHE_BYTES) break
+                if (remainingCount <= maxFiles && totalBytes <= maxBytes) break
                 val size = file.length()
                 if (file.delete()) {
                     remainingCount--
@@ -326,8 +333,6 @@ class AndroidTranslationRepository(
     private companion object {
         const val MAX_SUBTITLE_BYTES = 4 * 1024 * 1024
         const val MAX_TRANSLATION_HTML_BYTES = 2 * 1024 * 1024
-        const val MAX_SUBTITLE_CACHE_FILES = 60
-        const val MAX_SUBTITLE_CACHE_BYTES = 10L * 1024 * 1024
         const val MAX_SUBTITLE_CACHE_AGE_MS = 7L * 24 * 60 * 60 * 1000
         val HEX_DIGITS = "0123456789abcdef".toCharArray()
         val BLANK_LINE_REGEX = Regex("\n[ \t]*\n+")
