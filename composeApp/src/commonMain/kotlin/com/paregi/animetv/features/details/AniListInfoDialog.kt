@@ -609,38 +609,43 @@ internal fun AniListInfoDialog(
                             }
                         }
                     )
+                    Spacer(Modifier.width(tokens.u * 0.5f))
                 }
 
-                Spacer(Modifier.weight(1f))
-
-                AniListToolButton(
-                    icon = if (tracking.aniList.isTracked) IconGlyphs.Bookmark else IconGlyphs.Add,
-                    text = aniListButtonLabel(tracking.aniList, trackingLoading, trackingBusy, portrait),
-                    focusRequester = initialFocusRequester.takeIf { info.trailerId == null },
-                    onClick = {
-                        when {
-                            trackingLoading || trackingBusy -> Unit
-                            !tracking.aniList.connected -> toast("Please login to AniList first...")
-                            tracking.aniList.mediaId == null -> toast("AniList entry unavailable")
-                            else -> statusProvider = AccountProvider.ANILIST
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.5f, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AniListToolButton(
+                        icon = if (tracking.aniList.isTracked) IconGlyphs.Bookmark else IconGlyphs.Add,
+                        text = aniListButtonLabel(tracking.aniList, trackingLoading, trackingBusy, portrait),
+                        focusRequester = initialFocusRequester.takeIf { info.trailerId == null },
+                        modifier = Modifier.weight(1f, fill = false),
+                        onClick = {
+                            when {
+                                trackingLoading || trackingBusy -> Unit
+                                !tracking.aniList.connected -> toast("Please login to AniList first...")
+                                tracking.aniList.mediaId == null -> toast("AniList entry unavailable")
+                                else -> statusProvider = AccountProvider.ANILIST
+                            }
                         }
-                    }
-                )
+                    )
 
-                Spacer(Modifier.width(tokens.u * 0.5f))
-
-                AniListToolButton(
-                    icon = if (tracking.mal.isTracked) IconGlyphs.Bookmark else IconGlyphs.Add,
-                    text = malButtonLabel(tracking.mal, trackingLoading, trackingBusy, portrait),
-                    onClick = {
-                        when {
-                            trackingLoading || trackingBusy -> Unit
-                            !tracking.mal.connected -> toast("Please login to MAL first...")
-                            tracking.mal.mediaId == null -> toast("MAL entry unavailable")
-                            else -> statusProvider = AccountProvider.MAL
+                    AniListToolButton(
+                        icon = if (tracking.mal.isTracked) IconGlyphs.Bookmark else IconGlyphs.Add,
+                        text = malButtonLabel(tracking.mal, trackingLoading, trackingBusy, portrait),
+                        modifier = Modifier.weight(1f, fill = false),
+                        onClick = {
+                            when {
+                                trackingLoading || trackingBusy -> Unit
+                                !tracking.mal.connected -> toast("Please login to MAL first...")
+                                tracking.mal.mediaId == null -> toast("MAL entry unavailable")
+                                else -> statusProvider = AccountProvider.MAL
+                            }
                         }
-                    }
-                )
+                    )
+                }
             }
         }
     }
@@ -840,31 +845,62 @@ private fun AniListMetricsAndDetails(
 ) {
     val tokens = LocalAnimeTvTokens.current
     Column(modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth()) {
-            AniListKeyValCell(
-                icon = IconGlyphs.Star,
-                label = "Score",
-                value = "${info.score ?: "-"}\u00A0/\u00A0100",
-                modifier = Modifier.weight(1f)
-            )
-            AniListKeyValCell(
-                icon = IconGlyphs.Bolt,
-                label = "Popularity",
-                value = info.popularity?.toString() ?: "-",
-                modifier = Modifier.weight(1f)
-            )
-            AniListKeyValCell(
-                icon = IconGlyphs.VolunteerActivism,
-                label = "Favorites",
-                value = info.favourites?.toString() ?: "-",
-                modifier = Modifier.weight(1f)
-            )
-            AniListKeyValCell(
-                icon = IconGlyphs.AvgPace,
-                label = "Trend",
-                value = info.trending?.toString() ?: "-",
-                modifier = Modifier.weight(1f)
-            )
+        if (tokens.portrait) {
+            Row(Modifier.fillMaxWidth()) {
+                AniListKeyValCell(
+                    icon = IconGlyphs.Star,
+                    label = "Score",
+                    value = "${info.score ?: "-"}\u00A0/\u00A0100",
+                    modifier = Modifier.weight(1f)
+                )
+                AniListKeyValCell(
+                    icon = IconGlyphs.Bolt,
+                    label = "Popularity",
+                    value = info.popularity?.toString() ?: "-",
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Row(Modifier.fillMaxWidth()) {
+                AniListKeyValCell(
+                    icon = IconGlyphs.VolunteerActivism,
+                    label = "Favorites",
+                    value = info.favourites?.toString() ?: "-",
+                    modifier = Modifier.weight(1f)
+                )
+                AniListKeyValCell(
+                    icon = IconGlyphs.AvgPace,
+                    label = "Trend",
+                    value = info.trending?.toString() ?: "-",
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        } else {
+            Row(Modifier.fillMaxWidth()) {
+                AniListKeyValCell(
+                    icon = IconGlyphs.Star,
+                    label = "Score",
+                    value = "${info.score ?: "-"}\u00A0/\u00A0100",
+                    modifier = Modifier.weight(1f)
+                )
+                AniListKeyValCell(
+                    icon = IconGlyphs.Bolt,
+                    label = "Popularity",
+                    value = info.popularity?.toString() ?: "-",
+                    modifier = Modifier.weight(1f)
+                )
+                AniListKeyValCell(
+                    icon = IconGlyphs.VolunteerActivism,
+                    label = "Favorites",
+                    value = info.favourites?.toString() ?: "-",
+                    modifier = Modifier.weight(1f)
+                )
+                AniListKeyValCell(
+                    icon = IconGlyphs.AvgPace,
+                    label = "Trend",
+                    value = info.trending?.toString() ?: "-",
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
         AniListKeyValCell(
             icon = IconGlyphs.JapaneseKana,
@@ -1073,6 +1109,7 @@ private fun AniListReviewsBlock(reviews: List<AniListReview>) {
 private fun AniListToolButton(
     text: String,
     icon: String? = null,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
     focusRequester: FocusRequester? = null
 ) {
@@ -1089,7 +1126,7 @@ private fun AniListToolButton(
     }
 
     Row(
-        modifier = Modifier
+        modifier = modifier
             .clip(RoundedCornerShape(tokens.u * 0.5f))
             .background(bg)
             .hoverable(interactionSource = interactionSource)
@@ -1119,8 +1156,10 @@ private fun AniListToolButton(
             text = text,
             color = Color.White,
             fontSize = fsSp(tokens.fs13),
-            lineHeight = fsSp(tokens.fs13) * 1.6f,
-            maxLines = 1
+            lineHeight = fsSp(tokens.fs13) * 1.3f,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
         )
     }
 }

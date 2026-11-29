@@ -511,6 +511,7 @@ private fun MalDialogButton(
             text = label,
             color = Color.White,
             fontSize = fsSp(tokens.fs15),
+            lineHeight = fsSp(tokens.fs15) * 1.2f,
             textAlign = TextAlign.Center,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis

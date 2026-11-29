@@ -67,7 +67,7 @@ internal fun SearchKeyboardTools(
     val tokens = LocalAnimeTvTokens.current
     val gap = tokens.vw * 0.5f
     val keyWidth = tokens.vw * 4f
-    val keyHeight = tokens.vw * 3.4f
+    val keyHeight = maxOf(tokens.vw * 3.4f, tokens.fs17 * 1.65f)
 
     Column(modifier, verticalArrangement = Arrangement.spacedBy(gap)) {
         KEYBOARD_ROWS.forEachIndexed { rowIndex, row ->
@@ -118,7 +118,7 @@ internal fun SearchKeypadTools(
     val tokens = LocalAnimeTvTokens.current
     val gap = tokens.vw * 0.5f
     val keyWidth = tokens.vw * 4f
-    val keyHeight = tokens.vw * 3.4f
+    val keyHeight = maxOf(tokens.vw * 3.4f, tokens.fs17 * 1.65f)
 
     Column(modifier, verticalArrangement = Arrangement.spacedBy(gap)) {
         KEYPAD_ROWS.forEach { row ->
@@ -192,13 +192,16 @@ private fun SearchRemotePadKey(
             .focusable(),
         contentAlignment = Alignment.Center
     ) {
+        val keyFontSize = fsSp(minOf(tokens.fs17, tokens.vw * 2.5f))
         Text(
             text = label,
             color = if (highlighted) Color.White else Color(0xFFAAAAAA),
             fontFamily = if (isIcon) LocalIconFont.current else FontFamily.Default,
-            fontSize = fsSp(tokens.fs17),
+            fontSize = keyFontSize,
+            lineHeight = keyFontSize * 1.15f,
             fontWeight = FontWeight.Normal,
             maxLines = 1,
+            softWrap = false,
             modifier = if (isIcon) Modifier.offset(y = -tokens.vw * 0.05f) else Modifier
         )
     }

@@ -151,7 +151,7 @@ internal fun ScheduleScreen(
         val portrait = tokens.portrait
         val horizontalInset = if (portrait) tokens.vh * 2f else tokens.vw * 5f
         val topPad = if (portrait) tokens.vh * 2f + tokens.sysStatHeight else tokens.vw * 8f
-        val bottomPad = if (portrait) tokens.sysNavHeight + tokens.vh * 8f else tokens.vw * 4f
+        val bottomPad = if (portrait) tokens.sysNavHeight + tokens.vh * 10f else tokens.vw * 4f
         val cardDims = calculateCardDimensions(maxWidth, maxHeight, portrait, largeUi)
         val estimatedRowPx = with(density) { (cardDims.cardHeight + tokens.fs13 + tokens.u * 2.5f).toPx() }
 

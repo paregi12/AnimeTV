@@ -16,6 +16,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -50,9 +51,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -717,7 +725,7 @@ fun AnimeTvApp(
 
     LaunchedEffect(showPlaybackBackHint) {
         if (showPlaybackBackHint) {
-            delay(1_000)
+            delay(2_500)
             showPlaybackBackHint = false
         }
     }
@@ -1682,8 +1690,39 @@ fun AnimeTvApp(
                                     )
                                 }
 
+                                val playbackOverlayBlocking = settingsOpen ||
+                                    playerPreviewAnime != null ||
+                                    sidebarOpen ||
+                                    profileChooserOpen ||
+                                    profileOptionsOpen ||
+                                    navActionMenuSection != null ||
+                                    homeLayoutDialogOpen ||
+                                    myListLayoutDialogOpen ||
+                                    benchmarkSourceIndex != null ||
+                                    clearHistoryStage > 0 ||
+                                    trackingPrompt != null ||
+                                    playerTrackingDialogOpen ||
+                                    removeTrackingConfirm != null ||
+                                    pendingAppUpdate != null ||
+                                    closePlaybackConfirmation ||
+                                    exitConfirmation
+
                                 Column(Modifier.fillMaxSize()) {
-                                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxWidth()
+                                            .onKeyEvent { event ->
+                                                if (activeEpisode != null &&
+                                                    !playbackOverlayBlocking &&
+                                                    event.type == KeyEventType.KeyDown &&
+                                                    event.key == Key.Escape
+                                                ) {
+                                                    handleApplicationBack()
+                                                    true
+                                                } else false
+                                            }
+                                    ) {
                                         if (activeEpisode != null) {
                                             val choice = playbackChoice
                                             val episodes = visibleAnimeDetails?.episodes ?: animeDetails?.episodes.orEmpty()
@@ -1990,7 +2029,7 @@ fun AnimeTvApp(
                                                     onBack = {
                                                         requestPlaybackClose(fromSystemBack = false)
                                                     },
-                                                    showBackHint = false,
+                                                    showBackHint = showPlaybackBackHint,
                                                     seasons = visibleAnimeDetails?.seasons.orEmpty(),
                                                     onOpenSettings = onPlayerOpenSettings,
                                                     inWatchlist = inWatchlistNow,
@@ -2005,8 +2044,30 @@ fun AnimeTvApp(
                                                     settingsOverlayOpen = settingsOpen || playerPreviewAnime != null
                                                 )
                                             } else if (playbackError == null) {
+                                                val loadingFocusRequester = remember { FocusRequester() }
+                                                LaunchedEffect(activeEpisode.id, playbackOverlayBlocking) {
+                                                    if (!playbackOverlayBlocking) {
+                                                        yield()
+                                                        withFrameNanos {}
+                                                        runCatching { loadingFocusRequester.requestFocus() }
+                                                    }
+                                                }
                                                 Box(
-                                                    modifier = Modifier.fillMaxSize().background(Color.Black),
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .background(Color.Black)
+                                                        .focusProperties { canFocus = !playbackOverlayBlocking }
+                                                        .focusRequester(loadingFocusRequester)
+                                                        .focusable()
+                                                        .onPreviewKeyEvent { event ->
+                                                            if (!playbackOverlayBlocking &&
+                                                                event.type == KeyEventType.KeyDown &&
+                                                                (event.key == Key.Back || event.key == Key.Escape)
+                                                            ) {
+                                                                leavePlayback()
+                                                                true
+                                                            } else false
+                                                        },
                                                     contentAlignment = Alignment.Center
                                                 ) {
                                                     val backdropModel = imageCdnUrl(playerBackdropUrl, LocalImageCdn.current)

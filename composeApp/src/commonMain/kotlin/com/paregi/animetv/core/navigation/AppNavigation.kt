@@ -27,8 +27,10 @@ import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -282,7 +284,8 @@ private fun PortraitNavIcon(
             text = icon,
             fontFamily = LocalIconFont.current,
             color = iconColor,
-            fontSize = fsSp(tokens.fs25)
+            fontSize = fsSp(tokens.fs25),
+            lineHeight = fsSp(tokens.fs25) * 1.15f
         )
     }
 }
@@ -398,6 +401,7 @@ private fun TvHeader(
                     fontFamily = LocalIconFont.current,
                     color = Color.White,
                     fontSize = fsSp(tokens.fs12),
+                    lineHeight = fsSp(tokens.fs12) * 1.15f,
                     style = TextStyle(shadow = headerShadow),
                     modifier = Modifier
                         .offset(x = -(tokens.vw * 0.2f + tokens.fs20))
@@ -412,7 +416,7 @@ private fun TvHeader(
                 color = Color.White,
                 fontWeight = FontWeight.Bold,
                 fontSize = fsSp(tokens.fs20),
-                lineHeight = fsSp(tokens.fs20),
+                lineHeight = fsSp(tokens.fs20) * 1.15f,
                 style = TextStyle(shadow = headerShadow),
                 modifier = Modifier.graphicsLayer { alpha = logoOpacityState.value }
             )
@@ -518,8 +522,10 @@ private fun ClockLabel(headerShadow: Shadow?) {
         text = time,
         color = Color.White,
         fontSize = fsSp(tokens.fs20),
+        lineHeight = fsSp(tokens.fs20) * 1.15f,
         fontWeight = FontWeight.Bold,
         maxLines = 1,
+        softWrap = false,
         textAlign = TextAlign.End,
         style = TextStyle(shadow = headerShadow),
         modifier = Modifier.widthIn(min = tokens.vw * 8f)
@@ -591,7 +597,7 @@ private fun TvHeaderItem(
             .navigationClickable(onClick = onClick)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .navigationFocusable()
-            .padding(horizontal = tokens.vw * 1f),
+            .padding(horizontal = tokens.vw * 1f, vertical = tokens.vw * 0.2f),
         contentAlignment = Alignment.Center
     ) {
         Row(
@@ -604,7 +610,7 @@ private fun TvHeaderItem(
                     color = fgColor,
                     fontFamily = LocalIconFont.current,
                     fontSize = fsSp(tokens.fs12),
-                    lineHeight = fsSp(tokens.fs20),
+                    lineHeight = fsSp(tokens.fs20) * 1.15f,
                     style = TextStyle(shadow = textShadow)
                 )
             }
@@ -612,8 +618,9 @@ private fun TvHeaderItem(
                 text = section.label,
                 color = fgColor,
                 fontSize = fsSp(tokens.fs12),
-                lineHeight = fsSp(tokens.fs20),
+                lineHeight = fsSp(tokens.fs20) * 1.15f,
                 maxLines = 1,
+                softWrap = false,
                 style = TextStyle(shadow = textShadow)
             )
         }
@@ -713,13 +720,15 @@ private fun TvHeaderIconItem(
                 text = tooltip,
                 color = Color.White,
                 fontSize = fsSp(tokens.fs11),
+                lineHeight = fsSp(tokens.fs11) * 1.2f,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
+                softWrap = false,
                 style = TextStyle(shadow = headerShadow),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .offset(y = tokens.vw * 2.5f)
-                    .requiredWidth(tokens.vw * 10f)
+                    .requiredWidth(tokens.vw * 16f)
                     .graphicsLayer {
                         val p = tooltipProgressState.value
                         val scale = 0.5f + 0.5f * p
@@ -869,6 +878,7 @@ internal fun SidebarDialog(
                 }
             }
     ) {
+        val drawerScrollState = rememberScrollState()
         Column(
             modifier = Modifier
                 .align(Alignment.TopStart)
@@ -907,7 +917,8 @@ internal fun SidebarDialog(
                         }
                     }
                 }
-                .padding(start = sidePad, end = sidePad, top = topPad)
+                .verticalScroll(drawerScrollState)
+                .padding(start = sidePad, end = sidePad, top = topPad, bottom = sidePad)
         ) {
             val profileInteraction = remember { MutableInteractionSource() }
             val profileHovered by profileInteraction.collectIsHoveredAsState()
@@ -972,6 +983,7 @@ internal fun SidebarDialog(
                         text = profile.displayName,
                         color = profileNameColor,
                         fontSize = fsSp(tokens.fs15),
+                        lineHeight = fsSp(tokens.fs15) * 1.2f,
                         fontWeight = FontWeight.ExtraBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -980,6 +992,7 @@ internal fun SidebarDialog(
                         text = profileSub,
                         color = profileNameColor,
                         fontSize = fsSp(tokens.fs10),
+                        lineHeight = fsSp(tokens.fs10) * 1.2f,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -991,6 +1004,7 @@ internal fun SidebarDialog(
                     text = "Sources",
                     color = Color(0xFF999999),
                     fontSize = fsSp(tokens.fs11),
+                    lineHeight = fsSp(tokens.fs11) * 1.2f,
                     fontWeight = FontWeight.ExtraBold,
                     modifier = Modifier.padding(
                         start = tokens.u * 1f,
@@ -1084,7 +1098,8 @@ internal fun SidebarDialog(
                                 text = if (isRowActive) IconGlyphs.Settings else IconGlyphs.Cloud,
                                 fontFamily = LocalIconFont.current,
                                 color = iconFg,
-                                fontSize = fsSp(tokens.fs14)
+                                fontSize = fsSp(tokens.fs14),
+                                lineHeight = fsSp(tokens.fs14) * 1.15f
                             )
                         }
 
@@ -1093,7 +1108,7 @@ internal fun SidebarDialog(
                                 text = source.displayName,
                                 color = titleColor,
                                 fontSize = fsSp(tokens.fs14),
-                                lineHeight = fsSp(tokens.fs14),
+                                lineHeight = fsSp(tokens.fs14) * 1.2f,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -1102,7 +1117,7 @@ internal fun SidebarDialog(
                                     text = "@$activeDomain",
                                     color = colors.primary1,
                                     fontSize = fsSp(tokens.fs7),
-                                    lineHeight = fsSp(tokens.fs7),
+                                    lineHeight = fsSp(tokens.fs7) * 1.2f,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )

@@ -881,6 +881,7 @@ internal fun PlaybackOsdContent(
         osdVisible = false
     }
 
+    var hasPlayerFocus by remember { mutableStateOf(false) }
     val rootFocusRequester = remember { FocusRequester() }
     val genresFocusRequester = remember { FocusRequester() }
     val settingsFocusRequester = remember { FocusRequester() }
@@ -890,10 +891,11 @@ internal fun PlaybackOsdContent(
     val relatedFocusRequester = remember { FocusRequester() }
     val recsFocusRequester = remember { FocusRequester() }
 
-    LaunchedEffect(osdVisible, activeZone, settingsOverlayOpen) {
+    LaunchedEffect(osdVisible, activeZone, settingsOverlayOpen, tokens.isTouch) {
         if (settingsOverlayOpen) return@LaunchedEffect
         yield()
         val requester = if (!osdVisible) {
+            if (tokens.isTouch && hasPlayerFocus) return@LaunchedEffect
             rootFocusRequester
         } else {
             when (activeZone) {
@@ -1053,6 +1055,7 @@ internal fun PlaybackOsdContent(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
+            .onFocusChanged { hasPlayerFocus = it.hasFocus }
             .focusRequester(rootFocusRequester)
             .onPreviewKeyEvent { event ->
                 if (currentSettingsOverlayOpen || event.type != KeyEventType.KeyDown) {
@@ -1133,6 +1136,10 @@ internal fun PlaybackOsdContent(
                         } else if (currentOsdVisible) {
                             playClickSound()
                             osdVisible = false
+                            true
+                        } else if (event.key == Key.Escape) {
+                            playClickSound()
+                            onBack()
                             true
                         } else {
                             false
@@ -2123,11 +2130,11 @@ private fun PlaybackMetaLayer(
                             selected = idx == safeGenresSel,
                             focusEnabled = genresRowActive,
                             clickEnabled = visible,
+                            focusRequester = if (idx == safeGenresSel) genresFocusRequester else null,
                             shadowsDisabled = shadowsDisabled,
                             textShadowDisabled = textShadowDisabled,
                             tokens = tokens,
                             colors = colors,
-                            modifier = if (idx == safeGenresSel) Modifier.focusRequester(genresFocusRequester) else Modifier,
                             onFocused = {
                                 genresSelectedIdx = idx
                                 onBumpInteraction()
@@ -2197,16 +2204,20 @@ private fun PlaybackMetaLayer(
                 }
                 if (description.isNotBlank()) {
                     val maxDescLines = if (tokens.fs13 > tokens.u * 1.35f) 8 else 10
-                    Text(
-                        text = description,
-                        color = Color.White,
-                        fontSize = fsSp(tokens.fs13),
-                        lineHeight = fsSp(tokens.fs13) * 1.5f,
-                        letterSpacing = 0.sp,
-                        maxLines = maxDescLines,
-                        overflow = TextOverflow.Ellipsis,
-                        style = LocalTextStyle.current.copy(shadow = metaTextShadow)
-                    )
+                    val descLineHeight = fsSp(tokens.fs13) * 1.5f
+                    BoxWithConstraints(modifier = Modifier.weight(1f, fill = false)) {
+                        val fitLines = (maxHeight / (tokens.fs13 * 1.5f)).toInt().coerceIn(1, maxDescLines)
+                        Text(
+                            text = description,
+                            color = Color.White,
+                            fontSize = fsSp(tokens.fs13),
+                            lineHeight = descLineHeight,
+                            letterSpacing = 0.sp,
+                            maxLines = fitLines,
+                            overflow = TextOverflow.Ellipsis,
+                            style = LocalTextStyle.current.copy(shadow = metaTextShadow)
+                        )
+                    }
                 }
             }
         }
@@ -2339,11 +2350,11 @@ private fun PlaybackMetaLayer(
                     selected = idx == safeSettingsSel,
                     focusEnabled = settingsRowActive,
                     clickEnabled = visible,
+                    focusRequester = if (idx == safeSettingsSel) settingsFocusRequester else null,
                     shadowsDisabled = shadowsDisabled,
                     textShadowDisabled = textShadowDisabled,
                     tokens = tokens,
                     colors = colors,
-                    modifier = if (idx == safeSettingsSel) Modifier.focusRequester(settingsFocusRequester) else Modifier,
                     onFocused = {
                         settingsSelectedIdx = idx
                         onBumpInteraction()
@@ -2374,6 +2385,7 @@ private fun PbMenuChip(
     selected: Boolean,
     focusEnabled: Boolean,
     clickEnabled: Boolean = focusEnabled,
+    focusRequester: FocusRequester? = null,
     shadowsDisabled: Boolean,
     textShadowDisabled: Boolean,
     tokens: AnimeTvTokens,
@@ -2412,6 +2424,7 @@ private fun PbMenuChip(
             }
             .focusProperties { canFocus = focusEnabled }
             .navigationClickable(enabled = clickEnabled, onClick = onClick)
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .focusProperties { canFocus = focusEnabled }
             .navigationFocusable(enabled = focusEnabled)
             .padding(horizontal = tokens.u * 0.8f, vertical = tokens.u * 0.2f),
@@ -2507,7 +2520,11 @@ private fun PlaybackActionsLayer(
     var totalIactionsHeightPx by remember { mutableIntStateOf(0) }
 
     val peekHeightPx = with(density) {
-        (if (tokens.portrait) tokens.u * 4.2f else tokens.vw * 4f).roundToPx()
+        val tracksHeaderH = playbackTracksHeaderMinHeight(tokens)
+        maxOf(
+            if (tokens.portrait) tokens.u * 4.2f else tokens.vw * 4f,
+            tracksHeaderH + if (tokens.portrait) tokens.u * 2f else tokens.vw * 2f
+        ).roundToPx()
     }
     val listsPeekPx = screenHeightPx / 13
 
@@ -2744,6 +2761,9 @@ private fun PlaybackActionsLayer(
     }
 }
 
+private fun playbackTracksHeaderMinHeight(tokens: AnimeTvTokens): Dp =
+    maxOf(if (tokens.portrait) tokens.u * 2.2f else tokens.vw * 2f, tokens.fs13 * 1.35f)
+
 @Composable
 private fun rememberLoadingSpinAngle(spinning: Boolean): State<Float>? {
     if (!spinning) return null
@@ -2788,6 +2808,9 @@ private fun PlaybackPositionText(
         fontWeight = FontWeight.Bold,
         lineHeight = fsSp(tokens.fs13) * 1.1f,
         letterSpacing = 0.sp,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis,
         style = LocalTextStyle.current.copy(shadow = trackTextShadow),
         modifier = modifier
     )
@@ -2814,6 +2837,8 @@ private fun PlaybackDurationText(
             fontWeight = FontWeight.Bold,
             lineHeight = fsSp(tokens.fs13) * 1.1f,
             letterSpacing = 0.sp,
+            maxLines = 1,
+            softWrap = false,
             style = LocalTextStyle.current.copy(shadow = trackTextShadow),
             modifier = modifier
         )
@@ -2928,18 +2953,18 @@ private fun PlaybackTracksSection(
                     }
                 }
         ) {
-            val headerHeight = if (tokens.portrait) tokens.u * 2.2f else tokens.vw * 2f
+            val headerHeight = playbackTracksHeaderMinHeight(tokens)
             // Header row (#pb_track_left, #pb_track_title, #pb_track_dur) pinned at top.
-            Box(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(headerHeight)
+                    .heightIn(min = headerHeight)
                     .align(Alignment.TopCenter),
-                contentAlignment = Alignment.Center
+                horizontalArrangement = Arrangement.spacedBy(tokens.vw * 1f),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
                     modifier = Modifier
-                        .align(Alignment.CenterStart)
                         .focusProperties { canFocus = false }
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
@@ -3044,28 +3069,25 @@ private fun PlaybackTracksSection(
                     lineHeight = fsSp(tokens.fs10) * 1.1f,
                     letterSpacing = 0.sp,
                     maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
                     style = LocalTextStyle.current.copy(shadow = trackTextShadow),
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .fillMaxWidth()
-                        .padding(horizontal = tokens.vw * 15f)
+                    modifier = Modifier.weight(1f)
                 )
 
                 PlaybackDurationText(
                     readDurationMs = { readDurationMs() },
                     tokens = tokens,
-                    trackTextShadow = trackTextShadow,
-                    modifier = Modifier.align(Alignment.CenterEnd)
+                    trackTextShadow = trackTextShadow
                 )
             }
 
-            // #pb_track seek bar at padding(top = 2.5vw), sitting cleanly inside 4vw collapsed peek.
+            // #pb_track seek bar placed below headerHeight so it clears larger header text and fits collapsed peek.
             val outlineWidth = (tokens.vw * if (active) 0.1f else 0.05f).coerceAtLeast(0.5.dp)
             val outlineShape = remember(tokens.vw) { RoundedCornerShape(tokens.vw * 0.6f) }
             val barShape = remember(tokens.vw) { RoundedCornerShape(tokens.vw * 0.5f) }
-            val trackTopBase = if (tokens.portrait) tokens.u * 2.7f else tokens.vw * 2.5f
+            val trackTopBase = headerHeight + if (tokens.portrait) tokens.u * 0.5f else tokens.vw * 0.5f
             val visibleSkipRanges = remember(skipRanges) {
                 skipRanges.filter { it.kind == SkipRange.Kind.INTRO || it.kind == SkipRange.Kind.OUTRO }.take(2)
             }
@@ -3261,8 +3283,13 @@ private fun PlaybackEpisodesSection(
     val hintSlidePx = with(density) { (tokens.vw * 10f).roundToPx() }
     val platformContext = LocalPlatformContext.current
     val imageCdn = LocalImageCdn.current
-    val epThumbW = with(density) { (tokens.vw * 10f).roundToPx() }.coerceAtLeast(1)
-    val epThumbH = with(density) { (tokens.vw * 6f).roundToPx() }.coerceAtLeast(1)
+    val tileW = if (tokens.portrait) tokens.u * 10f else tokens.vw * 10f
+    val tileH = maxOf(
+        if (tokens.portrait) tokens.u * 6f else tokens.vw * 6f,
+        tokens.fs30 * 1.65f
+    )
+    val epThumbW = with(density) { tileW.roundToPx() }.coerceAtLeast(1)
+    val epThumbH = with(density) { tileH.roundToPx() }.coerceAtLeast(1)
     val epShape = remember(tokens.vw) { RoundedCornerShape(tokens.vw * 0.2f) }
     val epScrimBrush = remember {
         Brush.verticalGradient(
@@ -3274,13 +3301,15 @@ private fun PlaybackEpisodesSection(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(top = tokens.vw * 0.2f, bottom = tokens.vw * 2.5f)
+            .padding(top = tokens.vw * 0.2f, bottom = tokens.vw * 1.7f)
     ) {
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = tokens.vw * 5f)
-                .padding(bottom = tokens.vw * 0.5f)
+                .padding(bottom = tokens.vw * 0.5f),
+            horizontalArrangement = Arrangement.spacedBy(tokens.vw * 1f),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = headerTitle,
@@ -3289,8 +3318,10 @@ private fun PlaybackEpisodesSection(
                 fontWeight = FontWeight.Bold,
                 lineHeight = fsSp(tokens.fs12) * 1.15f,
                 letterSpacing = 0.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 style = LocalTextStyle.current.copy(shadow = shadow),
-                modifier = Modifier.align(Alignment.CenterStart)
+                modifier = Modifier.weight(1f)
             )
             androidx.compose.animation.AnimatedVisibility(
                 visible = hasPaging && active,
@@ -3303,22 +3334,23 @@ private fun PlaybackEpisodesSection(
                     tween(durationMillis = tokens.tim3s, easing = tokens.easing)
                 ) + slideOutHorizontally(
                     tween(durationMillis = tokens.tim3s, easing = tokens.easing)
-                ) { -hintSlidePx },
-                modifier = Modifier.align(Alignment.CenterEnd)
+                ) { -hintSlidePx }
             ) {
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(tokens.vw * 1f))
                         .background(colors.primary2)
-                        .padding(horizontal = tokens.vw * 0.5f, vertical = tokens.vw * 0.1f)
+                        .padding(horizontal = tokens.vw * 0.6f, vertical = tokens.vw * 0.2f)
                 ) {
                     Text(
                         text = "USE PROG+ / PROG- FOR PAGING",
                         color = Color.White,
                         fontSize = fsSp(tokens.fs8),
                         fontWeight = FontWeight.Bold,
-                        lineHeight = fsSp(tokens.fs8) * 1.15f,
-                        letterSpacing = 0.sp
+                        lineHeight = fsSp(tokens.fs8) * 1.2f,
+                        letterSpacing = 0.sp,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -3328,7 +3360,11 @@ private fun PlaybackEpisodesSection(
             state = listState,
             userScrollEnabled = osdVisible,
             horizontalArrangement = Arrangement.spacedBy(tokens.vw * 0.5f),
-            contentPadding = PaddingValues(horizontal = tokens.vw * 5f),
+            contentPadding = PaddingValues(
+                start = tokens.vw * 5f,
+                end = tokens.vw * 5f,
+                bottom = maxOf(tokens.vw * 0.8f, tileH * 0.14f)
+            ),
             modifier = Modifier
                 .fillMaxWidth()
                 .then(
@@ -3368,8 +3404,8 @@ private fun PlaybackEpisodesSection(
                 ) {
                     Box(
                         modifier = Modifier
-                            .width(tokens.vw * 10f)
-                            .height(tokens.vw * 6f)
+                            .width(tileW)
+                            .height(tileH)
                             .clip(epShape)
                             .background(tileBg)
                             .then(
@@ -3509,12 +3545,14 @@ private fun PlaybackEpisodesSection(
                             fontWeight = FontWeight.Bold,
                             lineHeight = fsSp(tokens.fs10) * 1.15f,
                             letterSpacing = 0.sp,
+                            maxLines = 1,
+                            softWrap = false,
                             textAlign = TextAlign.Center,
                             style = LocalTextStyle.current.copy(shadow = shadow),
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .offset(y = tokens.vw * 0.5f)
-                                .width(tokens.vw * 10f)
+                                .width(tileW)
                         )
                     }
                 }
@@ -4104,16 +4142,52 @@ internal fun PlaybackErrorScreen(
 }
 
 @Composable
-internal fun PlaybackLoadingScreen() {
+internal fun PlaybackLoadingScreen(onBack: (() -> Unit)? = null) {
     val tokens = LocalAnimeTvTokens.current
     val colors = LocalAnimeTvColors.current
+    val playClickSound = LocalNavigationSound.current
     val textShadowDisabled = LocalPerformanceEffects.current.getOrElse(4) { false }
     val density = LocalDensity.current
     val blurOuter = with(density) { (tokens.vw * 0.2f).toPx().coerceAtLeast(1f) }
     val blurInner = with(density) { (tokens.vw * 0.1f).toPx().coerceAtLeast(1f) }
+    val loadingFocusRequester = remember { FocusRequester() }
+
+    if (onBack != null) {
+        PlatformBackHandler(enabled = true) {
+            playClickSound()
+            onBack()
+        }
+        LaunchedEffect(onBack) {
+            yield()
+            runCatching { loadingFocusRequester.requestFocus() }
+        }
+    }
 
     ProvideTightPlaybackTextStyle {
-        Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .then(
+                    if (onBack != null) {
+                        Modifier
+                            .focusRequester(loadingFocusRequester)
+                            .onPreviewKeyEvent { event ->
+                                if (event.type == KeyEventType.KeyDown &&
+                                    (event.key == Key.Back || event.key == Key.Escape)
+                                ) {
+                                    playClickSound()
+                                    onBack()
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                            .focusable()
+                    } else {
+                        Modifier
+                    }
+                )
+        ) {
             Column(
                 modifier = Modifier
                     .align(Alignment.TopCenter)

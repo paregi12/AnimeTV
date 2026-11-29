@@ -281,7 +281,7 @@ internal fun DetailsScreen(
             showAniListInfo && portrait -> maxWidth
             showAniListInfo -> if (isBigFont) tokens.vw * 72f else tokens.vw * 64f
             portrait -> tokens.vw * 92f
-            isBigFont -> tokens.vw * 72f
+            isBigFont -> tokens.vw * 78f
             else -> tokens.vw * 64f
         }
         val panelHeight = when {
@@ -375,9 +375,9 @@ internal fun DetailsScreen(
             val infoSurfaceColor = if (blurEnabled) Color(0x80000000) else Color(0xFF121212)
             val posterWidth = if (portrait) tokens.vh * 17f else tokens.vw * 16f
             val posterHeight = if (portrait) tokens.vh * 22f else tokens.vw * 22f
-            val actionsWidth = if (isBigFont) tokens.vw * 19f else tokens.vw * 16f
-            val infoRightPadding = if (isBigFont) tokens.vw * 20f else tokens.vw * 17f
-            val moreInfoRightOffset = if (isBigFont) tokens.vw * 20.8f else tokens.vw * 17.8f
+            val actionsWidth = if (isBigFont) tokens.vw * 22.5f else tokens.vw * 16f
+            val infoRightPadding = if (isBigFont) tokens.vw * 23.5f else tokens.vw * 17f
+            val moreInfoRightOffset = if (isBigFont) tokens.vw * 24.3f else tokens.vw * 17.8f
 
             Box(containerModifier) {
                 if (portrait) {
@@ -415,7 +415,7 @@ internal fun DetailsScreen(
                                 start = tokens.vh * 17.5f,
                                 end = tokens.vh * 0.5f,
                                 top = tokens.vh * 0.1f,
-                                bottom = tokens.vh * 28f
+                                bottom = if (isBigFont) tokens.vh * 25f else tokens.vh * 28f
                             ),
                         isPortrait = true,
                         openedFromCard = openedFromCard,
@@ -449,7 +449,10 @@ internal fun DetailsScreen(
                         },
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(top = tokens.vh * 23f, end = tokens.vh * 1f)
+                            .padding(
+                                top = if (isBigFont) tokens.vh * 23.5f else tokens.vh * 23f,
+                                end = tokens.vh * 1f
+                            )
                     )
                 } else {
                     DetailPoster(
@@ -597,8 +600,9 @@ private fun FloatingMoreInfoButton(
     val hovered by interactionSource.collectIsHoveredAsState()
     val expanded = portrait || focused || hovered
 
+    val expandedWidth = maxOf(tokens.fs15 * 4.3f, tokens.u * 1.3f + tokens.fs17 + tokens.fs10 * 5.4f)
     val pillWidth by animateDpAsState(
-        targetValue = if (expanded) tokens.fs15 * 4.3f else tokens.fs17 + tokens.u * 0.8f,
+        targetValue = if (expanded) expandedWidth else tokens.fs17 + tokens.u * 0.8f,
         animationSpec = tween(durationMillis = tokens.tim2s, easing = tokens.easing)
     )
     val bgColor = when {
@@ -635,9 +639,10 @@ private fun FloatingMoreInfoButton(
                 text = "More Info",
                 color = Color.White,
                 fontSize = fsSp(tokens.fs10),
+                lineHeight = fsSp(tokens.fs10) * 1.2f,
                 maxLines = 1,
                 softWrap = false,
-                overflow = TextOverflow.Clip
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -781,11 +786,12 @@ private fun DetailPlaybackAction(
     }
     val contentColor = if (enabled) Color.White else Color(0xFF666666)
     val fontSize = fsSp(tokens.fs12)
+    val rowHeight = maxOf(tokens.u * if (isPortrait) 3.8f else 3.7f, tokens.fs12 * 1.9f)
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(tokens.u * if (isPortrait) 3.8f else 3.7f)
+            .height(rowHeight)
             .alpha(if (enabled) 1f else 0.6f)
             .clip(RoundedCornerShape(tokens.u * 0.5f))
             .background(bgColor)
@@ -812,6 +818,7 @@ private fun DetailPlaybackAction(
                 text = title,
                 color = contentColor,
                 fontSize = fontSize,
+                lineHeight = fontSize * 1.2f,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
@@ -821,6 +828,7 @@ private fun DetailPlaybackAction(
                     text = subLabel,
                     color = colors.accent1,
                     fontSize = fsSp(tokens.fs11),
+                    lineHeight = fsSp(tokens.fs11) * 1.2f,
                     maxLines = 1,
                     modifier = Modifier.padding(end = tokens.u * 0.3f)
                 )
@@ -881,10 +889,12 @@ private fun DetailEpisodeStepper(
         else -> Color(0xFF2A2A2A)
     }
 
+    val rowHeight = maxOf(tokens.u * if (isPortrait) 3.8f else 3.7f, tokens.fs12 * 1.9f)
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(tokens.u * if (isPortrait) 3.8f else 3.7f)
+            .height(rowHeight)
             .alpha(if (enabled) 1f else 0.6f)
             .clip(RoundedCornerShape(tokens.u * 0.5f))
             .background(bgColor)
@@ -963,6 +973,7 @@ private fun DetailEpisodeStepper(
             } else "-",
             color = if (enabled) Color.White else Color(0xFF666666),
             fontSize = fsSp(tokens.fs12),
+            lineHeight = fsSp(tokens.fs12) * 1.2f,
             textAlign = TextAlign.Center,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -1018,9 +1029,11 @@ private fun DetailWatchlistChip(
         else -> Color(0xFF2A2A2A)
     }
 
+    val rowHeight = maxOf(tokens.u * if (isPortrait) 3.8f else 3.7f, tokens.fs12 * 1.9f)
+
     Row(
         modifier = modifier
-            .height(tokens.u * if (isPortrait) 3.8f else 3.7f)
+            .height(rowHeight)
             .clip(RoundedCornerShape(tokens.u * 0.5f))
             .background(bgColor)
             .hoverable(interactionSource = interactionSource)
@@ -1043,8 +1056,10 @@ private fun DetailWatchlistChip(
             text = "Watchlist",
             color = Color.White,
             fontSize = fsSp(tokens.fs12),
+            lineHeight = fsSp(tokens.fs12) * 1.2f,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
         )
     }
 }
@@ -1070,10 +1085,11 @@ private fun DetailHistoryChip(
         else -> Color(0xFF2A2A2A)
     }
     val fgColor = if (inHistory) Color.White else Color(0xFF666666)
+    val rowHeight = maxOf(tokens.u * if (isPortrait) 3.8f else 3.7f, tokens.fs12 * 1.9f)
 
     Row(
         modifier = modifier
-            .height(tokens.u * if (isPortrait) 3.8f else 3.7f)
+            .height(rowHeight)
             .alpha(if (inHistory) 1f else 0.6f)
             .clip(RoundedCornerShape(tokens.u * 0.5f))
             .background(bgColor)
@@ -1100,8 +1116,10 @@ private fun DetailHistoryChip(
             text = "History",
             color = fgColor,
             fontSize = fsSp(tokens.fs12),
+            lineHeight = fsSp(tokens.fs12) * 1.2f,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
         )
     }
 }
@@ -1173,7 +1191,9 @@ private fun DetailInformation(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = if (isPortrait) {
-                    Modifier.fillMaxWidth().padding(end = tokens.fs15 * 4.6f)
+                    Modifier.fillMaxWidth().padding(
+                        end = maxOf(tokens.fs15 * 4.6f, tokens.u * 1.6f + tokens.fs17 + tokens.fs10 * 5.4f)
+                    )
                 } else {
                     Modifier.fillMaxWidth(0.90f)
                 }
@@ -1186,7 +1206,7 @@ private fun DetailInformation(
                 lineHeight = bodyFontSize * (if (isPortrait) 1.5f else 1.2f),
                 maxLines = when {
                     isPortrait -> 5
-                    isBigFont && tokens.fs14 >= tokens.vw * 1.9f -> 4
+                    isBigFont && tokens.fs14 >= tokens.vw * 1.8f -> 4
                     else -> 5
                 },
                 overflow = TextOverflow.Ellipsis,

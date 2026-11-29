@@ -602,7 +602,7 @@ internal fun HomeScreen(
                         )
                         .padding(
                             top = tokens.u * 0.5f,
-                            bottom = if (portrait) tokens.sysNavHeight + tokens.vh * 3f else tokens.vw * 2f
+                            bottom = if (portrait) tokens.sysNavHeight + tokens.vh * 10f else tokens.vw * 2f
                         ),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -896,10 +896,20 @@ private fun FeaturedHero(
             } else null
         }
 
+        val heroTopPad = if (portrait) tokens.sysStatHeight + tokens.vh * 3f else tokens.vw * 7f
+        val heroBottomPad = (if (portrait) tokens.vh * 7.5f else tokens.vw * 7.5f) + tokens.u * 2f
+        val availableInfoHeight = (heroHeight - heroTopPad - heroBottomPad).coerceAtLeast(0.dp)
+        val titleReserved = tokens.fs30 * 1.15f * 2f
+        val actionReserved = tokens.fs13 * 1.3f + tokens.u * 2.5f + (if (portrait) tokens.fs13 * 2.4f else 0.dp)
+        val synopsisLineHeight = tokens.fs15 * 1.25f
+        val synopsisMaxLines = ((availableInfoHeight - titleReserved - actionReserved - tokens.u * 0.8f) / synopsisLineHeight)
+            .toInt()
+            .coerceIn(1, 4)
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = tokens.vw * 5f, top = tokens.u * 10f, bottom = tokens.u * 12f),
+                .padding(start = tokens.vw * 5f, top = heroTopPad, bottom = heroBottomPad),
             contentAlignment = Alignment.CenterStart
         ) {
             Column(modifier = Modifier.width(infoWidth)) {
@@ -907,7 +917,7 @@ private fun FeaturedHero(
                     text = titleText,
                     color = titleColor,
                     fontSize = fsSp(tokens.fs30),
-                    lineHeight = fsSp(tokens.fs30) * 1.2f,
+                    lineHeight = fsSp(tokens.fs30) * 1.15f,
                     fontWeight = FontWeight.Bold,
                     style = LocalTextStyle.current.copy(shadow = titleShadow),
                     maxLines = 2,
@@ -919,15 +929,17 @@ private fun FeaturedHero(
                         text = rawSynopsis,
                         color = descColor,
                         fontSize = fsSp(tokens.fs15),
-                        lineHeight = fsSp(tokens.fs15) * 1.3f,
+                        lineHeight = fsSp(tokens.fs15) * 1.25f,
                         style = LocalTextStyle.current.copy(shadow = descShadow),
-                        maxLines = 4,
+                        maxLines = synopsisMaxLines,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = tokens.u * 0.8f)
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .padding(top = tokens.u * 0.8f)
                     )
                 }
 
-                Column(modifier = Modifier.padding(top = tokens.u * 1.5f)) {
+                Column(modifier = Modifier.padding(top = tokens.u * 1.2f)) {
                     if (portrait) {
                         HeroWatchNowButton(active = heroActive)
                         if (metaItems.isNotEmpty() || (anime.score != null && anime.score > 0f)) {
@@ -942,8 +954,16 @@ private fun FeaturedHero(
                     } else {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             HeroWatchNowButton(active = heroActive)
-                            Spacer(Modifier.width(tokens.vw * 1.5f))
-                            HeroMetaContent(anime = anime, metaItems = metaItems, textShadowDisabled = textShadowDisabled)
+                            if (metaItems.isNotEmpty() || (anime.score != null && anime.score > 0f)) {
+                                Spacer(Modifier.width(tokens.vw * 1.5f))
+                                FlowRow(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(tokens.u * 0.25f),
+                                    itemVerticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    HeroMetaContent(anime = anime, metaItems = metaItems, textShadowDisabled = textShadowDisabled)
+                                }
+                            }
                         }
                     }
                 }
@@ -1001,16 +1021,17 @@ private fun HeroWatchNowButton(active: Boolean) {
                     )
                 }
             }
-            .padding(horizontal = tokens.u * 1.4f, vertical = tokens.u * 0.3f),
+            .padding(horizontal = tokens.u * 1.4f, vertical = tokens.u * 0.4f),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = "Watch Now ▶",
             color = Color.White,
             fontSize = fsSp(tokens.fs13),
-            lineHeight = fsSp(tokens.fs13) * 1.3f,
+            lineHeight = fsSp(tokens.fs13) * 1.25f,
             fontWeight = FontWeight.Bold,
-            maxLines = 1
+            maxLines = 1,
+            softWrap = false
         )
     }
 }

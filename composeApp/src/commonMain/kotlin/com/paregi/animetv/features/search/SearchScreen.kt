@@ -40,6 +40,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -638,8 +639,7 @@ internal fun SearchScreen(
                             end = tokens.vw * 5f,
                             top = tokens.vw * 2f,
                             bottom = tokens.vw * 1f
-                        )
-                        .focusGroup(),
+                        ),
                     verticalAlignment = Alignment.Top
                 ) {
                     SearchHistoryColumn(
@@ -648,7 +648,8 @@ internal fun SearchScreen(
                         queryBlank = query.isBlank(),
                         modifier = Modifier
                             .width(tokens.vw * 24f)
-                            .padding(end = tokens.vw * 2f),
+                            .padding(end = tokens.vw * 2f)
+                            .focusGroup(),
                         onSelect = { term ->
                             remoteTypingActive = false
                             onQueryChange(term)
@@ -666,7 +667,9 @@ internal fun SearchScreen(
                         onSearch = onRemoteSearch,
                         muted = searchMuted,
                         initialFocusRequester = remoteKeyboardRequester,
-                        modifier = Modifier.width(tokens.vw * 45f)
+                        modifier = Modifier
+                            .width(tokens.vw * 45f)
+                            .focusGroup()
                     )
 
                     Spacer(Modifier.weight(1f))
@@ -675,7 +678,9 @@ internal fun SearchScreen(
                         onKeyAction = onRemoteKeyAction,
                         muted = searchMuted,
                         onToggleMute = onToggleRemoteMute,
-                        modifier = Modifier.width(tokens.vw * 13f)
+                        modifier = Modifier
+                            .width(tokens.vw * 13f)
+                            .focusGroup()
                     )
                 }
             } else {
@@ -701,11 +706,18 @@ internal fun SearchScreen(
                 )
             }
 
+            val resultsScrollState = rememberScrollState()
+            LaunchedEffect(resultsFocused) {
+                if (!resultsFocused && resultsScrollState.value > 0) {
+                    resultsScrollState.animateScrollTo(0)
+                }
+            }
+
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(resultsScrollState)
                     .padding(bottom = if (portrait) tokens.sysNavHeight + tokens.vh * 10f else tokens.vw * 2f)
             ) {
                 val hideGenres = effectiveLargeUi && !isTouch && resultsFocused
@@ -713,6 +725,18 @@ internal fun SearchScreen(
                     targetValue = if (hideGenres) 0f else 1f,
                     animationSpec = tween(durationMillis = tokens.tim2s, easing = tokens.easing)
                 )
+                val targetGenreFocusIdx by remember(filterOptions.size) {
+                    derivedStateOf {
+                        if (filterOptions.isEmpty()) -1
+                        else {
+                            val visible = genresListState.layoutInfo.visibleItemsInfo
+                            val idx = visible.firstOrNull { it.offset >= 0 }?.index
+                                ?: visible.firstOrNull()?.index
+                                ?: genresListState.firstVisibleItemIndex
+                            idx.coerceIn(0, filterOptions.lastIndex)
+                        }
+                    }
+                }
 
                 Column(
                     modifier = Modifier
@@ -753,16 +777,20 @@ internal fun SearchScreen(
                                 if (it.hasFocus && remoteTypingActive) {
                                     remoteTypingActive = false
                                 }
-                            }
-                            .focusRequester(genreRowRequester),
+                            },
                         contentPadding = PaddingValues(horizontal = tokens.vw * 5f),
                         horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.5f)
                     ) {
-                        items(filterOptions, key = { it.key }, contentType = { "filter_chip" }) { option ->
+                        itemsIndexed(
+                            filterOptions,
+                            key = { _, option -> option.key },
+                            contentType = { _, _ -> "filter_chip" }
+                        ) { idx, option ->
                             FilterChip(
                                 label = option.label,
                                 value = "",
                                 selected = option.key in selectedFilterKeys,
+                                focusRequester = genreRowRequester.takeIf { idx == targetGenreFocusIdx },
                                 onClick = {
                                     remoteTypingActive = false
                                     selectedFilterKeys = if (option.key in selectedFilterKeys) {
@@ -790,9 +818,12 @@ internal fun SearchScreen(
                             }
                         }
                         .onPreviewKeyEvent { event ->
-                            if (!isTouch && effectiveLargeUi && resultsFocused &&
+                            if (!isTouch && resultsFocused &&
                                 event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp
                             ) {
+                                if (resultsScrollState.value > 0) {
+                                    historyScope.launch { resultsScrollState.scrollTo(0) }
+                                }
                                 runCatching { genreRowRequester.requestFocus() }.getOrDefault(false)
                             } else false
                         }
@@ -939,7 +970,9 @@ private fun SearchLogoButton(
 
     Box(
         modifier = Modifier
-            .then(if (portrait) Modifier.size(tokens.vh * 4f) else Modifier)
+            .then(
+                if (portrait) Modifier.size(maxOf(tokens.vh * 4f, tokens.fs25 * 1.35f)) else Modifier
+            )
             .clip(RoundedCornerShape(tokens.u * 4f))
             .hoverable(interactionSource = interactionSource)
             .onFocusChanged { focused = it.hasFocus }
@@ -1065,7 +1098,9 @@ private fun SearchAniListToggleButton(
             color = fg,
             fontSize = fsSp(tokens.fs12),
             maxLines = 1,
-            style = TextStyle(shadow = if (showShadow) textShadow else null)
+            overflow = TextOverflow.Ellipsis,
+            style = TextStyle(shadow = if (showShadow) textShadow else null),
+            modifier = Modifier.weight(1f, fill = false)
         )
     }
 }
@@ -1088,7 +1123,7 @@ private fun SearchQueryField(
     val keyboardController = LocalSoftwareKeyboardController.current
     val playClickSound = LocalNavigationSound.current
     val cornerRadius = if (portrait) tokens.vh * 5f else tokens.vw * 5f
-    val pillHeight = if (portrait) tokens.vh * 4f else tokens.vw * 4f
+    val pillHeight = maxOf(if (portrait) tokens.vh * 4f else tokens.vw * 4f, tokens.fs17 * 1.9f)
     val fieldShape = RoundedCornerShape(cornerRadius)
     var fieldFocused by remember { mutableStateOf(false) }
     var textFieldValue by remember { mutableStateOf(TextFieldValue(query, TextRange(query.length))) }
@@ -1153,14 +1188,15 @@ private fun SearchQueryField(
             singleLine = true,
             textStyle = TextStyle(
                 color = Color.Black,
-                fontSize = fsSp(tokens.fs17)
+                fontSize = fsSp(tokens.fs17),
+                lineHeight = fsSp(tokens.fs17) * 1.2f
             ),
             cursorBrush = SolidColor(Color.Black),
             visualTransformation = cursorVisual,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { onSearch() }),
             modifier = Modifier
-                .then(if (portrait) Modifier.width(tokens.vw * 70f) else Modifier.weight(1f))
+                .weight(1f)
                 .focusRequester(focusRequester)
                 .onFocusChanged {
                     fieldFocused = it.isFocused
@@ -1207,7 +1243,9 @@ private fun SearchQueryField(
                             text = "Search Anime...",
                             color = Color(0xFF888888),
                             fontSize = fsSp(tokens.fs17),
-                            maxLines = 1
+                            lineHeight = fsSp(tokens.fs17) * 1.2f,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     inner()
@@ -1315,7 +1353,7 @@ private fun SearchHistoryColumn(
                         fontSize = fsSp(tokens.fs12),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = tokens.vw * 20f)
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                 }
             }
@@ -1347,7 +1385,9 @@ private fun SearchHistoryColumn(
                         text = "Clear search history",
                         color = if (clearFocused || clearHovered) Color.White else Color(0xFFAAAAAA),
                         fontSize = fsSp(tokens.fs12),
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                 }
             }
@@ -1369,7 +1409,10 @@ private fun TouchHistoryStrip(
     val tokens = LocalAnimeTvTokens.current
     val colors = LocalAnimeTvColors.current
     val playClickSound = LocalNavigationSound.current
-    val stripHeight = if (portrait) tokens.vh * 4f else tokens.vh * 7f
+    val stripHeight = maxOf(
+        if (portrait) tokens.vh * 4f else tokens.vh * 7f,
+        tokens.fs12 * 2.2f + tokens.u * 1.3f
+    )
 
     Box(
         modifier = Modifier

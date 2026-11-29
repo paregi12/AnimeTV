@@ -230,8 +230,11 @@ actual fun PlatformVoiceSearchButton(
     val interactionSource = remember { MutableInteractionSource() }
     val hovered by interactionSource.collectIsHoveredAsState()
     val highlighted = focused || hovered
-    val buttonSize = tokens.u * 3f
-    val resolvedIconSize = iconSize ?: fsSp(if (tokens.portrait) tokens.fs25 else tokens.fs17)
+    val iconDp = if (iconSize != null) with(density) { iconSize.toDp() } else {
+        if (tokens.portrait) tokens.fs25 else tokens.fs17
+    }
+    val buttonSize = maxOf(tokens.u * 3f, iconDp * 1.35f)
+    val resolvedIconSize = iconSize ?: fsSp(iconDp)
     val restShadow = if (!textShadowDisabled && !highlighted) {
         Shadow(Color.Black, Offset(0f, 1.5f), 3f)
     } else null
@@ -379,12 +382,13 @@ actual fun PlatformVoiceSearchButton(
                         text = displayText,
                         color = colors.primary1,
                         fontSize = fsSp(tokens.fs15),
+                        lineHeight = fsSp(tokens.fs15) * 1.25f,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .align(Alignment.CenterStart)
                             .padding(
-                                start = tokens.u * 4f,
+                                start = tokens.u * 1f + buttonSize,
                                 end = tokens.u * 1f,
                                 top = tokens.u * 0.5f,
                                 bottom = tokens.u * 0.5f
@@ -392,7 +396,8 @@ actual fun PlatformVoiceSearchButton(
                     )
                     Box(
                         modifier = Modifier
-                            .padding(start = tokens.u * 0.5f, top = tokens.u * 0.6f)
+                            .align(Alignment.CenterStart)
+                            .padding(start = tokens.u * 0.5f, top = tokens.u * 0.6f, bottom = tokens.u * 0.6f)
                             .size(buttonSize)
                             .clip(CircleShape)
                             .drawBehind {

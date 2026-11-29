@@ -284,7 +284,8 @@ private fun SettingsRowFrame(
                         text = value,
                         color = colors.accent1,
                         fontSize = fsSp(tokens.fs12),
-                        lineHeight = fsSp(tokens.fs12) * 1.2f
+                        lineHeight = fsSp(tokens.fs12) * 1.2f,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                     if (!valueBadge.isNullOrBlank()) {
                         Box(

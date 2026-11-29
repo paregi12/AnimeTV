@@ -24,10 +24,12 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -245,6 +247,7 @@ private fun ModalHeaderBar(
                 fontFamily = LocalIconFont.current,
                 color = Color(0xFFDDDDDD),
                 fontSize = fsSp(tokens.fs12),
+                lineHeight = fsSp(tokens.fs12) * 1.2f,
                 modifier = Modifier.padding(end = tokens.u * 0.4f)
             )
         }
@@ -252,9 +255,10 @@ private fun ModalHeaderBar(
             text = title,
             color = Color(0xFFDDDDDD),
             fontSize = fsSp(tokens.fs12),
+            lineHeight = fsSp(tokens.fs12) * 1.2f,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
     }
@@ -436,8 +440,9 @@ fun ListOrderDialog(
                             text = title,
                             color = Color(0xFFDDDDDD),
                             fontSize = fsSp(tokens.fs12),
+                            lineHeight = fsSp(tokens.fs12) * 1.2f,
                             fontWeight = FontWeight.Bold,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
@@ -446,7 +451,8 @@ fun ListOrderDialog(
                                 text = headerTrailingIcon,
                                 fontFamily = LocalIconFont.current,
                                 color = Color(0xFFDDDDDD),
-                                fontSize = fsSp(tokens.fs14)
+                                fontSize = fsSp(tokens.fs14),
+                                lineHeight = fsSp(tokens.fs14) * 1.15f
                             )
                         }
                     }
@@ -615,7 +621,8 @@ fun ListOrderDialog(
                                         text = IconGlyphs.DragIndicator,
                                         fontFamily = LocalIconFont.current,
                                         color = if (draggingId == item.id) colors.accent1 else Color.White.copy(alpha = contentAlpha),
-                                        fontSize = fsSp(tokens.fs17)
+                                        fontSize = fsSp(tokens.fs17),
+                                        lineHeight = fsSp(tokens.fs17) * 1.15f
                                     )
                                 }
                             }
@@ -673,13 +680,15 @@ fun ListOrderDialog(
                                         text = item.rightBadgeIcon,
                                         fontFamily = LocalIconFont.current,
                                         color = colors.accent1,
-                                        fontSize = fsSp(tokens.fs10)
+                                        fontSize = fsSp(tokens.fs10),
+                                        lineHeight = fsSp(tokens.fs10) * 1.2f
                                     )
                                 }
                                 Text(
                                     text = item.rightBadge,
                                     color = colors.accent1,
-                                    fontSize = fsSp(tokens.fs10)
+                                    fontSize = fsSp(tokens.fs10),
+                                    lineHeight = fsSp(tokens.fs10) * 1.2f
                                 )
                             }
                         }
@@ -699,7 +708,8 @@ fun ListOrderDialog(
                                 text = if (item.selected) IconGlyphs.Check else IconGlyphs.Clear,
                                 fontFamily = LocalIconFont.current,
                                 color = if (item.selected) colors.accent1 else Color(0xFF666666),
-                                fontSize = fsSp(tokens.fs17)
+                                fontSize = fsSp(tokens.fs17),
+                                lineHeight = fsSp(tokens.fs17) * 1.15f
                             )
                         }
 
@@ -720,6 +730,7 @@ fun ListOrderDialog(
                     text = footerTip,
                     color = Color(0xFF888888),
                     fontSize = fsSp(tokens.fs8),
+                    lineHeight = fsSp(tokens.fs8) * 1.25f,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -774,6 +785,7 @@ internal fun AnimeTvSwitch(
                 fontFamily = LocalIconFont.current,
                 color = colors.primary1,
                 fontSize = fsSp(tokens.u * 1.3f),
+                lineHeight = fsSp(tokens.u * 1.3f) * 1.15f,
                 fontWeight = FontWeight.Bold
             )
         }
@@ -846,22 +858,30 @@ fun ConfirmDialog(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
                     .padding(tokens.u * 1f),
                 horizontalArrangement = Arrangement.spacedBy(tokens.u * 1f, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                DialogActionButton(
-                    label = yesLabel,
-                    width = btnWidth,
-                    focusRequester = yesRequester,
-                    onClick = onConfirm
-                )
                 if (noLabel.isNotBlank()) {
                     DialogActionButton(
+                        label = yesLabel,
+                        focusRequester = yesRequester,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        onClick = onConfirm
+                    )
+                    DialogActionButton(
                         label = noLabel,
-                        width = btnWidth,
                         focusRequester = noRequester,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
                         onClick = onDismiss
+                    )
+                } else {
+                    DialogActionButton(
+                        label = yesLabel,
+                        width = btnWidth,
+                        focusRequester = yesRequester,
+                        onClick = onConfirm
                     )
                 }
             }
@@ -970,12 +990,14 @@ fun AppUpdateDialog(
                     text = "Download Size: ${update.sizeLabel}",
                     color = Color.White,
                     fontSize = fsSp(tokens.fs15),
+                    lineHeight = fsSp(tokens.fs15) * 1.25f,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
                     text = "Changelogs:",
                     color = Color.White,
                     fontSize = fsSp(tokens.fs15),
+                    lineHeight = fsSp(tokens.fs15) * 1.25f,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
@@ -1000,7 +1022,9 @@ fun AppUpdateDialog(
                         onClick = onUpdateNow
                     )
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Min),
                         horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.8f),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1008,7 +1032,7 @@ fun AppUpdateDialog(
                             DialogActionButton(
                                 label = label,
                                 focusRequester = requester,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
                                 onClick = action
                             )
                         }
@@ -1018,6 +1042,7 @@ fun AppUpdateDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .height(IntrinsicSize.Min)
                         .padding(tokens.u * 1f),
                     horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.8f),
                     verticalAlignment = Alignment.CenterVertically
@@ -1026,7 +1051,7 @@ fun AppUpdateDialog(
                             DialogActionButton(
                                 label = label,
                                 focusRequester = requester,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
                                 onClick = action
                             )
                         }
@@ -1070,7 +1095,6 @@ fun TextPromptDialog(
     AnimeTvModalScrim(onDismiss = onDismiss) { animProgress, tokens, colors ->
         val baseWidth = if (tokens.portrait) tokens.vh * 36f else tokens.vw * 40f
         val dialogWidth = baseWidth.coerceAtMost(tokens.screenWidth * 0.90f)
-        val btnWidth = dialogWidth * (if (tokens.portrait) 0.40f else 0.45f)
 
         Column(
             modifier = Modifier
@@ -1133,6 +1157,7 @@ fun TextPromptDialog(
                     textStyle = TextStyle(
                         color = Color.White,
                         fontSize = fsSp(tokens.fs15),
+                        lineHeight = fsSp(tokens.fs15) * 1.2f,
                         textAlign = TextAlign.Center
                     ),
                     cursorBrush = SolidColor(colors.accent1),
@@ -1169,20 +1194,21 @@ fun TextPromptDialog(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
                     .padding(start = tokens.u * 1f, end = tokens.u * 1f, bottom = tokens.u * 1f),
                 horizontalArrangement = Arrangement.spacedBy(tokens.u * 1f, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 DialogActionButton(
                     label = okLabel,
-                    width = btnWidth,
                     focusRequester = okRequester,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
                     onClick = { onConfirm(value) }
                 )
                 DialogActionButton(
                     label = cancelLabel,
-                    width = btnWidth,
                     focusRequester = cancelRequester,
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
                     onClick = onDismiss
                 )
             }
@@ -1220,15 +1246,16 @@ private fun DialogActionButton(
             .navigationClickable(onClick = onClick)
             .focusRequester(focusRequester)
             .navigationFocusable()
-            .padding(tokens.u * 0.6f),
+            .padding(horizontal = tokens.u * 0.6f, vertical = tokens.u * 0.65f),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
             color = Color.White,
             fontSize = fsSp(tokens.fs15),
+            lineHeight = fsSp(tokens.fs15) * 1.15f,
             textAlign = TextAlign.Center,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
     }
@@ -1314,6 +1341,7 @@ fun AboutPopupDialog(
                     text = loadingText,
                     color = colors.primary1,
                     fontSize = fsSp(tokens.fs14),
+                    lineHeight = fsSp(tokens.fs14) * 1.25f,
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center
                 )
@@ -1348,6 +1376,7 @@ fun AboutPopupDialog(
                     text = caption,
                     color = colors.primary1,
                     fontSize = fsSp(tokens.fs14),
+                    lineHeight = fsSp(tokens.fs14) * 1.25f,
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center
                 )
@@ -1555,6 +1584,7 @@ fun AppToastOverlay(message: String?) {
         ) {
             Box(
                 modifier = Modifier
+                    .widthIn(max = tokens.screenWidth * 0.90f)
                     .clip(RoundedCornerShape(tokens.fs40))
                     .background(Color(0xE6141414))
                     .padding(horizontal = tokens.fs10, vertical = tokens.fs15 * 0.4f)

@@ -421,7 +421,7 @@ private fun UnifiedMyListScreen(
         val portrait = tokens.portrait
         val horizontalInset = if (portrait) tokens.vh * 2f else tokens.vw * 5f
         val topPad = if (portrait) tokens.vh * 2f + tokens.sysStatHeight else tokens.vw * 8f
-        val bottomPad = if (portrait) tokens.sysNavHeight + tokens.vh * 8f else tokens.vw * 4f
+        val bottomPad = if (portrait) tokens.sysNavHeight + tokens.vh * 10f else tokens.vw * 4f
         val cardDims = calculateCardDimensions(maxWidth, maxHeight, portrait, tokens.largeUi)
         val estimatedRowPx = with(density) { (cardDims.cardHeight + tokens.fs13 + tokens.u * 2.5f).toPx() }
 
@@ -952,7 +952,7 @@ private fun HistoryListShelf(
                         )
                         .navigationClickable(onClick = onRequestClear)
                         .navigationFocusable()
-                        .padding(horizontal = tokens.u * 0.8f, vertical = tokens.u * 0.25f),
+                        .padding(horizontal = tokens.u * 0.8f, vertical = tokens.u * 0.35f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.3f)
                 ) {
@@ -960,13 +960,17 @@ private fun HistoryListShelf(
                         text = IconGlyphs.DeleteForever,
                         fontFamily = LocalIconFont.current,
                         color = if (clearFocused) Color.White else Color(0xFFFF7A7A),
-                        fontSize = fsSp(tokens.fs10)
+                        fontSize = fsSp(tokens.fs10),
+                        lineHeight = fsSp(tokens.fs10) * 1.2f
                     )
                     Text(
                         text = "Clear History",
                         color = if (clearFocused) Color.White else Color(0xFFFF7A7A),
                         fontSize = fsSp(tokens.fs10),
-                        fontWeight = FontWeight.SemiBold
+                        lineHeight = fsSp(tokens.fs10) * 1.2f,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }

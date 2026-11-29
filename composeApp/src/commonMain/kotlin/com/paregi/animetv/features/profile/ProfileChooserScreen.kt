@@ -415,7 +415,7 @@ private fun ProfileChooserContent(
                     text = "Who's Watching?",
                     color = Color(0xFF999999),
                     fontSize = fsSp(tokens.u * 3.5f),
-                    lineHeight = fsSp(tokens.u * 3.5f),
+                    lineHeight = fsSp(tokens.u * 3.5f) * 1.2f,
                     modifier = Modifier.padding(bottom = tokens.u * 2f)
                 )
 
@@ -492,21 +492,12 @@ private fun ProfileChooserContent(
                     }
                 }
 
-                if (tokens.portrait) {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        profiles.forEach { itemBuilder(it) }
-                    }
-                } else {
-                    Row(
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        profiles.forEach { itemBuilder(it) }
-                    }
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    profiles.forEach { itemBuilder(it) }
                 }
             }
         }
@@ -730,6 +721,7 @@ private fun ProfileChooserContent(
                                             text = "\u2B24",
                                             color = Color.White,
                                             fontSize = fsSp(pinU * 3f),
+                                            lineHeight = fsSp(pinU * 3f) * 1.15f,
                                             textAlign = TextAlign.Center
                                         )
                                     }
@@ -753,10 +745,11 @@ private fun ProfileChooserContent(
                                         else -> Modifier
                                     }
 
+                                    val pinKeyLineHeight = fsSp(pinU * 2.5f) * 1.15f
                                     Box(
                                         modifier = Modifier
                                             .padding(pinU * 0.5f)
-                                            .size(width = pinU * 8f, height = pinU * 3f)
+                                            .size(width = pinU * 8f, height = pinU * 3.6f)
                                             .then(
                                                 if (isKeyActive && !shadowsDisabled) {
                                                     Modifier.shadow(pinU * 0.06f, RoundedCornerShape(pinU * 0.5f), clip = false)
@@ -785,18 +778,21 @@ private fun ProfileChooserContent(
                                                 text = IconGlyphs.Clear,
                                                 fontFamily = LocalIconFont.current,
                                                 color = Color.White,
-                                                fontSize = fsSp(pinU * 2.5f)
+                                                fontSize = fsSp(pinU * 2.5f),
+                                                lineHeight = pinKeyLineHeight
                                             )
                                             "backspace" -> Text(
                                                 text = IconGlyphs.Backspace,
                                                 fontFamily = LocalIconFont.current,
                                                 color = Color.White,
-                                                fontSize = fsSp(pinU * 2.5f)
+                                                fontSize = fsSp(pinU * 2.5f),
+                                                lineHeight = pinKeyLineHeight
                                             )
                                             else -> Text(
                                                 text = key,
                                                 color = Color.White,
-                                                fontSize = fsSp(pinU * 2.5f)
+                                                fontSize = fsSp(pinU * 2.5f),
+                                                lineHeight = pinKeyLineHeight
                                             )
                                         }
                                     }

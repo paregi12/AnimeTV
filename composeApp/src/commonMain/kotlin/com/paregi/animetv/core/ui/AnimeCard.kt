@@ -129,9 +129,13 @@ internal fun calculateCardDimensions(
     val cardWidth = if (portrait || effectiveLargeUi) u * 16f else u * 12f
     val posterWidth = if (portrait || effectiveLargeUi) u * 15.2f else u * 11.2f
     val posterHeight = if (portrait || effectiveLargeUi) u * 21f else u * 16f
-    val cardHeight = tokens.fs20 + (if (portrait || effectiveLargeUi) u * 23.6f else u * 18.6f)
-    val titleSize = if (portrait) fsSp(tokens.fs14) else fsSp(tokens.fs12)
-    val titleLineHeight = fsSp(tokens.fs15)
+    val titleDp = if (portrait) tokens.fs14 else tokens.fs12
+    val titleLineHeightDp = maxOf(tokens.fs15, titleDp * 1.22f)
+    val baseCardHeight = tokens.fs20 + (if (portrait || effectiveLargeUi) u * 23.6f else u * 18.6f)
+    val minCardHeight = u * 0.8f + posterHeight + titleLineHeightDp * 2f + u * 0.4f
+    val cardHeight = baseCardHeight.coerceAtLeast(minCardHeight)
+    val titleSize = fsSp(titleDp)
+    val titleLineHeight = fsSp(titleLineHeightDp)
 
     return CardDimensions(
         cardWidth = cardWidth,
@@ -241,7 +245,7 @@ internal fun FocusCard(
     val badgeCornerRadius = (u * 0.3f).coerceAtLeast(1.dp)
     val badgeDividerWidth = (u * 0.1f).coerceAtLeast(0.5.dp)
     val badgeHorizontalPadding = u * 0.3f
-    val badgeVerticalPadding = (u * 0.06f).coerceAtLeast(0.5.dp)
+    val badgeVerticalPadding = (u * 0.08f).coerceAtLeast(1.dp)
 
     val posterInsetX = ((cardWidth - posterWidth) / 2f).coerceAtLeast(0.dp)
     val posterInsetY = u * 0.5f
@@ -408,13 +412,14 @@ internal fun FocusCard(
                 val nextPillShape = remember(u) {
                     RoundedCornerShape(topEnd = u * 0.5f, bottomEnd = u * 0.5f)
                 }
-                val nextPillTop = posterHeight - (if (isLargeLandscape || tokens.portrait) u * 3.5f else u * 2.5f)
+                val nextPillHeight = maxOf(u * 2f, tokens.fs8 * 1.45f)
+                val nextPillTop = posterHeight - nextPillHeight - (if (isLargeLandscape || tokens.portrait) u * 1.5f else u * 0.5f)
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .offset(y = nextPillTop.coerceAtLeast(0.dp))
-                        .width(u * 3f)
-                        .height(u * 2f)
+                        .width(maxOf(u * 3f, tokens.fs8 * 2f))
+                        .height(nextPillHeight)
                         .clip(nextPillShape)
                         .background(colors.dimm1)
                         .drawBehind {
@@ -962,7 +967,10 @@ internal fun AnimeTvTitledShelf(
             ) {
                 AnimeTvShelfHeader(
                     title = title,
-                    active = hasFocus || hovered
+                    active = hasFocus || hovered,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .padding(end = tokens.u * 1f)
                 )
                 trailingHeaderContent()
             }
@@ -1110,15 +1118,16 @@ internal fun AnimeTvInlineTabs(
                         .navigationClickable { onTabSelected(tabId) }
                         .then(if (attachedRequester != null) Modifier.focusRequester(attachedRequester) else Modifier)
                         .navigationFocusable()
-                        .padding(horizontal = tokens.u * 0.8f, vertical = tokens.u * 0.25f),
+                        .padding(horizontal = tokens.u * 0.8f, vertical = tokens.u * 0.35f),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = tabLabel,
                         color = Color.White,
                         fontSize = fsSp(tokens.fs10),
-                        lineHeight = fsSp(tokens.fs10),
-                        maxLines = 1
+                        lineHeight = fsSp(tokens.fs10) * 1.25f,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }

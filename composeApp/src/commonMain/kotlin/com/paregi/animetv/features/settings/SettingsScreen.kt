@@ -12,6 +12,8 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -60,6 +62,7 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -1237,7 +1240,7 @@ private fun SettingsPanelHeader(onBack: (() -> Unit)?) {
                     start = if (onBack != null) tokens.u * 1f else tokens.u * 2f,
                     end = tokens.u * 2f
                 )
-                .height(tokens.u * 6f),
+                .heightIn(min = tokens.u * 6f),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (onBack != null) {
@@ -1257,7 +1260,8 @@ private fun SettingsPanelHeader(onBack: (() -> Unit)?) {
                         text = IconGlyphs.Back,
                         fontFamily = LocalIconFont.current,
                         color = Color.White,
-                        fontSize = fsSp(tokens.fs17)
+                        fontSize = fsSp(tokens.fs17),
+                        lineHeight = fsSp(tokens.fs17)
                     )
                 }
             }
@@ -1265,7 +1269,11 @@ private fun SettingsPanelHeader(onBack: (() -> Unit)?) {
                 text = "Settings",
                 color = Color.White,
                 fontSize = fsSp(tokens.fs17),
-                fontWeight = FontWeight.Bold
+                lineHeight = fsSp(tokens.fs17) * 1.15f,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
         }
         HorizontalDivider(
@@ -1275,6 +1283,7 @@ private fun SettingsPanelHeader(onBack: (() -> Unit)?) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DiagnosticLogsDialog(
     logPath: String,
@@ -1319,7 +1328,7 @@ private fun DiagnosticLogsDialog(
                 },
             contentAlignment = Alignment.Center
         ) {
-            val windowWidth = (tokens.vw * 82f).coerceAtMost(960.dp)
+            val windowWidth = (tokens.vw * if (tokens.portrait) 92f else 82f).coerceAtMost(960.dp)
             val cornerRadius = tokens.u * 0.8f
             val borderThickness = (tokens.u * 0.1f).coerceAtLeast(1.dp)
 
@@ -1374,12 +1383,16 @@ private fun DiagnosticLogsDialog(
                         text = "Diagnostic Logs",
                         color = Color.White,
                         fontSize = fsSp(tokens.fs14),
+                        lineHeight = fsSp(tokens.fs14) * 1.2f,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
                         text = "File: $logPath",
                         color = Color(0xFF888888),
                         fontSize = fsSp(tokens.u * 0.9f),
+                        lineHeight = fsSp(tokens.u * 0.9f) * 1.25f,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = tokens.u * 0.3f)
                     )
                 }
@@ -1389,9 +1402,10 @@ private fun DiagnosticLogsDialog(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = (tokens.vh * 30f).coerceAtMost(250.dp), max = tokens.vh * 52f)
+                            .weight(1f, fill = false)
+                            .heightIn(max = tokens.vh * 52f)
                             .background(Color(0xFF0D0E12))
-                            .padding(horizontal = tokens.u * 1.5f, vertical = tokens.u * 1f)
+                            .padding(horizontal = tokens.u * 1.5f, vertical = tokens.u * 2f)
                     ) {
                         Text(
                             text = "Loading logs...",
@@ -1406,7 +1420,8 @@ private fun DiagnosticLogsDialog(
                         state = listState,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = (tokens.vh * 30f).coerceAtMost(250.dp), max = tokens.vh * 52f)
+                            .weight(1f, fill = false)
+                            .heightIn(max = tokens.vh * 52f)
                             .background(Color(0xFF0D0E12)),
                         contentPadding = PaddingValues(horizontal = tokens.u * 1.5f, vertical = tokens.u * 1f)
                     ) {
@@ -1427,13 +1442,14 @@ private fun DiagnosticLogsDialog(
                 }
 
                 HorizontalDivider(thickness = borderThickness, color = Color.White.copy(alpha = 0.10f))
-                Row(
+                FlowRow(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(Color(0xFF1A1A22))
                         .padding(horizontal = tokens.u * 1.5f, vertical = tokens.u * 0.8f),
-                    horizontalArrangement = Arrangement.spacedBy(tokens.u * 1f, Alignment.End),
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.8f, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(tokens.u * 0.6f),
+                    itemVerticalAlignment = Alignment.CenterVertically
                 ) {
                     LogcatButton(
                         label = "Copy to Clipboard",
@@ -1484,7 +1500,7 @@ private fun LogcatButton(
             .navigationClickable(onClick = onClick)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .navigationFocusable()
-            .padding(horizontal = tokens.u * 1.4f, vertical = tokens.u * 0.6f),
+            .padding(horizontal = tokens.u * 1.1f, vertical = tokens.u * 0.6f),
         horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.4f),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1493,13 +1509,18 @@ private fun LogcatButton(
                 text = icon,
                 fontFamily = LocalIconFont.current,
                 color = Color.White,
-                fontSize = fsSp(tokens.fs11)
+                fontSize = fsSp(tokens.fs11),
+                lineHeight = fsSp(tokens.fs11) * 1.2f
             )
         }
         Text(
             text = label,
             color = Color.White,
-            fontSize = fsSp(tokens.fs11)
+            fontSize = fsSp(tokens.fs11),
+            lineHeight = fsSp(tokens.fs11) * 1.2f,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
