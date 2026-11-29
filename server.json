@@ -1,14 +1,14 @@
 {
   "domain": "gotaku.to",
-  "update": "1.0.1",
-  "appnum": 10001,
-  "appver": "1.0.1",
+  "update": "1.0.2",
+  "appnum": 10002,
+  "appver": "1.0.2",
   "appsize": "34MB",
-  "appurl": "https://github.com/paregi12/AnimeTV/releases/download/kmp-v1.0.1/animetv.apk",
-  "appnote": "- Fix D-pad navigation across Home, Search genres, Player Back/Escape exit, and Settings\n- Fix Large and Larger font scaling visual cutoffs across dialogs, Hero UI, and Player OSD\n- Add horizontal infinite scroll pagination on Home shelves\n- Fix missing app icon in APK installer window and publish `animetv.apk` as Latest release",
-  "pcnum": 10001,
-  "pcver": "1.0.1",
+  "appurl": "https://github.com/paregi12/AnimeTV/releases/download/kmp-v1.0.2/animetv.apk",
+  "appnote": "- Improved app caching and added automatic playback cache cleanup",
+  "pcnum": 10002,
+  "pcver": "1.0.2",
   "pcsize": "34MB",
-  "pcurl": "https://github.com/paregi12/AnimeTV/releases/download/kmp-v1.0.1/animetv.apk",
-  "pcnote": "AnimeTV KMP 1.0.1 update"
+  "pcurl": "https://github.com/paregi12/AnimeTV/releases/download/kmp-v1.0.2/animetv.apk",
+  "pcnote": "AnimeTV KMP 1.0.2 update"
 }
