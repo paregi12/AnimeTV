@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -33,6 +34,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -926,6 +928,28 @@ internal fun AnimeTvShelfPlaceholder(
             fontSize = fsSp(tokens.fs20),
             textAlign = TextAlign.Center,
             modifier = Modifier.graphicsLayer { alpha = alphaState.value }
+        )
+    }
+}
+
+@Composable
+internal fun AnimeTvShelfLoadMoreCard(
+    cardWidth: Dp,
+    cardHeight: Dp,
+    modifier: Modifier = Modifier
+) {
+    val tokens = LocalAnimeTvTokens.current
+    val colors = LocalAnimeTvColors.current
+    Box(
+        modifier = modifier
+            .width(cardWidth)
+            .height(cardHeight),
+        contentAlignment = Alignment.Center
+    ) {
+        CircularProgressIndicator(
+            modifier = Modifier.size(tokens.u * 3.2f),
+            color = colors.primary1,
+            strokeWidth = (tokens.u * 0.35f).coerceAtLeast(2.dp)
         )
     }
 }

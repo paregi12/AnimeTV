@@ -334,13 +334,63 @@ internal class AniListCatalogApi(private val client: AniListGraphQlClient) {
         )
     }
 
+    suspend fun fetchHomeSectionPage(
+        sectionId: String,
+        page: Int,
+        highResolutionImages: Boolean,
+        year: Int,
+        source: CatalogSource
+    ): SearchPage {
+        val safePage = page.coerceAtLeast(1)
+        return when (sectionId) {
+            "alrecent" -> fetchRecentReleasesPage(safePage, highResolutionImages, source)
+            "altop" -> fetchHomeMediaSectionPage(
+                page = safePage,
+                sort = "SCORE_DESC",
+                extraArgs = "status_not_in: [HIATUS, CANCELLED, NOT_YET_RELEASED]",
+                highResolutionImages = highResolutionImages,
+                source = source
+            )
+            "alpopular" -> fetchHomeMediaSectionPage(
+                page = safePage,
+                sort = "POPULARITY_DESC",
+                extraArgs = "status_not_in: [HIATUS, CANCELLED, NOT_YET_RELEASED]",
+                highResolutionImages = highResolutionImages,
+                source = source
+            )
+            "alyear" -> fetchHomeMediaSectionPage(
+                page = safePage,
+                sort = "SCORE_DESC",
+                extraArgs = "seasonYear: $year, status_not_in: [HIATUS, CANCELLED, NOT_YET_RELEASED]",
+                highResolutionImages = highResolutionImages,
+                source = source
+            )
+            "alupcoming" -> fetchHomeMediaSectionPage(
+                page = safePage,
+                sort = "START_DATE",
+                extraArgs = "status: NOT_YET_RELEASED, startDate_greater: ${currentFuzzyDateInt()}",
+                highResolutionImages = highResolutionImages,
+                source = source
+            )
+            else -> SearchPage(results = emptyList(), page = safePage, hasNextPage = false)
+        }
+    }
+
     private suspend fun fetchRecentReleases(
         highResolutionImages: Boolean,
         source: CatalogSource
-    ): List<Anime> {
+    ): List<Anime> = fetchRecentReleasesPage(1, highResolutionImages, source).results
+
+    private suspend fun fetchRecentReleasesPage(
+        page: Int,
+        highResolutionImages: Boolean,
+        source: CatalogSource
+    ): SearchPage {
+        val safePage = page.coerceAtLeast(1)
         val query = """
             query(${'$'}tm: Int) {
-              Page(page: 1, perPage: 50) {
+              Page(page: $safePage, perPage: 50) {
+                pageInfo { hasNextPage }
                 airingSchedules(airingAt_greater: 0, airingAt_lesser: ${'$'}tm, sort: TIME_DESC, notYetAired: false) {
                   episode
                   media {
@@ -359,9 +409,15 @@ internal class AniListCatalogApi(private val client: AniListGraphQlClient) {
             query,
             JSONObject().put("tm", System.currentTimeMillis() / 1_000L)
         )
-        val schedules = response.optJSONObject("data")?.optJSONObject("Page")
-            ?.optJSONArray("airingSchedules") ?: return emptyList()
-        return parseRecentSchedules(schedules, highResolutionImages, source)
+        val pageObj = response.optJSONObject("data")?.optJSONObject("Page")
+        val hasNextPage = pageObj?.optJSONObject("pageInfo")?.optBoolean("hasNextPage") == true
+        val schedules = pageObj?.optJSONArray("airingSchedules")
+            ?: return SearchPage(results = emptyList(), page = safePage, hasNextPage = false)
+        return SearchPage(
+            results = parseRecentSchedules(schedules, highResolutionImages, source),
+            page = safePage,
+            hasNextPage = hasNextPage && schedules.length() > 0
+        )
     }
 
     private suspend fun fetchHomeMediaSection(
@@ -369,10 +425,20 @@ internal class AniListCatalogApi(private val client: AniListGraphQlClient) {
         extraArgs: String,
         highResolutionImages: Boolean,
         source: CatalogSource
-    ): List<Anime> {
+    ): List<Anime> = fetchHomeMediaSectionPage(1, sort, extraArgs, highResolutionImages, source).results
+
+    private suspend fun fetchHomeMediaSectionPage(
+        page: Int,
+        sort: String,
+        extraArgs: String,
+        highResolutionImages: Boolean,
+        source: CatalogSource
+    ): SearchPage {
+        val safePage = page.coerceAtLeast(1)
         val query = """
             query {
-              Page(page: 1, perPage: 20) {
+              Page(page: $safePage, perPage: 20) {
+                pageInfo { hasNextPage }
                 media(sort: $sort, isAdult: false, type: ANIME, $extraArgs) {
                   id idMal
                   title { romaji english native }
@@ -385,9 +451,15 @@ internal class AniListCatalogApi(private val client: AniListGraphQlClient) {
             }
         """.trimIndent()
         val response = postGraphQl(query)
-        val media = response.optJSONObject("data")?.optJSONObject("Page")
-            ?.optJSONArray("media") ?: return emptyList()
-        return media.toHomeAnimeList(highResolutionImages, source)
+        val pageObj = response.optJSONObject("data")?.optJSONObject("Page")
+        val hasNextPage = pageObj?.optJSONObject("pageInfo")?.optBoolean("hasNextPage") == true
+        val media = pageObj?.optJSONArray("media")
+            ?: return SearchPage(results = emptyList(), page = safePage, hasNextPage = false)
+        return SearchPage(
+            results = media.toHomeAnimeList(highResolutionImages, source),
+            page = safePage,
+            hasNextPage = hasNextPage && media.length() > 0
+        )
     }
 
     private suspend fun postGraphQl(query: String, variables: JSONObject? = null): JSONObject {

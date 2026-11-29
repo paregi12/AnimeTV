@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -50,7 +51,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -105,6 +108,7 @@ import com.paregi.animetv.core.theme.LocalPerformanceEffects
 import com.paregi.animetv.core.theme.performanceEffectDisabled
 import com.paregi.animetv.core.theme.fsSp
 import com.paregi.animetv.core.ui.AnimeTvInlineTabs
+import com.paregi.animetv.core.ui.AnimeTvShelfLoadMoreCard
 import com.paregi.animetv.core.ui.AnimeTvShelfPlaceholder
 import com.paregi.animetv.core.ui.AnimeTvSpinner
 import com.paregi.animetv.core.ui.AnimeTvTitledShelf
@@ -125,6 +129,7 @@ import com.paregi.animetv.navigationClickable
 import com.paregi.animetv.navigationFocusable
 import com.paregi.animetv.platformScheduleDays
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -158,7 +163,10 @@ internal fun HomeScreen(
     heroFocusRequester: FocusRequester = remember { FocusRequester() },
     firstShelfFocusRequester: FocusRequester = remember { FocusRequester() },
     headerDownRequestNonce: Int = 0,
-    onNavigateUpToHeader: (() -> Unit)? = null
+    onNavigateUpToHeader: (() -> Unit)? = null,
+    loadingMoreSections: Set<String> = emptySet(),
+    exhaustedSections: Set<String> = emptySet(),
+    onLoadMoreSection: (String) -> Unit = {}
 ) {
     val tokens = LocalAnimeTvTokens.current
     val colors = LocalAnimeTvColors.current
@@ -541,6 +549,8 @@ internal fun HomeScreen(
                 val rowUpHandler = if (isFirstFocusableShelf) navigateUpFromFirstShelf else null
                 if (pref.id == "altab") {
                     val tabItems = sectionById[alTabSelected]?.items.orEmpty()
+                    val isTabLoadingMore = alTabSelected in loadingMoreSections
+                    val tabHasMore = alTabSelected !in exhaustedSections
                     item(key = "home_shelf_altab", contentType = "home_tabbed_shelf") {
                         Box(modifier = Modifier.zIndex(if (shelfOverlap > 0.dp) 2f else 1f).overlapTopBy(shelfOverlap)) {
                             HomeTabbedAniListShelf(
@@ -549,12 +559,15 @@ internal fun HomeScreen(
                                 onSelectTab = { alTabSelected = it },
                                 items = tabItems,
                                 loading = loading,
+                                loadingMore = isTabLoadingMore,
+                                hasMore = tabHasMore,
                                 horizontalInset = horizontalInset,
                                 cardDims = cardDims,
                                 largeUi = effectiveLargeUi,
                                 maskEnabled = maskEnabled,
                                 firstFocusRequester = rowRequester,
                                 onNavigateUpFromTopShelf = rowUpHandler,
+                                onLoadMore = { onLoadMoreSection(alTabSelected) },
                                 onAnimeSelected = onAnimeSelected
                             )
                         }
@@ -564,12 +577,17 @@ internal fun HomeScreen(
                     val shelf = sectionById[pref.id]
                     val title = shelf?.title ?: homeSectionTitle(pref.id, sourceName)
                     val items = shelf?.items.orEmpty()
+                    val isLoadingMore = pref.id in loadingMoreSections
+                    val hasMore = pref.id !in exhaustedSections
                     item(key = "home_shelf_${pref.id}", contentType = "home_standard_shelf") {
                         Box(modifier = Modifier.zIndex(if (shelfOverlap > 0.dp) 2f else 1f).overlapTopBy(shelfOverlap)) {
                             HomeStandardShelf(
+                                sectionId = pref.id,
                                 title = title,
                                 animes = items,
                                 loading = loading,
+                                loadingMore = isLoadingMore,
+                                hasMore = hasMore,
                                 horizontalInset = horizontalInset,
                                 cardDims = cardDims,
                                 largeUi = effectiveLargeUi,
@@ -577,6 +595,7 @@ internal fun HomeScreen(
                                 isAniListCatalogShelf = pref.id.startsWith("al"),
                                 firstFocusRequester = rowRequester,
                                 onNavigateUpFromTopShelf = rowUpHandler,
+                                onLoadMore = { onLoadMoreSection(pref.id) },
                                 onAnimeSelected = onAnimeSelected
                             )
                         }
@@ -1127,10 +1146,42 @@ private fun HeroMetaContent(
 }
 
 @Composable
+private fun ShelfLoadMoreEffect(
+    rowState: LazyListState,
+    sectionKey: String,
+    itemCount: Int,
+    loading: Boolean,
+    loadingMore: Boolean,
+    hasMore: Boolean,
+    settled: Boolean = true,
+    onLoadMore: () -> Unit
+) {
+    val currentOnLoadMore by rememberUpdatedState(onLoadMore)
+    var lastRequestedCount by remember(sectionKey) { mutableIntStateOf(-1) }
+    LaunchedEffect(loading) {
+        if (loading) lastRequestedCount = -1
+    }
+    LaunchedEffect(rowState, sectionKey, settled, itemCount, loading, loadingMore, hasMore) {
+        if (!settled || itemCount == 0 || loading || loadingMore || !hasMore) return@LaunchedEffect
+        if (lastRequestedCount == itemCount) {
+            delay(3_000)
+        }
+        val triggerIndex = (itemCount - 1 - 3).coerceAtLeast(0)
+        snapshotFlow { rowState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+            .first { it >= triggerIndex }
+        lastRequestedCount = itemCount
+        currentOnLoadMore()
+    }
+}
+
+@Composable
 private fun HomeStandardShelf(
+    sectionId: String,
     title: String,
     animes: List<Anime>,
     loading: Boolean,
+    loadingMore: Boolean = false,
+    hasMore: Boolean = false,
     horizontalInset: Dp,
     cardDims: CardDimensions,
     largeUi: Boolean,
@@ -1138,12 +1189,22 @@ private fun HomeStandardShelf(
     isAniListCatalogShelf: Boolean = false,
     firstFocusRequester: FocusRequester? = null,
     onNavigateUpFromTopShelf: (() -> Boolean)? = null,
+    onLoadMore: () -> Unit = {},
     onAnimeSelected: (Anime) -> Unit
 ) {
     val rowState = rememberLazyListState()
     val firstVisibleIdx by remember(rowState) {
         derivedStateOf { rowState.firstVisibleItemIndex }
     }
+    ShelfLoadMoreEffect(
+        rowState = rowState,
+        sectionKey = sectionId,
+        itemCount = animes.size,
+        loading = loading,
+        loadingMore = loadingMore,
+        hasMore = hasMore,
+        onLoadMore = onLoadMore
+    )
     AnimeTvTitledShelf(
         title = title,
         horizontalInset = horizontalInset,
@@ -1175,6 +1236,11 @@ private fun HomeStandardShelf(
                 firstItemFocusRequester = if (idx == firstVisibleIdx) firstFocusRequester else null
             )
         }
+        if (loadingMore) {
+            item(key = "load_more_$sectionId", contentType = "load_more") {
+                AnimeTvShelfLoadMoreCard(cardDims.cardWidth, cardDims.cardHeight)
+            }
+        }
     }
 }
 
@@ -1185,19 +1251,36 @@ private fun HomeTabbedAniListShelf(
     onSelectTab: (String) -> Unit,
     items: List<Anime>,
     loading: Boolean,
+    loadingMore: Boolean = false,
+    hasMore: Boolean = false,
     horizontalInset: Dp,
     cardDims: CardDimensions,
     largeUi: Boolean,
     maskEnabled: Boolean,
     firstFocusRequester: FocusRequester? = null,
     onNavigateUpFromTopShelf: (() -> Boolean)? = null,
+    onLoadMore: () -> Unit = {},
     onAnimeSelected: (Anime) -> Unit
 ) {
     val rowState = rememberLazyListState()
     var contentActive by remember { mutableStateOf(false) }
+    var settledTabId by remember { mutableStateOf(selectedTabId) }
     LaunchedEffect(selectedTabId) {
+        settledTabId = ""
         rowState.scrollToItem(0)
+        withFrameNanos {}
+        settledTabId = selectedTabId
     }
+    ShelfLoadMoreEffect(
+        rowState = rowState,
+        sectionKey = selectedTabId,
+        itemCount = items.size,
+        loading = loading,
+        loadingMore = loadingMore,
+        hasMore = hasMore,
+        settled = settledTabId == selectedTabId,
+        onLoadMore = onLoadMore
+    )
     val tabs = remember(yearLabel) {
         listOf(
             "altop" to "Top Anime",
@@ -1259,6 +1342,11 @@ private fun HomeTabbedAniListShelf(
                             largeUi = largeUi,
                             showBottomBadges = true
                         )
+                    }
+                    if (loadingMore) {
+                        item(key = "load_more_$selectedTabId", contentType = "load_more") {
+                            AnimeTvShelfLoadMoreCard(cardDims.cardWidth, cardDims.cardHeight)
+                        }
                     }
                 }
             }

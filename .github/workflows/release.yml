@@ -125,14 +125,14 @@ jobs:
             exit 1
           fi
           mkdir -p release-artifacts
-          cp "$APK_FILE" "release-artifacts/animetv-${VER_TAG}.apk"
-          echo "Package created: release-artifacts/animetv-${VER_TAG}.apk"
+          cp "$APK_FILE" "release-artifacts/animetv.apk"
+          echo "Package created: release-artifacts/animetv.apk"
 
       - name: Upload Release Artifact
         uses: actions/upload-artifact@v4
         with:
           name: animetv-${{ env.VER_TAG }}.apk
-          path: release-artifacts/animetv-*.apk
+          path: release-artifacts/animetv.apk
           retention-days: 30
 
       - name: Generate Release Notes
@@ -145,17 +145,18 @@ jobs:
           if gh release view "${NEW_TAG}" >/dev/null 2>&1; then
             echo "Release ${NEW_TAG} already exists, updating asset and notes..."
             gh release upload "${NEW_TAG}" \
-              "release-artifacts/animetv-${VER_TAG}.apk" \
+              "release-artifacts/animetv.apk" \
               --clobber
             gh release edit "${NEW_TAG}" \
               --notes-file "release-artifacts/release_notes.md" \
-              --prerelease
+              --prerelease=false \
+              --latest
           else
             gh release create "${NEW_TAG}" \
-              "release-artifacts/animetv-${VER_TAG}.apk" \
+              "release-artifacts/animetv.apk" \
               --title "AnimeTV KMP ${VER_TAG}" \
               --notes-file "release-artifacts/release_notes.md" \
-              --prerelease
+              --latest
           fi
 
       - name: Update and Commit server.json

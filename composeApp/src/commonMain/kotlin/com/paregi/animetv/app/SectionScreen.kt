@@ -63,7 +63,10 @@ internal fun SectionScreen(
     myListHeaderDownRequestNonce: Int = 0,
     scheduleFirstShelfFocusRequester: FocusRequester = remember { FocusRequester() },
     scheduleHeaderDownRequestNonce: Int = 0,
-    onNavigateUpToHeader: (() -> Unit)? = onNavigateUpFromHomeToHeader
+    onNavigateUpToHeader: (() -> Unit)? = onNavigateUpFromHomeToHeader,
+    homeLoadingMoreSections: Set<String> = emptySet(),
+    homeExhaustedSections: Set<String> = emptySet(),
+    onLoadMoreHomeSection: (String) -> Unit = {}
 ) {
     when (section) {
         Section.Home -> {
@@ -105,7 +108,10 @@ internal fun SectionScreen(
                     heroFocusRequester = homeHeroFocusRequester,
                     firstShelfFocusRequester = homeFirstShelfFocusRequester,
                     headerDownRequestNonce = homeHeaderDownRequestNonce,
-                    onNavigateUpToHeader = onNavigateUpToHeader
+                    onNavigateUpToHeader = onNavigateUpToHeader,
+                    loadingMoreSections = homeLoadingMoreSections,
+                    exhaustedSections = homeExhaustedSections,
+                    onLoadMoreSection = onLoadMoreHomeSection
                 )
             }
         }

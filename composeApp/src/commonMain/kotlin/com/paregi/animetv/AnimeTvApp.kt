@@ -240,6 +240,10 @@ fun AnimeTvApp(
     var settingsReady by remember { mutableStateOf(false) }
     var pendingTvWatchNextSource by remember { mutableStateOf<Int?>(null) }
     var homeFeed by remember { mutableStateOf(HomeFeed()) }
+    var homeFeedGeneration by remember { mutableIntStateOf(0) }
+    var homeSectionPages by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
+    var homeLoadingMoreSections by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var homeExhaustedSections by remember { mutableStateOf<Set<String>>(emptySet()) }
     var watchlist by remember { mutableStateOf(emptyList<Anime>()) }
     var watchHistory by remember { mutableStateOf(emptyList<WatchProgress>()) }
     var accountState by remember { mutableStateOf(AccountState()) }
@@ -357,19 +361,88 @@ fun AnimeTvApp(
     }
 
     fun refreshHome(clearCache: Boolean = false) {
+        val gen = homeFeedGeneration + 1
+        homeFeedGeneration = gen
+        homeSectionPages = emptyMap()
+        homeLoadingMoreSections = emptySet()
+        homeExhaustedSections = emptySet()
         homeLoading = true
         coroutineScope.launch {
             if (clearCache) settingsRepository.clearCache()
             val currentDomain = appSettings.sourceDomains[appSettings.selectedSource]
             animeRepository.selectSource(appSettings.selectedSource, currentDomain)
             val rating = activeProfile?.parentalRating ?: 6
-            homeFeed = runCatching {
+            val loaded = try {
                 animeRepository.loadHome(
                     useAniListTrending = appSettings.aniListSlideshow,
                     highResolutionImages = appSettings.highResolutionBanners
                 )
-            }.getOrElse { HomeFeed() }.filteredForRating(rating)
-            homeLoading = false
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                HomeFeed()
+            }.filteredForRating(rating)
+            if (homeFeedGeneration == gen) {
+                homeFeed = loaded
+                homeLoading = false
+            }
+        }
+    }
+
+    fun loadMoreHomeSection(sectionId: String) {
+        if (homeLoading ||
+            sectionId in homeLoadingMoreSections ||
+            sectionId in homeExhaustedSections ||
+            homeFeed.sections.none { it.id == sectionId }
+        ) {
+            return
+        }
+        val gen = homeFeedGeneration
+        val nextPage = (homeSectionPages[sectionId] ?: 1) + 1
+        val rating = activeProfile?.parentalRating ?: 6
+        val highResolution = appSettings.highResolutionBanners
+        homeLoadingMoreSections = homeLoadingMoreSections + sectionId
+        coroutineScope.launch {
+            try {
+                val pageResult = animeRepository.loadHomeSectionPage(
+                    sectionId = sectionId,
+                    page = nextPage,
+                    highResolutionImages = highResolution
+                )
+                if (homeFeedGeneration == gen) {
+                    val existingSection = homeFeed.sections.firstOrNull { it.id == sectionId }
+                    if (existingSection != null) {
+                        val existingIds = existingSection.items.mapTo(HashSet(existingSection.items.size)) { it.id }
+                        val appended = pageResult.results
+                            .asSequence()
+                            .filter { it.allowedForRating(rating) }
+                            .filter { existingIds.add(it.id) }
+                            .toList()
+                        if (appended.isNotEmpty()) {
+                            homeFeed = homeFeed.copy(
+                                sections = homeFeed.sections.map { item ->
+                                    if (item.id == sectionId) {
+                                        item.copy(items = (item.items + appended).distinctBy { it.id })
+                                    } else {
+                                        item
+                                    }
+                                }
+                            )
+                        }
+                        homeSectionPages = homeSectionPages + (sectionId to pageResult.page.coerceAtLeast(nextPage))
+                        if (!pageResult.hasNextPage || appended.isEmpty()) {
+                            homeExhaustedSections = homeExhaustedSections + sectionId
+                        }
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+            } finally {
+                if (homeFeedGeneration == gen) {
+                    homeLoadingMoreSections = homeLoadingMoreSections - sectionId
+                }
+            }
         }
     }
 
@@ -476,7 +549,11 @@ fun AnimeTvApp(
         appSettings = AppSettings()
         myListLayout = MyListLayout.default()
         homeLayout = HomeLayout.default()
+        homeFeedGeneration += 1
         homeFeed = HomeFeed()
+        homeSectionPages = emptyMap()
+        homeLoadingMoreSections = emptySet()
+        homeExhaustedSections = emptySet()
         homeLoading = true
         schedule = emptyList()
         scheduleCacheKey = null
@@ -700,17 +777,29 @@ fun AnimeTvApp(
         profileActivation
     ) {
         if (!settingsReady) return@LaunchedEffect
+        val gen = homeFeedGeneration + 1
+        homeFeedGeneration = gen
+        homeSectionPages = emptyMap()
+        homeLoadingMoreSections = emptySet()
+        homeExhaustedSections = emptySet()
         val currentDomain = appSettings.sourceDomains[appSettings.selectedSource]
         animeRepository.selectSource(appSettings.selectedSource, currentDomain)
         homeLoading = true
         val rating = activeProfile?.parentalRating ?: 6
-        homeFeed = runCatching {
+        val loaded = try {
             animeRepository.loadHome(
                 useAniListTrending = appSettings.aniListSlideshow,
                 highResolutionImages = appSettings.highResolutionBanners
             )
-        }.getOrElse { HomeFeed() }.filteredForRating(rating)
-        homeLoading = false
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            HomeFeed()
+        }.filteredForRating(rating)
+        if (homeFeedGeneration == gen) {
+            homeFeed = loaded
+            homeLoading = false
+        }
     }
 
     LaunchedEffect(libraryRepository, activeProfile?.prefix, profileActivation) {
@@ -2337,7 +2426,10 @@ fun AnimeTvApp(
                                                             myListHeaderDownRequestNonce = myListHeaderDownNonce,
                                                             scheduleFirstShelfFocusRequester = scheduleFirstShelfFocusRequester,
                                                             scheduleHeaderDownRequestNonce = scheduleHeaderDownNonce,
-                                                            onNavigateUpToHeader = ::requestHeaderFocus
+                                                            onNavigateUpToHeader = ::requestHeaderFocus,
+                                                            homeLoadingMoreSections = homeLoadingMoreSections,
+                                                            homeExhaustedSections = homeExhaustedSections,
+                                                            onLoadMoreHomeSection = ::loadMoreHomeSection
                                                         )
                                                     }
                                                 }

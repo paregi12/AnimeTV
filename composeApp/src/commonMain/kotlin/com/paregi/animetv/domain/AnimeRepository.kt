@@ -11,6 +11,11 @@ interface AnimeRepository {
         useAniListTrending: Boolean = false,
         highResolutionImages: Boolean = false
     ): HomeFeed
+    suspend fun loadHomeSectionPage(
+        sectionId: String,
+        page: Int,
+        highResolutionImages: Boolean = false
+    ): SearchPage = SearchPage(results = emptyList(), page = page, hasNextPage = false)
     suspend fun search(filters: SearchFilters, page: Int = 1): SearchPage
     suspend fun loadDetails(animeId: String): AnimeDetails
     suspend fun loadAniListInfo(anime: Anime): AniListAnimeInfo? = null

@@ -188,9 +188,7 @@ class AndroidAnimeRepository(
         )
         homeCache.getFresh(homeKey, HOME_CACHE_TTL_MS)?.let { return@withContext it }
 
-        val alYearTarget = Calendar.getInstance().apply {
-            timeInMillis = System.currentTimeMillis() - 2_592_000_000L
-        }.get(Calendar.YEAR)
+        val alYearTarget = aniListHomeYear()
         val alKey = AniListHomeCacheKey(
             cacheGen = cacheGen,
             includeFeatured = useAniListTrending,
@@ -200,17 +198,17 @@ class AndroidAnimeRepository(
         coroutineScope {
             val trendingDeferred = async {
                 safeFetch {
-                    catalogApi.fetchTitles(if (source.isReAnime) "trending_today" else "trending_day", 1, source)
+                    catalogApi.fetchTitles(requireNotNull(homeCatalogSort("trending", source)), 1, source)
                 }
             }
             val recentDeferred = async {
                 safeFetch {
-                    catalogApi.fetchTitles(if (source.isReAnime) "latest_aired" else "latest", 1, source)
+                    catalogApi.fetchTitles(requireNotNull(homeCatalogSort("recent", source)), 1, source)
                 }
             }
             val popularDeferred = async {
                 safeFetch {
-                    catalogApi.fetchTitles(if (source.isReAnime) "popularity_desc" else "trending_week", 1, source)
+                    catalogApi.fetchTitles(requireNotNull(homeCatalogSort("popular", source)), 1, source)
                 }
             }
             val aniListDeferred = async {
@@ -273,6 +271,52 @@ class AndroidAnimeRepository(
         }
     }
 
+    override suspend fun loadHomeSectionPage(
+        sectionId: String,
+        page: Int,
+        highResolutionImages: Boolean
+    ): SearchPage = withContext(Dispatchers.IO) {
+        val safePage = page.coerceAtLeast(1)
+        val source = sourceSnapshot()
+        val catalogSort = homeCatalogSort(sectionId, source)
+        if (catalogSort != null) {
+            val items = catalogApi.fetchTitles(catalogSort, safePage, source)
+            return@withContext SearchPage(
+                results = items,
+                page = safePage,
+                hasNextPage = items.isNotEmpty()
+            )
+        }
+        when (sectionId) {
+            "alrecent", "altop", "alpopular", "alyear", "alupcoming" -> {
+                val result = aniListCatalogApi.fetchHomeSectionPage(
+                    sectionId = sectionId,
+                    page = safePage,
+                    highResolutionImages = highResolutionImages,
+                    year = aniListHomeYear(),
+                    source = source
+                )
+                result.copy(results = result.results.withSource(source))
+            }
+            else -> SearchPage(results = emptyList(), page = safePage, hasNextPage = false)
+        }
+    }
+
+    private fun aniListHomeYear(): Int = Calendar.getInstance().apply {
+        timeInMillis = System.currentTimeMillis() - 2_592_000_000L
+    }.get(Calendar.YEAR)
+
+    private fun homeCatalogSort(sectionId: String, source: CatalogSource): String? = when (sectionId) {
+        "recent" -> if (source.isReAnime) "latest_aired" else "latest"
+        "trending" -> if (source.isReAnime) "trending_today" else "trending_day"
+        "popular" -> if (source.isReAnime) "popularity_desc" else "trending_week"
+        else -> null
+    }
+
+    private fun List<Anime>.withSource(source: CatalogSource): List<Anime> = map {
+        if (it.sourceIndex == source.index) it else it.copy(sourceIndex = source.index)
+    }
+
     private suspend fun safeFetch(block: suspend () -> List<Anime>): List<Anime> = try {
         block()
     } catch (cancelled: CancellationException) {
@@ -286,16 +330,13 @@ class AndroidAnimeRepository(
         source: CatalogSource
     ): AniListHomeShelves {
         val prev = cachedAniListHome
-        fun List<Anime>.forSource() = map {
-            if (it.sourceIndex == source.index) it else it.copy(sourceIndex = source.index)
-        }
         val merged = AniListHomeShelves(
-            featured = fresh?.featured ?: prev?.featured?.forSource(),
-            recent = fresh?.recent ?: prev?.recent?.forSource(),
-            top = fresh?.top ?: prev?.top?.forSource(),
-            popular = fresh?.popular ?: prev?.popular?.forSource(),
-            year = fresh?.year ?: prev?.year?.forSource(),
-            upcoming = fresh?.upcoming ?: prev?.upcoming?.forSource()
+            featured = fresh?.featured ?: prev?.featured?.withSource(source),
+            recent = fresh?.recent ?: prev?.recent?.withSource(source),
+            top = fresh?.top ?: prev?.top?.withSource(source),
+            popular = fresh?.popular ?: prev?.popular?.withSource(source),
+            year = fresh?.year ?: prev?.year?.withSource(source),
+            upcoming = fresh?.upcoming ?: prev?.upcoming?.withSource(source)
         )
         if (fresh != null && listOfNotNull(fresh.recent, fresh.top, fresh.popular, fresh.year, fresh.upcoming).isNotEmpty()) {
             cachedAniListHome = merged

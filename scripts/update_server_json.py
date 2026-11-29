@@ -43,7 +43,7 @@ def main():
     ver_tag = os.environ.get("VER_TAG", f"v{clean_ver}")
     new_tag = os.environ.get("NEW_TAG", f"kmp-{ver_tag}")
     vcode = int(os.environ.get("APP_VERSION_CODE", "10000"))
-    apk_url = f"https://github.com/paregi12/AnimeTV/releases/download/{new_tag}/animetv-{ver_tag}.apk"
+    apk_url = f"https://github.com/paregi12/AnimeTV/releases/download/{new_tag}/animetv.apk"
     appnote = get_changelog(clean_ver)
 
     data = {
