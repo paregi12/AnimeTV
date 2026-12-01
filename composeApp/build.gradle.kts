@@ -39,3 +39,12 @@ kotlin {
     }
 }
 
+composeCompiler {
+    val buildingRelease = gradle.startParameter.taskNames.any { name ->
+        name.contains("Release", ignoreCase = true)
+    }
+    includeSourceInformation.set(!buildingRelease)
+    stabilityConfigurationFiles.add(
+        rootProject.layout.projectDirectory.file("compose_compiler_config.conf")
+    )
+}

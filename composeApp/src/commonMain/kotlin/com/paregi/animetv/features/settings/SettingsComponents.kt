@@ -96,6 +96,7 @@ internal fun settingIcon(label: String): String? = when (label) {
     "Interface Color" -> IconGlyphs.Palette
     "Wallpaper" -> IconGlyphs.Wallpaper
     "Large UI" -> IconGlyphs.SettingsOverscan
+    "Transparent Tabs" -> IconGlyphs.Tune
     "Login Style" -> IconGlyphs.ShieldPerson
     "Transition Animation" -> IconGlyphs.Animation
     "Performance UI" -> IconGlyphs.ReadinessScore
@@ -138,6 +139,7 @@ internal fun settingDescription(label: String): String? = when (label) {
     "Close Confirmation" -> "Action to close the playback"
     "Preload Next Episode" -> "Prepare episode data before video finished for faster next episode load"
     "Large UI" -> "Use bigger UI on anime list"
+    "Transparent Tabs" -> "Use transparent floating style for navigation tabs and pills"
     "Login Style" -> "Change Who's Watching screen style"
     "Performance UI" -> "Enable/disable some effects for better performance gain"
     "Navigation Sound" -> "Enable navigation audio, only for supported devices"

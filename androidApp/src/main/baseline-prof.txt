@@ -1,0 +1,4 @@
+HSPLcom/paregi/animetv/**->**(**)**
+HSPLcom/paregi/androidtv/**->**(**)**
+Lcom/paregi/animetv/**;
+Lcom/paregi/androidtv/**;

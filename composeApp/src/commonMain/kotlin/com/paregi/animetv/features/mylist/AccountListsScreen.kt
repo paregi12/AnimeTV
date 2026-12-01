@@ -12,12 +12,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -26,6 +28,8 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -44,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.paregi.animetv.PlatformHighRefreshWhile
 import com.paregi.animetv.core.theme.IconGlyphs
 import com.paregi.animetv.core.theme.LocalAnimeTvTokens
 import com.paregi.animetv.core.theme.LocalIconFont
@@ -231,8 +236,8 @@ private fun UnifiedMyListScreen(
     val density = LocalDensity.current
     val maskEnabled = !LocalPerformanceEffects.current.performanceEffectDisabled(3)
 
-    var malTabStatus by remember { mutableStateOf("watching") }
-    var aniListTabStatus by remember { mutableStateOf("CURRENT") }
+    var malTabStatus by rememberSaveable { mutableStateOf("watching") }
+    var aniListTabStatus by rememberSaveable { mutableStateOf("CURRENT") }
 
     val pagedCache = remember { mutableStateMapOf<String, PagedAccountShelfState>() }
 
@@ -326,6 +331,19 @@ private fun UnifiedMyListScreen(
     }
 
     val listState = rememberLazyListState()
+    val shelfStates = remember { mutableStateMapOf<String, LazyListState>() }
+    PlatformHighRefreshWhile {
+        isActiveSection && (listState.isScrollInProgress || shelfStates.values.any { it.isScrollInProgress })
+    }
+    val currentRequestNextPage by rememberUpdatedState(::requestNextPage)
+    val onSelectMalStatus = remember { { status: String -> malTabStatus = status } }
+    val onSelectAniListStatus = remember { { status: String -> aniListTabStatus = status } }
+    val onNearEndMalTab = remember(malTabStatus) { { currentRequestNextPage(AccountProvider.MAL, malTabStatus) } }
+    val onNearEndMalWatching = remember { { currentRequestNextPage(AccountProvider.MAL, "watching") } }
+    val onNearEndMalPlan = remember { { currentRequestNextPage(AccountProvider.MAL, "plan_to_watch") } }
+    val onNearEndAniListTab = remember(aniListTabStatus) { { currentRequestNextPage(AccountProvider.ANILIST, aniListTabStatus) } }
+    val onNearEndAniListCurrent = remember { { currentRequestNextPage(AccountProvider.ANILIST, "CURRENT") } }
+    val onNearEndAniListPlan = remember { { currentRequestNextPage(AccountProvider.ANILIST, "PLANNING") } }
     val visibleWatchlist = remember(watchlist, profileRating, selectedSource) {
         watchlist.filter {
             (selectedSource == null || it.sourceIndex == selectedSource) &&
@@ -361,22 +379,30 @@ private fun UnifiedMyListScreen(
         (if (tokens.portrait) 1 else 0) + firstFocusableSectionIndex
     } else -1
 
-    val navigateUpFromFirstShelf: (() -> Boolean)? = if (isActiveSection && onNavigateUpToHeader != null) {
-        {
-            if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
-                paginationScope.launch {
-                    listState.animateScrollToItem(0)
+    val navigateUpFromFirstShelf: (() -> Boolean)? = remember(
+        isActiveSection,
+        onNavigateUpToHeader,
+        listState,
+        paginationScope,
+        onScrollOffsetChange
+    ) {
+        if (isActiveSection && onNavigateUpToHeader != null) {
+            {
+                if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+                    paginationScope.launch {
+                        listState.animateScrollToItem(0)
+                        onScrollOffsetChange(0.dp)
+                        withFrameNanos {}
+                        onNavigateUpToHeader()
+                    }
+                } else {
                     onScrollOffsetChange(0.dp)
-                    withFrameNanos {}
                     onNavigateUpToHeader()
                 }
-            } else {
-                onScrollOffsetChange(0.dp)
-                onNavigateUpToHeader()
+                true
             }
-            true
-        }
-    } else null
+        } else null
+    }
 
     LaunchedEffect(headerDownRequestNonce) {
         if (headerDownRequestNonce > 0 && isActiveSection && firstFocusableLazyIndex >= 0) {
@@ -482,10 +508,11 @@ private fun UnifiedMyListScreen(
                             item(key = "mylist_maltab", contentType = "mylist_tabbed_shelf") {
                                 val state = pagedCache[shelfKey(AccountProvider.MAL, malTabStatus)] ?: PagedAccountShelfState()
                                 AccountTabbedShelf(
+                                    shelfKey = "maltab",
                                     title = myListSectionTitle("maltab", accountState, forLayoutDialog = false),
                                     tabs = MAL_TAB_STATUSES,
                                     selectedStatus = malTabStatus,
-                                    onSelectStatus = { malTabStatus = it },
+                                    onSelectStatus = onSelectMalStatus,
                                     state = state,
                                     isAniList = false,
                                     horizontalInset = horizontalInset,
@@ -495,7 +522,8 @@ private fun UnifiedMyListScreen(
                                     firstFocusRequester = rowRequester,
                                     onNavigateUpFromTopShelf = rowUpHandler,
                                     onOpenAnime = openAccountAnime,
-                                    onNearEnd = { requestNextPage(AccountProvider.MAL, malTabStatus) }
+                                    onNearEnd = onNearEndMalTab,
+                                    shelfStates = shelfStates
                                 )
                             }
                         }
@@ -503,6 +531,7 @@ private fun UnifiedMyListScreen(
                             item(key = "mylist_mal", contentType = "mylist_account_shelf") {
                                 val state = pagedCache[shelfKey(AccountProvider.MAL, "watching")] ?: PagedAccountShelfState()
                                 AccountShelf(
+                                    shelfKey = "mal",
                                     title = myListSectionTitle("mal", accountState),
                                     state = state,
                                     isAniList = false,
@@ -513,7 +542,8 @@ private fun UnifiedMyListScreen(
                                     firstFocusRequester = rowRequester,
                                     onNavigateUpFromTopShelf = rowUpHandler,
                                     onOpenAnime = openAccountAnime,
-                                    onNearEnd = { requestNextPage(AccountProvider.MAL, "watching") }
+                                    onNearEnd = onNearEndMalWatching,
+                                    shelfStates = shelfStates
                                 )
                             }
                         }
@@ -521,6 +551,7 @@ private fun UnifiedMyListScreen(
                             item(key = "mylist_malplan", contentType = "mylist_account_shelf") {
                                 val state = pagedCache[shelfKey(AccountProvider.MAL, "plan_to_watch")] ?: PagedAccountShelfState()
                                 AccountShelf(
+                                    shelfKey = "malplan",
                                     title = myListSectionTitle("malplan", accountState),
                                     state = state,
                                     isAniList = false,
@@ -531,7 +562,8 @@ private fun UnifiedMyListScreen(
                                     firstFocusRequester = rowRequester,
                                     onNavigateUpFromTopShelf = rowUpHandler,
                                     onOpenAnime = openAccountAnime,
-                                    onNearEnd = { requestNextPage(AccountProvider.MAL, "plan_to_watch") }
+                                    onNearEnd = onNearEndMalPlan,
+                                    shelfStates = shelfStates
                                 )
                             }
                         }
@@ -539,10 +571,11 @@ private fun UnifiedMyListScreen(
                             item(key = "mylist_anilisttab", contentType = "mylist_tabbed_shelf") {
                                 val state = pagedCache[shelfKey(AccountProvider.ANILIST, aniListTabStatus)] ?: PagedAccountShelfState()
                                 AccountTabbedShelf(
+                                    shelfKey = "anilisttab",
                                     title = myListSectionTitle("anilisttab", accountState, forLayoutDialog = false),
                                     tabs = ANILIST_TAB_STATUSES,
                                     selectedStatus = aniListTabStatus,
-                                    onSelectStatus = { aniListTabStatus = it },
+                                    onSelectStatus = onSelectAniListStatus,
                                     state = state,
                                     isAniList = true,
                                     horizontalInset = horizontalInset,
@@ -552,7 +585,8 @@ private fun UnifiedMyListScreen(
                                     firstFocusRequester = rowRequester,
                                     onNavigateUpFromTopShelf = rowUpHandler,
                                     onOpenAnime = openAccountAnime,
-                                    onNearEnd = { requestNextPage(AccountProvider.ANILIST, aniListTabStatus) }
+                                    onNearEnd = onNearEndAniListTab,
+                                    shelfStates = shelfStates
                                 )
                             }
                         }
@@ -560,6 +594,7 @@ private fun UnifiedMyListScreen(
                             item(key = "mylist_anilist", contentType = "mylist_account_shelf") {
                                 val state = pagedCache[shelfKey(AccountProvider.ANILIST, "CURRENT")] ?: PagedAccountShelfState()
                                 AccountShelf(
+                                    shelfKey = "anilist",
                                     title = myListSectionTitle("anilist", accountState),
                                     state = state,
                                     isAniList = true,
@@ -570,7 +605,8 @@ private fun UnifiedMyListScreen(
                                     firstFocusRequester = rowRequester,
                                     onNavigateUpFromTopShelf = rowUpHandler,
                                     onOpenAnime = openAccountAnime,
-                                    onNearEnd = { requestNextPage(AccountProvider.ANILIST, "CURRENT") }
+                                    onNearEnd = onNearEndAniListCurrent,
+                                    shelfStates = shelfStates
                                 )
                             }
                         }
@@ -578,6 +614,7 @@ private fun UnifiedMyListScreen(
                             item(key = "mylist_anilistplan", contentType = "mylist_account_shelf") {
                                 val state = pagedCache[shelfKey(AccountProvider.ANILIST, "PLANNING")] ?: PagedAccountShelfState()
                                 AccountShelf(
+                                    shelfKey = "anilistplan",
                                     title = myListSectionTitle("anilistplan", accountState),
                                     state = state,
                                     isAniList = true,
@@ -588,7 +625,8 @@ private fun UnifiedMyListScreen(
                                     firstFocusRequester = rowRequester,
                                     onNavigateUpFromTopShelf = rowUpHandler,
                                     onOpenAnime = openAccountAnime,
-                                    onNearEnd = { requestNextPage(AccountProvider.ANILIST, "PLANNING") }
+                                    onNearEnd = onNearEndAniListPlan,
+                                    shelfStates = shelfStates
                                 )
                             }
                         }
@@ -605,7 +643,8 @@ private fun UnifiedMyListScreen(
                                     maskEnabled = maskEnabled,
                                     firstFocusRequester = rowRequester,
                                     onNavigateUpFromTopShelf = rowUpHandler,
-                                    onOpenAnime = onOpenAnime
+                                    onOpenAnime = onOpenAnime,
+                                    shelfStates = shelfStates
                                 )
                             }
                         }
@@ -626,7 +665,8 @@ private fun UnifiedMyListScreen(
                                         firstFocusRequester = rowRequester,
                                         onNavigateUpFromTopShelf = rowUpHandler,
                                         onHistorySelected = onHistorySelected,
-                                        onRequestClear = onClearWatchHistory
+                                        onRequestClear = onClearWatchHistory,
+                                        shelfStates = shelfStates
                                     )
                                 }
                             }
@@ -639,7 +679,26 @@ private fun UnifiedMyListScreen(
 }
 
 @Composable
+private fun RegisterShelfScrollState(
+    shelfStates: MutableMap<String, LazyListState>?,
+    key: String,
+    rowState: LazyListState
+) {
+    if (shelfStates != null) {
+        DisposableEffect(key, rowState) {
+            shelfStates[key] = rowState
+            onDispose {
+                if (shelfStates[key] === rowState) {
+                    shelfStates.remove(key)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun AccountShelf(
+    shelfKey: String,
     title: String,
     state: PagedAccountShelfState,
     isAniList: Boolean,
@@ -650,9 +709,11 @@ private fun AccountShelf(
     firstFocusRequester: FocusRequester? = null,
     onNavigateUpFromTopShelf: (() -> Boolean)? = null,
     onOpenAnime: (Anime) -> Unit,
-    onNearEnd: () -> Unit
+    onNearEnd: () -> Unit,
+    shelfStates: MutableMap<String, LazyListState>? = null
 ) {
     val rowState = rememberLazyListState()
+    RegisterShelfScrollState(shelfStates, shelfKey, rowState)
     val firstVisibleIdx by remember(rowState) {
         derivedStateOf { rowState.firstVisibleItemIndex }
     }
@@ -695,6 +756,7 @@ private fun AccountShelf(
 
 @Composable
 private fun AccountTabbedShelf(
+    shelfKey: String,
     title: String,
     tabs: List<Pair<String, String>>,
     selectedStatus: String,
@@ -708,7 +770,8 @@ private fun AccountTabbedShelf(
     firstFocusRequester: FocusRequester? = null,
     onNavigateUpFromTopShelf: (() -> Boolean)? = null,
     onOpenAnime: (Anime) -> Unit,
-    onNearEnd: () -> Unit
+    onNearEnd: () -> Unit,
+    shelfStates: MutableMap<String, LazyListState>? = null
 ) {
     var contentActive by remember { mutableStateOf(false) }
     Column(
@@ -732,6 +795,7 @@ private fun AccountTabbedShelf(
                 .onFocusChanged { contentActive = it.hasFocus }
         ) {
             AccountEntriesRow(
+                shelfKey = shelfKey,
                 selectedStatus = selectedStatus,
                 entries = state.entries,
                 loading = state.loading,
@@ -742,7 +806,8 @@ private fun AccountTabbedShelf(
                 largeUi = largeUi,
                 maskEnabled = maskEnabled,
                 onOpenAnime = onOpenAnime,
-                onNearEnd = onNearEnd
+                onNearEnd = onNearEnd,
+                shelfStates = shelfStates
             )
         }
     }
@@ -750,6 +815,7 @@ private fun AccountTabbedShelf(
 
 @Composable
 private fun AccountEntriesRow(
+    shelfKey: String,
     selectedStatus: String,
     entries: List<TrackedAnimeEntry>,
     loading: Boolean,
@@ -760,11 +826,17 @@ private fun AccountEntriesRow(
     largeUi: Boolean,
     maskEnabled: Boolean,
     onOpenAnime: (Anime) -> Unit,
-    onNearEnd: () -> Unit
+    onNearEnd: () -> Unit,
+    shelfStates: MutableMap<String, LazyListState>? = null
 ) {
     val rowState = rememberLazyListState()
+    RegisterShelfScrollState(shelfStates, shelfKey, rowState)
+    var lastScrolledStatus by rememberSaveable(shelfKey) { mutableStateOf(selectedStatus) }
     LaunchedEffect(selectedStatus) {
-        rowState.scrollToItem(0)
+        if (lastScrolledStatus != selectedStatus) {
+            rowState.scrollToItem(0)
+            lastScrolledStatus = selectedStatus
+        }
     }
     if (entries.isEmpty()) {
         AnimeTvShelfPlaceholder(
@@ -851,9 +923,11 @@ private fun LocalListShelf(
     maskEnabled: Boolean,
     firstFocusRequester: FocusRequester? = null,
     onNavigateUpFromTopShelf: (() -> Boolean)? = null,
-    onOpenAnime: (Anime) -> Unit
+    onOpenAnime: (Anime) -> Unit,
+    shelfStates: MutableMap<String, LazyListState>? = null
 ) {
     val rowState = rememberLazyListState()
+    RegisterShelfScrollState(shelfStates, "fav", rowState)
     val firstVisibleIdx by remember(rowState) {
         derivedStateOf { rowState.firstVisibleItemIndex }
     }
@@ -914,10 +988,12 @@ private fun HistoryListShelf(
     firstFocusRequester: FocusRequester? = null,
     onNavigateUpFromTopShelf: (() -> Boolean)? = null,
     onHistorySelected: (WatchProgress) -> Unit,
-    onRequestClear: () -> Unit
+    onRequestClear: () -> Unit,
+    shelfStates: MutableMap<String, LazyListState>? = null
 ) {
     val tokens = LocalAnimeTvTokens.current
     val rowState = rememberLazyListState()
+    RegisterShelfScrollState(shelfStates, "history", rowState)
     val firstVisibleIdx by remember(rowState) {
         derivedStateOf { rowState.firstVisibleItemIndex }
     }

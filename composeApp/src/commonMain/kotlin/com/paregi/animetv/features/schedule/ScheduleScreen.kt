@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.paregi.animetv.PlatformAiringInfo
+import com.paregi.animetv.PlatformHighRefreshWhile
 import com.paregi.animetv.core.theme.IconGlyphs
 import com.paregi.animetv.core.theme.LocalAnimeTvColors
 import com.paregi.animetv.core.theme.LocalAnimeTvTokens
@@ -109,6 +110,15 @@ internal fun ScheduleScreen(
 
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
+
+    PlatformHighRefreshWhile {
+        isActiveSection && (
+            listState.isScrollInProgress ||
+                todayShelfState.isScrollInProgress ||
+                dayShelfStates.values.any { it.isScrollInProgress }
+            )
+    }
+
     val firstFocusableDayIndex = scheduleDays.indexOfFirst { day ->
         entriesByOffset[day.offset].orEmpty().isNotEmpty()
     }
@@ -116,22 +126,30 @@ internal fun ScheduleScreen(
         (if (tokens.portrait) 1 else 0) + firstFocusableDayIndex
     } else -1
 
-    val navigateUpFromFirstShelf: (() -> Boolean)? = if (isActiveSection && onNavigateUpToHeader != null) {
-        {
-            if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
-                coroutineScope.launch {
-                    listState.animateScrollToItem(0)
+    val navigateUpFromFirstShelf: (() -> Boolean)? = remember(
+        isActiveSection,
+        onNavigateUpToHeader,
+        listState,
+        coroutineScope,
+        onScrollOffsetChange
+    ) {
+        if (isActiveSection && onNavigateUpToHeader != null) {
+            {
+                if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+                    coroutineScope.launch {
+                        listState.animateScrollToItem(0)
+                        onScrollOffsetChange(0.dp)
+                        withFrameNanos {}
+                        onNavigateUpToHeader()
+                    }
+                } else {
                     onScrollOffsetChange(0.dp)
-                    withFrameNanos {}
                     onNavigateUpToHeader()
                 }
-            } else {
-                onScrollOffsetChange(0.dp)
-                onNavigateUpToHeader()
+                true
             }
-            true
-        }
-    } else null
+        } else null
+    }
 
     LaunchedEffect(headerDownRequestNonce) {
         if (headerDownRequestNonce > 0 && isActiveSection && firstFocusableLazyIndex >= 0 && !(loading && entries.isEmpty())) {

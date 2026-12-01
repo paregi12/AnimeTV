@@ -27,15 +27,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -58,6 +61,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.paregi.animetv.PlatformHighRefreshWhile
 import com.paregi.animetv.core.theme.IconGlyphs
 import com.paregi.animetv.core.theme.LocalAnimeTvColors
 import com.paregi.animetv.core.theme.LocalAnimeTvTokens
@@ -129,7 +133,13 @@ internal fun HomeScreen(
     val featuredCount = feed.featured.size
 
     val listState = rememberLazyListState()
+    val shelfStates = remember { mutableStateMapOf<String, LazyListState>() }
     val coroutineScope = rememberCoroutineScope()
+
+    PlatformHighRefreshWhile {
+        isActiveSection && (listState.isScrollInProgress || shelfStates.values.any { it.isScrollInProgress })
+    }
+
     val portrait = tokens.portrait
     val enabledHomeSections = remember(homeLayout.sections) {
         homeLayout.visibleHomeSections()
@@ -144,48 +154,66 @@ internal fun HomeScreen(
         (if (featuredCount > 0 || loading) 1 else 0) + firstFocusableShelfSectionIndex
     } else -1
 
-    fun focusFirstShelf(): Boolean {
-        if (firstFocusableShelfLazyIndex < 0) return false
-        if (runCatching { firstShelfFocusRequester.requestFocus() }.getOrDefault(false)) {
-            return true
+    val focusFirstShelf: () -> Boolean = remember(
+        firstFocusableShelfLazyIndex,
+        firstShelfFocusRequester,
+        listState,
+        coroutineScope
+    ) {
+        {
+            if (firstFocusableShelfLazyIndex < 0) {
+                false
+            } else if (runCatching { firstShelfFocusRequester.requestFocus() }.getOrDefault(false)) {
+                true
+            } else {
+                coroutineScope.launch {
+                    listState.animateScrollToItem(firstFocusableShelfLazyIndex)
+                    withFrameNanos {}
+                    runCatching { firstShelfFocusRequester.requestFocus() }
+                }
+                true
+            }
         }
-        coroutineScope.launch {
-            listState.animateScrollToItem(firstFocusableShelfLazyIndex)
-            withFrameNanos {}
-            runCatching { firstShelfFocusRequester.requestFocus() }
-        }
-        return true
     }
 
-    val navigateUpFromFirstShelf: () -> Boolean = {
-        if (featuredCount > 0) {
-            if (listState.firstVisibleItemIndex > 0 ||
-                listState.firstVisibleItemScrollOffset > 0 ||
-                !runCatching { heroFocusRequester.requestFocus() }.getOrDefault(false)
-            ) {
-                coroutineScope.launch {
-                    listState.animateScrollToItem(0)
-                    onScrollOffsetChange(0.dp)
-                    withFrameNanos {}
-                    runCatching { heroFocusRequester.requestFocus() }
+    val navigateUpFromFirstShelf: () -> Boolean = remember(
+        featuredCount,
+        listState,
+        heroFocusRequester,
+        firstFocusableShelfLazyIndex,
+        onNavigateUpToHeader,
+        onScrollOffsetChange
+    ) {
+        {
+            if (featuredCount > 0) {
+                if (listState.firstVisibleItemIndex > 0 ||
+                    listState.firstVisibleItemScrollOffset > 0 ||
+                    !runCatching { heroFocusRequester.requestFocus() }.getOrDefault(false)
+                ) {
+                    coroutineScope.launch {
+                        listState.animateScrollToItem(0)
+                        onScrollOffsetChange(0.dp)
+                        withFrameNanos {}
+                        runCatching { heroFocusRequester.requestFocus() }
+                    }
                 }
-            }
-            true
-        } else if (onNavigateUpToHeader != null) {
-            if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
-                coroutineScope.launch {
-                    listState.animateScrollToItem(0)
+                true
+            } else if (onNavigateUpToHeader != null) {
+                if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+                    coroutineScope.launch {
+                        listState.animateScrollToItem(0)
+                        onScrollOffsetChange(0.dp)
+                        withFrameNanos {}
+                        onNavigateUpToHeader()
+                    }
+                } else {
                     onScrollOffsetChange(0.dp)
-                    withFrameNanos {}
                     onNavigateUpToHeader()
                 }
+                true
             } else {
-                onScrollOffsetChange(0.dp)
-                onNavigateUpToHeader()
+                false
             }
-            true
-        } else {
-            false
         }
     }
 
@@ -290,7 +318,10 @@ internal fun HomeScreen(
             ?.let { Regex("\\d{4}").find(it)?.value }
         fromFeed ?: currentYearFallback()
     }
-    var alTabSelected by remember { mutableStateOf("altop") }
+    var alTabSelected by rememberSaveable { mutableStateOf("altop") }
+    val resetScrollOffset = remember(onScrollOffsetChange) { { onScrollOffsetChange(0.dp) } }
+    val onHeroFocusChanged: (Boolean) -> Unit = remember { {} }
+    val onSelectAlTab = remember { { tabId: String -> alTabSelected = tabId } }
 
     @Suppress("UNUSED_VARIABLE")
     val unusedWatchHistoryRef = watchHistory
@@ -326,10 +357,10 @@ internal fun HomeScreen(
                         wallpaperActive = wallpaperUrl.isNotBlank(),
                         isActiveSection = isActiveSection,
                         heroFocusRequester = heroFocusRequester,
-                        onFocusFirstShelf = ::focusFirstShelf,
+                        onFocusFirstShelf = focusFirstShelf,
                         onNavigateUpToHeader = onNavigateUpToHeader,
-                        onResetScrollOffset = { onScrollOffsetChange(0.dp) },
-                        onFocusChanged = {},
+                        onResetScrollOffset = resetScrollOffset,
+                        onFocusChanged = onHeroFocusChanged,
                         onAnimeSelected = onAnimeSelected
                     )
                 }
@@ -362,7 +393,7 @@ internal fun HomeScreen(
                         HomeTabbedAniListShelf(
                             yearLabel = alYearLabel,
                             selectedTabId = alTabSelected,
-                            onSelectTab = { alTabSelected = it },
+                            onSelectTab = onSelectAlTab,
                             items = tabItems,
                             loading = loading,
                             loadingMore = isTabLoadingMore,
@@ -373,7 +404,8 @@ internal fun HomeScreen(
                             maskEnabled = maskEnabled,
                             firstFocusRequester = rowRequester,
                             onNavigateUpFromTopShelf = rowUpHandler,
-                            onLoadMore = { onLoadMoreSection(alTabSelected) },
+                            onLoadMore = remember(onLoadMoreSection, alTabSelected) { { onLoadMoreSection(alTabSelected) } },
+                            shelfStates = shelfStates,
                             onAnimeSelected = onAnimeSelected
                         )
                     }
@@ -398,7 +430,8 @@ internal fun HomeScreen(
                             isAniListCatalogShelf = pref.id.startsWith("al"),
                             firstFocusRequester = rowRequester,
                             onNavigateUpFromTopShelf = rowUpHandler,
-                            onLoadMore = { onLoadMoreSection(pref.id) },
+                            onLoadMore = remember(onLoadMoreSection, pref.id) { { onLoadMoreSection(pref.id) } },
+                            shelfStates = shelfStates,
                             onAnimeSelected = onAnimeSelected
                         )
                     }
@@ -544,6 +577,24 @@ private fun ShelfLoadMoreEffect(
 }
 
 @Composable
+private fun RegisterShelfScrollState(
+    shelfStates: MutableMap<String, LazyListState>?,
+    key: String,
+    rowState: LazyListState
+) {
+    if (shelfStates != null) {
+        DisposableEffect(key, rowState) {
+            shelfStates[key] = rowState
+            onDispose {
+                if (shelfStates[key] === rowState) {
+                    shelfStates.remove(key)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun HomeStandardShelf(
     sectionId: String,
     title: String,
@@ -559,9 +610,11 @@ private fun HomeStandardShelf(
     firstFocusRequester: FocusRequester? = null,
     onNavigateUpFromTopShelf: (() -> Boolean)? = null,
     onLoadMore: () -> Unit = {},
+    shelfStates: MutableMap<String, LazyListState>? = null,
     onAnimeSelected: (Anime) -> Unit
 ) {
     val rowState = rememberLazyListState()
+    RegisterShelfScrollState(shelfStates, sectionId, rowState)
     val firstVisibleIdx by remember(rowState) {
         derivedStateOf { rowState.firstVisibleItemIndex }
     }
@@ -629,15 +682,21 @@ private fun HomeTabbedAniListShelf(
     firstFocusRequester: FocusRequester? = null,
     onNavigateUpFromTopShelf: (() -> Boolean)? = null,
     onLoadMore: () -> Unit = {},
+    shelfStates: MutableMap<String, LazyListState>? = null,
     onAnimeSelected: (Anime) -> Unit
 ) {
     val rowState = rememberLazyListState()
+    RegisterShelfScrollState(shelfStates, "altab", rowState)
     var contentActive by remember { mutableStateOf(false) }
+    var lastScrolledTabId by rememberSaveable { mutableStateOf(selectedTabId) }
     var settledTabId by remember { mutableStateOf(selectedTabId) }
     LaunchedEffect(selectedTabId) {
-        settledTabId = ""
-        rowState.scrollToItem(0)
-        withFrameNanos {}
+        if (lastScrolledTabId != selectedTabId) {
+            settledTabId = ""
+            rowState.scrollToItem(0)
+            withFrameNanos {}
+            lastScrolledTabId = selectedTabId
+        }
         settledTabId = selectedTabId
     }
     ShelfLoadMoreEffect(

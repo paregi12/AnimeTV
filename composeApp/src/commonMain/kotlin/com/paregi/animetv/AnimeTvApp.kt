@@ -37,6 +37,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -44,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -90,6 +92,7 @@ import com.paregi.animetv.core.theme.LocalIconFont
 import com.paregi.animetv.core.theme.LocalImageCdn
 import com.paregi.animetv.core.theme.LocalJapaneseTitles
 import com.paregi.animetv.core.theme.LocalPerformanceEffects
+import com.paregi.animetv.core.theme.LocalTransparentTabs
 import com.paregi.animetv.core.theme.animeTvThemeColorsFor
 import com.paregi.animetv.core.theme.appTypography
 import com.paregi.animetv.core.theme.badgeThemeColorsFor
@@ -1528,6 +1531,7 @@ fun AnimeTvApp(
             LocalPerformanceEffects provides appSettings.performanceEffects,
             LocalJapaneseTitles provides appSettings.japaneseTitles,
             LocalImageCdn provides appSettings.useImageCdn,
+            LocalTransparentTabs provides appSettings.transparentTabs,
             LocalNavigationSound provides clickSound,
             LocalCardStyle provides cardStyle
         ) {
@@ -1750,6 +1754,25 @@ fun AnimeTvApp(
                                 }
                                 val scrollThreshold = tokens.u * 5f
                                 val currentScrollThreshold by rememberUpdatedState(scrollThreshold)
+                                val currentSaveMyListLayout by rememberUpdatedState(::saveMyListLayout)
+                                val currentCheckForAppUpdates by rememberUpdatedState(::checkForAppUpdates)
+                                val currentRequestHeaderFocus by rememberUpdatedState(::requestHeaderFocus)
+                                val currentLoadMoreHomeSection by rememberUpdatedState(::loadMoreHomeSection)
+                                val onMyListLayoutChangeRemembered = remember {
+                                    { layout: MyListLayout -> currentSaveMyListLayout(layout) }
+                                }
+                                val onCheckForUpdateRemembered = remember {
+                                    { currentCheckForAppUpdates() }
+                                }
+                                val onRequestHeaderFocusRemembered = remember {
+                                    { currentRequestHeaderFocus() }
+                                }
+                                val onLoadMoreHomeSectionRemembered = remember {
+                                    { sectionId: String -> currentLoadMoreHomeSection(sectionId) }
+                                }
+                                val sectionSaveableStateHolder = key(activeProfile?.prefix) {
+                                    rememberSaveableStateHolder()
+                                }
                                 val activeEpisode = selectedEpisode
                                 val activeAnime = selectedAnime
                                 val profileRating = activeProfile?.parentalRating ?: 6
@@ -2374,87 +2397,89 @@ fun AnimeTvApp(
                                                             .fillMaxSize()
                                                             .focusProperties { canFocus = targetSection == mainSection }
                                                     ) {
-                                                        SectionScreen(
-                                                            section = targetSection,
-                                                            tvLayout = tvLayout,
-                                                            settings = appSettings,
-                                                            profileRating = profileRating,
-                                                            profileActivation = profileActivation,
-                                                            myListLayout = myListLayout,
-                                                            onMyListLayoutChange = ::saveMyListLayout,
-                                                            homeLayout = homeLayout,
-                                                            searchQuery = searchQuery,
-                                                            onSearchQueryChange = remember { { searchQuery = it } },
-                                                            onBackToHome = remember { { section = mainSection } },
-                                                            onVoiceSearchResult = remember { { openVoiceSearchResult(it) } },
-                                                            onSettingsChange = onSettingsChange,
-                                                            homeFeed = homeWithHistory,
-                                                            homeLoading = homeLoading,
-                                                            watchlist = visibleWatchlist,
-                                                            watchHistory = visibleHistory,
-                                                            schedule = visibleSchedule,
-                                                            scheduleLoading = scheduleLoading,
-                                                            onRemoveFromWatchlist = remember {
-                                                                { anime ->
-                                                                    coroutineScope.launch {
-                                                                        libraryRepository.removeFromWatchlist(anime.id, anime.sourceIndex)
-                                                                        watchlist = libraryRepository.loadWatchlist()
+                                                        sectionSaveableStateHolder.SaveableStateProvider(targetSection) {
+                                                            SectionScreen(
+                                                                section = targetSection,
+                                                                tvLayout = tvLayout,
+                                                                settings = appSettings,
+                                                                profileRating = profileRating,
+                                                                profileActivation = profileActivation,
+                                                                myListLayout = myListLayout,
+                                                                onMyListLayoutChange = onMyListLayoutChangeRemembered,
+                                                                homeLayout = homeLayout,
+                                                                searchQuery = searchQuery,
+                                                                onSearchQueryChange = remember { { searchQuery = it } },
+                                                                onBackToHome = remember { { section = mainSection } },
+                                                                onVoiceSearchResult = remember { { openVoiceSearchResult(it) } },
+                                                                onSettingsChange = onSettingsChange,
+                                                                homeFeed = homeWithHistory,
+                                                                homeLoading = homeLoading,
+                                                                watchlist = visibleWatchlist,
+                                                                watchHistory = visibleHistory,
+                                                                schedule = visibleSchedule,
+                                                                scheduleLoading = scheduleLoading,
+                                                                onRemoveFromWatchlist = remember {
+                                                                    { anime ->
+                                                                        coroutineScope.launch {
+                                                                            libraryRepository.removeFromWatchlist(anime.id, anime.sourceIndex)
+                                                                            watchlist = libraryRepository.loadWatchlist()
+                                                                        }
                                                                     }
-                                                                }
-                                                            },
-                                                            onClearWatchHistory = remember { { clearHistoryStage = 1 } },
-                                                            accountRepository = accountRepository,
-                                                            settingsRepository = settingsRepository,
-                                                            settingsReady = settingsReady,
-                                                            debugLogRepository = debugLogRepository,
-                                                            searchHistoryRepository = searchHistoryRepository,
-                                                            accountState = accountState,
-                                                            onAccountStateChange = remember { { accountState = it } },
-                                                            repository = animeRepository,
-                                                            onAnimeSelected = remember { { openAnime(it, null) } },
-                                                            onHistorySelected = remember {
-                                                                { progress ->
-                                                                    progress.anime?.let { openAnime(it, null) }
-                                                                }
-                                                            },
-                                                            onContinueWatching = remember {
-                                                                { anime -> openAnime(anime, null) }
-                                                            },
-                                                            onScrollOffsetChange = remember(targetSection) {
-                                                                { offset ->
-                                                                    val isScrolled = offset > currentScrollThreshold
-                                                                    if (scrolledSections[targetSection] != isScrolled) {
-                                                                        scrolledSections[targetSection] = isScrolled
+                                                                },
+                                                                onClearWatchHistory = remember { { clearHistoryStage = 1 } },
+                                                                accountRepository = accountRepository,
+                                                                settingsRepository = settingsRepository,
+                                                                settingsReady = settingsReady,
+                                                                debugLogRepository = debugLogRepository,
+                                                                searchHistoryRepository = searchHistoryRepository,
+                                                                accountState = accountState,
+                                                                onAccountStateChange = remember { { accountState = it } },
+                                                                repository = animeRepository,
+                                                                onAnimeSelected = remember { { openAnime(it, null) } },
+                                                                onHistorySelected = remember {
+                                                                    { progress ->
+                                                                        progress.anime?.let { openAnime(it, null) }
                                                                     }
-                                                                }
-                                                            },
-                                                            onRefreshHome = remember { { refreshHome() } },
-                                                            onAboutFooterClick = remember {
-                                                                {
-                                                                    settingsReloadPending = false
-                                                                    settingsOpen = true
-                                                                }
-                                                            },
-                                                            isAdminProfile = activeProfile?.prefix.isNullOrEmpty(),
-                                                            onReloadNeeded = remember { { settingsReloadPending = true } },
-                                                            currentVersionName = remember(appUpdateRepository) {
-                                                                appUpdateRepository.currentVersionName()
-                                                            },
-                                                            onCheckForUpdate = ::checkForAppUpdates,
-                                                            isActiveSection = targetSection == mainSection,
-                                                            homeHeroFocusRequester = homeHeroFocusRequester,
-                                                            homeFirstShelfFocusRequester = homeFirstShelfFocusRequester,
-                                                            homeHeaderDownRequestNonce = homeHeaderDownNonce,
-                                                            onNavigateUpFromHomeToHeader = ::requestHeaderFocus,
-                                                            myListFirstShelfFocusRequester = myListFirstShelfFocusRequester,
-                                                            myListHeaderDownRequestNonce = myListHeaderDownNonce,
-                                                            scheduleFirstShelfFocusRequester = scheduleFirstShelfFocusRequester,
-                                                            scheduleHeaderDownRequestNonce = scheduleHeaderDownNonce,
-                                                            onNavigateUpToHeader = ::requestHeaderFocus,
-                                                            homeLoadingMoreSections = homeLoadingMoreSections,
-                                                            homeExhaustedSections = homeExhaustedSections,
-                                                            onLoadMoreHomeSection = ::loadMoreHomeSection
-                                                        )
+                                                                },
+                                                                onContinueWatching = remember {
+                                                                    { anime -> openAnime(anime, null) }
+                                                                },
+                                                                onScrollOffsetChange = remember(targetSection) {
+                                                                    { offset ->
+                                                                        val isScrolled = offset > currentScrollThreshold
+                                                                        if (scrolledSections[targetSection] != isScrolled) {
+                                                                            scrolledSections[targetSection] = isScrolled
+                                                                        }
+                                                                    }
+                                                                },
+                                                                onRefreshHome = remember { { refreshHome() } },
+                                                                onAboutFooterClick = remember {
+                                                                    {
+                                                                        settingsReloadPending = false
+                                                                        settingsOpen = true
+                                                                    }
+                                                                },
+                                                                isAdminProfile = activeProfile?.prefix.isNullOrEmpty(),
+                                                                onReloadNeeded = remember { { settingsReloadPending = true } },
+                                                                currentVersionName = remember(appUpdateRepository) {
+                                                                    appUpdateRepository.currentVersionName()
+                                                                },
+                                                                onCheckForUpdate = onCheckForUpdateRemembered,
+                                                                isActiveSection = targetSection == mainSection,
+                                                                homeHeroFocusRequester = homeHeroFocusRequester,
+                                                                homeFirstShelfFocusRequester = homeFirstShelfFocusRequester,
+                                                                homeHeaderDownRequestNonce = homeHeaderDownNonce,
+                                                                onNavigateUpFromHomeToHeader = onRequestHeaderFocusRemembered,
+                                                                myListFirstShelfFocusRequester = myListFirstShelfFocusRequester,
+                                                                myListHeaderDownRequestNonce = myListHeaderDownNonce,
+                                                                scheduleFirstShelfFocusRequester = scheduleFirstShelfFocusRequester,
+                                                                scheduleHeaderDownRequestNonce = scheduleHeaderDownNonce,
+                                                                onNavigateUpToHeader = onRequestHeaderFocusRemembered,
+                                                                homeLoadingMoreSections = homeLoadingMoreSections,
+                                                                homeExhaustedSections = homeExhaustedSections,
+                                                                onLoadMoreHomeSection = onLoadMoreHomeSectionRemembered
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }

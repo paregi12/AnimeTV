@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -26,6 +27,7 @@ import com.paregi.animetv.core.theme.IconGlyphs
 import com.paregi.animetv.core.theme.LocalAnimeTvColors
 import com.paregi.animetv.core.theme.LocalAnimeTvTokens
 import com.paregi.animetv.core.theme.LocalIconFont
+import com.paregi.animetv.core.theme.LocalTransparentTabs
 import com.paregi.animetv.core.theme.fsSp
 import com.paregi.animetv.navigationClickable
 import com.paregi.animetv.navigationFocusable
@@ -35,6 +37,7 @@ internal val FloatingPillHairline = Color.White.copy(alpha = 0.10f)
 internal val FloatingPillActiveTint = Color.White.copy(alpha = 0.16f)
 internal val FloatingPillFocusBg = Color(0xFF2C2C32)
 
+private val ChipInactiveBg = Color(0x59A0A5A7)
 private val ChipMutedLabel = Color.White.copy(alpha = 0.78f)
 
 @Composable
@@ -47,30 +50,48 @@ internal fun FilterChip(
 ) {
     val tokens = LocalAnimeTvTokens.current
     val colors = LocalAnimeTvColors.current
+    val transparentTabs = LocalTransparentTabs.current
     var focused by remember { mutableStateOf(false) }
 
-    val chipBackground = when {
-        focused -> colors.primary1
-        selected -> Color(0xFF2A2A32)
-        else -> FloatingPillBg
+    val chipShape = if (transparentTabs) {
+        CircleShape
+    } else {
+        remember(tokens.u) { RoundedCornerShape(tokens.u * 0.2f) }
     }
-    val borderWidth = if (focused) 1.5.dp else 1.dp
-    val borderColor = when {
-        focused -> Color.White
-        selected -> colors.accent1
-        else -> FloatingPillHairline
+    val chipBackground = if (transparentTabs) {
+        when {
+            focused -> colors.primary1
+            selected -> Color(0xFF2A2A32)
+            else -> FloatingPillBg
+        }
+    } else {
+        if (focused || selected) colors.primary1 else ChipInactiveBg
+    }
+    val borderModifier = if (transparentTabs) {
+        val borderWidth = if (focused) 1.5.dp else 1.dp
+        val borderColor = when {
+            focused -> Color.White
+            selected -> colors.accent1
+            else -> FloatingPillHairline
+        }
+        Modifier.border(borderWidth, borderColor, chipShape)
+    } else {
+        Modifier
     }
     val chipLineHeight = fsSp(tokens.fs12) * 1.2f
     Row(
         modifier = Modifier
-            .clip(CircleShape)
+            .clip(chipShape)
             .background(chipBackground)
-            .border(borderWidth, borderColor, CircleShape)
+            .then(borderModifier)
             .onFocusChanged { focused = it.hasFocus }
             .navigationClickable(onClick = onClick)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .navigationFocusable()
-            .padding(horizontal = tokens.u * 1.0f, vertical = tokens.u * 0.4f),
+            .padding(
+                horizontal = if (transparentTabs) tokens.u * 1.0f else tokens.u * 0.8f,
+                vertical = if (transparentTabs) tokens.u * 0.4f else tokens.u * 0.25f
+            ),
         horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.4f),
         verticalAlignment = Alignment.CenterVertically
     ) {

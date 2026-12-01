@@ -644,6 +644,12 @@ internal fun SettingsScreen(
                                 modifier = groupRowModifier(2)
                             )
                         )
+                        add(
+                            SettingsCardItem.Toggle(
+                                item = SettingToggle("Transparent Tabs", settings.transparentTabs) { onChange(settings.copy(transparentTabs = it)) },
+                                modifier = groupRowModifier(2)
+                            )
+                        )
                         if (isAdminProfile) {
                             add(
                                 SettingsCardItem.Value(

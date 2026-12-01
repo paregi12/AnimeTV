@@ -137,5 +137,6 @@ data class AppSettings(
     val mobileNavGlow: Boolean = true,
     val cardSize: Int = 0,
     val cardRadius: Int = 0,
-    val badgeStyle: Int = 0
+    val badgeStyle: Int = 0,
+    val transparentTabs: Boolean = false
 )

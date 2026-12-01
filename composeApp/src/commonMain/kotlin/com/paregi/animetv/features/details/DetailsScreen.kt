@@ -77,6 +77,7 @@ import com.paregi.animetv.core.theme.LocalIconFont
 import com.paregi.animetv.core.theme.LocalImageCdn
 import com.paregi.animetv.core.theme.LocalJapaneseTitles
 import com.paregi.animetv.core.theme.LocalPerformanceEffects
+import com.paregi.animetv.core.theme.LocalTransparentTabs
 import com.paregi.animetv.core.theme.fsSp
 import com.paregi.animetv.core.ui.AnimeTvSpinner
 import com.paregi.animetv.core.ui.FloatingPillBg
@@ -605,6 +606,7 @@ private fun FloatingMoreInfoButton(
 ) {
     val tokens = LocalAnimeTvTokens.current
     val colors = LocalAnimeTvColors.current
+    val transparentTabs = LocalTransparentTabs.current
     var focused by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
     val hovered by interactionSource.collectIsHoveredAsState()
@@ -620,20 +622,34 @@ private fun FloatingMoreInfoButton(
             tween(durationMillis = tokens.tim2s, easing = tokens.easing)
         }
     )
-    val bgColor = when {
-        focused -> colors.primary1
-        hovered -> Color(0xFF26262C)
-        else -> FloatingPillBg
+    val pillShape = if (transparentTabs) CircleShape else RoundedCornerShape(tokens.u * 4f)
+    val bgColor = if (transparentTabs) {
+        when {
+            focused -> colors.primary1
+            hovered -> Color(0xFF26262C)
+            else -> FloatingPillBg
+        }
+    } else {
+        when {
+            focused -> colors.primary1
+            hovered -> colors.primary3
+            else -> Color(0xFF333333)
+        }
     }
-    val borderWidth = if (focused) 1.5.dp else 1.dp
-    val borderColor = if (focused) Color.White else FloatingPillHairline
+    val borderModifier = if (transparentTabs) {
+        val borderWidth = if (focused) 1.5.dp else 1.dp
+        val borderColor = if (focused) Color.White else FloatingPillHairline
+        Modifier.border(borderWidth, borderColor, CircleShape)
+    } else {
+        Modifier
+    }
 
     Row(
         modifier = modifier
             .width(pillWidth)
-            .clip(CircleShape)
+            .clip(pillShape)
             .background(bgColor)
-            .border(borderWidth, borderColor, CircleShape)
+            .then(borderModifier)
             .hoverable(interactionSource = interactionSource)
             .onFocusChanged { focused = it.hasFocus }
             .navigationClickable(onClick = onClick)

@@ -89,6 +89,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.paregi.animetv.LocalNavigationSound
+import com.paregi.animetv.PlatformHighRefreshWhile
 import com.paregi.animetv.PlatformVoiceSearchButton
 import com.paregi.animetv.core.theme.IconGlyphs
 import com.paregi.animetv.core.theme.LocalAnimeTvColors
@@ -707,6 +708,11 @@ internal fun SearchScreen(
             }
 
             val resultsScrollState = rememberScrollState()
+            PlatformHighRefreshWhile {
+                resultsScrollState.isScrollInProgress ||
+                    resultsListState.isScrollInProgress ||
+                    genresListState.isScrollInProgress
+            }
             LaunchedEffect(resultsFocused) {
                 if (!resultsFocused && resultsScrollState.value > 0) {
                     resultsScrollState.animateScrollTo(0)

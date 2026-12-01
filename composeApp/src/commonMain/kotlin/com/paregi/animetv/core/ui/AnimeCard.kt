@@ -91,6 +91,7 @@ import com.paregi.animetv.core.theme.LocalIconFont
 import com.paregi.animetv.core.theme.LocalImageCdn
 import com.paregi.animetv.core.theme.LocalJapaneseTitles
 import com.paregi.animetv.core.theme.LocalPerformanceEffects
+import com.paregi.animetv.core.theme.LocalTransparentTabs
 import com.paregi.animetv.core.theme.fsSp
 import com.paregi.animetv.domain.Anime
 import com.paregi.animetv.domain.displayRPlusRating
@@ -1051,7 +1052,7 @@ internal fun AnimeTvInlineTabs(
     onTabFocused: () -> Unit = {}
 ) {
     val tokens = LocalAnimeTvTokens.current
-    val colors = LocalAnimeTvColors.current
+    val transparentTabs = LocalTransparentTabs.current
     val maskEnabled = !LocalPerformanceEffects.current.getOrElse(3) { true }
     val rowState = rememberLazyListState()
     var anyTabFocused by remember { mutableStateOf(false) }
@@ -1099,79 +1100,165 @@ internal fun AnimeTvInlineTabs(
             active = anyTabFocused || contentActive,
             modifier = Modifier.padding(start = horizontalInset, end = tokens.u * 2f)
         )
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .padding(end = horizontalInset),
-            contentAlignment = Alignment.CenterStart
-        ) {
+        if (transparentTabs) {
             Box(
                 modifier = Modifier
-                    .clip(CircleShape)
-                    .background(FloatingPillBg)
-                    .border(1.dp, FloatingPillHairline, CircleShape)
-                    .padding(horizontal = 4.dp, vertical = 3.dp)
+                    .weight(1f)
+                    .padding(end = horizontalInset),
+                contentAlignment = Alignment.CenterStart
             ) {
-                LazyRow(
-                    state = rowState,
-                    modifier = Modifier.pbMenuEdgeFadeMask(rowState, enabled = maskEnabled),
-                    contentPadding = PaddingValues(horizontal = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.35f),
-                    verticalAlignment = Alignment.CenterVertically
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(FloatingPillBg)
+                        .border(1.dp, FloatingPillHairline, CircleShape)
+                        .padding(horizontal = 4.dp, vertical = 3.dp)
                 ) {
-                    itemsIndexed(tabs, key = { _, tab -> tab.first }) { idx, (tabId, tabLabel) ->
-                        var tabFocused by remember { mutableStateOf(false) }
-                        val isSelected = tabId == selectedTabId
-                        val attachToSelected = if (selectedIdx >= 0 && selectedVisible) {
-                            isSelected
-                        } else {
-                            idx == firstVisibleTabIdx
-                        }
-                        val attachedRequester = tabFocusRequester.takeIf { attachToSelected }
-                        val bgColor = when {
-                            tabFocused -> colors.primary1
-                            isSelected && contentActive -> colors.primary1.copy(alpha = 0.85f)
-                            isSelected -> FloatingPillActiveTint
-                            else -> Color.Transparent
-                        }
-                        val borderWidth = if (tabFocused) 1.5.dp else 1.dp
-                        val borderColor = when {
-                            tabFocused -> Color.White
-                            isSelected && contentActive -> colors.accent1
-                            else -> Color.Transparent
-                        }
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(bgColor)
-                                .border(borderWidth, borderColor, CircleShape)
-                                .onFocusChanged { state ->
-                                    val active = state.hasFocus
-                                    val becameFocused = active && !tabFocused
-                                    tabFocused = active
-                                    if (becameFocused) {
-                                        onTabFocused()
-                                        onTabSelected(tabId)
-                                    }
-                                }
-                                .navigationClickable { onTabSelected(tabId) }
-                                .then(if (attachedRequester != null) Modifier.focusRequester(attachedRequester) else Modifier)
-                                .navigationFocusable()
-                                .padding(horizontal = tokens.u * 0.9f, vertical = tokens.u * 0.38f),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = tabLabel,
-                                color = Color.White,
-                                fontSize = fsSp(tokens.fs10),
-                                lineHeight = fsSp(tokens.fs10) * 1.25f,
-                                fontWeight = if (isSelected || tabFocused) FontWeight.SemiBold else FontWeight.Normal,
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                    InlineTabsLazyRow(
+                        tabs = tabs,
+                        selectedTabId = selectedTabId,
+                        selectedIdx = selectedIdx,
+                        selectedVisible = selectedVisible,
+                        firstVisibleTabIdx = firstVisibleTabIdx,
+                        contentActive = contentActive,
+                        transparentTabs = true,
+                        rowState = rowState,
+                        maskEnabled = maskEnabled,
+                        tabFocusRequester = tabFocusRequester,
+                        onTabFocused = onTabFocused,
+                        onTabSelected = onTabSelected,
+                        contentPadding = PaddingValues(horizontal = 2.dp),
+                        itemSpacing = tokens.u * 0.35f
+                    )
+                }
+            }
+        } else {
+            InlineTabsLazyRow(
+                tabs = tabs,
+                selectedTabId = selectedTabId,
+                selectedIdx = selectedIdx,
+                selectedVisible = selectedVisible,
+                firstVisibleTabIdx = firstVisibleTabIdx,
+                contentActive = contentActive,
+                transparentTabs = false,
+                rowState = rowState,
+                maskEnabled = maskEnabled,
+                tabFocusRequester = tabFocusRequester,
+                onTabFocused = onTabFocused,
+                onTabSelected = onTabSelected,
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(end = horizontalInset),
+                itemSpacing = tokens.u * 0.5f
+            )
+        }
+    }
+}
+
+@Composable
+private fun InlineTabsLazyRow(
+    tabs: List<Pair<String, String>>,
+    selectedTabId: String,
+    selectedIdx: Int,
+    selectedVisible: Boolean,
+    firstVisibleTabIdx: Int,
+    contentActive: Boolean,
+    transparentTabs: Boolean,
+    rowState: LazyListState,
+    maskEnabled: Boolean,
+    tabFocusRequester: FocusRequester?,
+    onTabFocused: () -> Unit,
+    onTabSelected: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    contentPadding: PaddingValues,
+    itemSpacing: Dp
+) {
+    val tokens = LocalAnimeTvTokens.current
+    val colors = LocalAnimeTvColors.current
+
+    LazyRow(
+        state = rowState,
+        modifier = modifier.pbMenuEdgeFadeMask(rowState, enabled = maskEnabled),
+        contentPadding = contentPadding,
+        horizontalArrangement = Arrangement.spacedBy(itemSpacing),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        itemsIndexed(tabs, key = { _, tab -> tab.first }) { idx, (tabId, tabLabel) ->
+            var tabFocused by remember { mutableStateOf(false) }
+            val isSelected = tabId == selectedTabId
+            val attachToSelected = if (selectedIdx >= 0 && selectedVisible) {
+                isSelected
+            } else {
+                idx == firstVisibleTabIdx
+            }
+            val attachedRequester = tabFocusRequester.takeIf { attachToSelected }
+            val bgColor = if (transparentTabs) {
+                when {
+                    tabFocused -> colors.primary1
+                    isSelected && contentActive -> colors.primary1.copy(alpha = 0.85f)
+                    isSelected -> FloatingPillActiveTint
+                    else -> Color.Transparent
+                }
+            } else {
+                when {
+                    tabFocused || (isSelected && contentActive) -> colors.primary1
+                    isSelected -> Color(0xFF333333)
+                    else -> Color.Transparent
+                }
+            }
+            val borderWidth = if (transparentTabs) {
+                if (tabFocused) 1.5.dp else 1.dp
+            } else {
+                (tokens.u * 0.1f).coerceAtLeast(1.dp)
+            }
+            val borderColor = if (transparentTabs) {
+                when {
+                    tabFocused -> Color.White
+                    isSelected && contentActive -> colors.accent1
+                    else -> Color.Transparent
+                }
+            } else {
+                when {
+                    isSelected && contentActive && !tabFocused -> colors.primary3
+                    tabFocused -> Color.White
+                    else -> Color.Transparent
+                }
+            }
+            val pillShape = if (transparentTabs) CircleShape else RoundedCornerShape(tokens.u * 4f)
+
+            Box(
+                modifier = Modifier
+                    .clip(pillShape)
+                    .background(bgColor)
+                    .border(borderWidth, borderColor, pillShape)
+                    .onFocusChanged { state ->
+                        val active = state.hasFocus
+                        val becameFocused = active && !tabFocused
+                        tabFocused = active
+                        if (becameFocused) {
+                            onTabFocused()
+                            onTabSelected(tabId)
                         }
                     }
-                }
+                    .navigationClickable { onTabSelected(tabId) }
+                    .then(if (attachedRequester != null) Modifier.focusRequester(attachedRequester) else Modifier)
+                    .navigationFocusable()
+                    .padding(
+                        horizontal = if (transparentTabs) tokens.u * 0.9f else tokens.u * 0.8f,
+                        vertical = if (transparentTabs) tokens.u * 0.38f else tokens.u * 0.35f
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = tabLabel,
+                    color = Color.White,
+                    fontSize = fsSp(tokens.fs10),
+                    lineHeight = fsSp(tokens.fs10) * 1.25f,
+                    fontWeight = if (transparentTabs) {
+                        if (isSelected || tabFocused) FontWeight.SemiBold else FontWeight.Normal
+                    } else null,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
         }
     }

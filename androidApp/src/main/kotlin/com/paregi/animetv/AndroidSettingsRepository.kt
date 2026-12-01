@@ -122,7 +122,8 @@ class AndroidSettingsRepository(
             mobileNavGlow = config.optBoolean("mobilenav_glow", true),
             cardSize = config.optInt("card_size", 0).coerceIn(0, 2),
             cardRadius = config.optInt("card_radius", 0).coerceIn(0, 2),
-            badgeStyle = config.optInt("badge_style", 0).coerceIn(0, 1)
+            badgeStyle = config.optInt("badge_style", 0).coerceIn(0, 1),
+            transparentTabs = config.optBoolean("transparenttabs", false)
         )
         networkStack.configure(settings.httpClient, settings.useDnsOverHttps, settings.cacheSizeMb)
         settings
@@ -179,6 +180,7 @@ class AndroidSettingsRepository(
                 .put("card_size", settings.cardSize)
                 .put("card_radius", settings.cardRadius)
                 .put("badge_style", settings.badgeStyle)
+                .put("transparenttabs", settings.transparentTabs)
                 .put("bgimg", wallpaper)
 
             val editor = preferences.edit()
