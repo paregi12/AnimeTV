@@ -285,7 +285,7 @@ private fun ModalHeaderBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = tokens.u * 1.6f, top = tokens.u * 1.3f, bottom = tokens.u * 0.8f),
+            .padding(start = tokens.u * 1.6f, top = tokens.u * 1.3f, end = tokens.u * 1.6f, bottom = tokens.u * 0.8f),
         horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.7f, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -481,7 +481,7 @@ fun ListOrderDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = tokens.u * 1.6f, top = tokens.u * 1.3f, bottom = tokens.u * 0.8f),
+                            .padding(start = tokens.u * 1.6f, top = tokens.u * 1.3f, end = tokens.u * 1.6f, bottom = tokens.u * 0.8f),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(tokens.u * 1f)
                     ) {
