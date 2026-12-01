@@ -2983,7 +2983,7 @@ fun AnimeTvApp(
                                                     Modifier.shadow(tokens.vw * 0.56f, clip = false)
                                                 } else Modifier
                                             ),
-                                        color = Color(0xFF222222)
+                                        color = Color.Black
                                     ) {
                                         SettingsScreen(
                                             settings = appSettings,

@@ -1,6 +1,12 @@
 package com.paregi.animetv.features.settings
 
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -11,8 +17,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,8 +34,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.paregi.animetv.core.theme.ANIME_TV_THEME_IDS
 import com.paregi.animetv.core.theme.IconGlyphs
 import com.paregi.animetv.core.theme.LocalAnimeTvColors
@@ -164,6 +180,105 @@ internal fun formatThemeName(theme: String): String {
     return ANIME_TV_THEME_IDS.firstOrNull { it.first == normalized }?.second ?: "Purple"
 }
 
+internal val SettingsScreenBg = Color.Black
+internal val SettingsCardBg = Color(0xFF1C1C1E)
+internal val SettingsClusterBg = Color(0xFF282830)
+internal val SettingsIconBadgeBg = Color(0xFFE5E5EA)
+internal val SettingsIconTint = Color(0xFF1C1C1E)
+
+internal sealed class SettingsCardItem {
+    abstract val modifier: Modifier
+
+    data class Toggle(
+        val item: SettingToggle,
+        override val modifier: Modifier = Modifier
+    ) : SettingsCardItem()
+
+    data class Value(
+        val item: SettingValue,
+        override val modifier: Modifier = Modifier
+    ) : SettingsCardItem()
+
+    data class SubCluster(
+        val parent: SettingsCardItem,
+        val children: List<SettingsCardItem>,
+        val expanded: Boolean = true,
+        override val modifier: Modifier = Modifier
+    ) : SettingsCardItem()
+}
+
+@Composable
+internal fun SettingsGroupCard(
+    items: List<SettingsCardItem>,
+    modifier: Modifier = Modifier
+) {
+    val tokens = LocalAnimeTvTokens.current
+    val cardShape = RoundedCornerShape((tokens.u * 2.2f).coerceIn(18.dp, 26.dp))
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(SettingsCardBg)
+            .padding(horizontal = 6.dp, vertical = 6.dp)
+    ) {
+        items.forEach { cardItem ->
+            RenderSettingsCardItem(cardItem)
+        }
+    }
+}
+
+@Composable
+private fun RenderSettingsCardItem(cardItem: SettingsCardItem) {
+    when (cardItem) {
+        is SettingsCardItem.Toggle -> SettingToggleRow(item = cardItem.item, modifier = cardItem.modifier)
+        is SettingsCardItem.Value -> SettingValueRow(item = cardItem.item, modifier = cardItem.modifier)
+        is SettingsCardItem.SubCluster -> RenderSettingsSubCluster(cardItem)
+    }
+}
+
+@Composable
+private fun RenderSettingsSubCluster(cluster: SettingsCardItem.SubCluster) {
+    val tokens = LocalAnimeTvTokens.current
+    val animEnabled = tokens.tim3s > 0
+    val pillAlpha by animateFloatAsState(
+        targetValue = if (cluster.expanded) 1f else 0f,
+        animationSpec = if (animEnabled) {
+            tween(durationMillis = tokens.tim3s, easing = tokens.easing)
+        } else {
+            snap()
+        }
+    )
+    val pillInset by animateDpAsState(
+        targetValue = if (cluster.expanded) 4.dp else 0.dp,
+        animationSpec = if (animEnabled) {
+            tween(durationMillis = tokens.tim3s, easing = tokens.easing)
+        } else {
+            snap()
+        }
+    )
+    val clampedAlpha = pillAlpha.coerceIn(0f, 1f)
+    val clampedInset = pillInset.coerceAtLeast(0.dp)
+    val outerPad = clampedInset * 0.5f
+    val innerPad = clampedInset * 0.5f
+    val pillShape = RoundedCornerShape((tokens.u * 1.8f).coerceIn(14.dp, 22.dp))
+
+    Box(
+        modifier = cluster.modifier
+            .fillMaxWidth()
+            .padding(horizontal = outerPad, vertical = outerPad)
+            .clip(pillShape)
+            .background(SettingsClusterBg.copy(alpha = clampedAlpha))
+            .padding(horizontal = innerPad, vertical = innerPad)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            RenderSettingsCardItem(cluster.parent)
+            cluster.children.forEach { child ->
+                RenderSettingsCardItem(child)
+            }
+        }
+    }
+}
+
 @Composable
 internal fun SettingToggleRow(
     item: SettingToggle,
@@ -196,8 +311,31 @@ internal fun SettingValueRow(
         description = item.description,
         enabled = true,
         onClick = item.onClick,
-        modifier = modifier
+        modifier = modifier,
+        trailingContent = { SettingsChevron() }
     )
+}
+
+@Composable
+private fun SettingsChevron() {
+    val tokens = LocalAnimeTvTokens.current
+    val chevronSize = (tokens.u * 1.2f).coerceIn(12.dp, 18.dp)
+    val path = remember { Path() }
+    Canvas(modifier = Modifier.size(chevronSize)) {
+        path.reset()
+        path.moveTo(size.width * 0.34f, size.height * 0.22f)
+        path.lineTo(size.width * 0.68f, size.height * 0.5f)
+        path.lineTo(size.width * 0.34f, size.height * 0.78f)
+        drawPath(
+            path = path,
+            color = Color.White.copy(alpha = 0.45f),
+            style = Stroke(
+                width = (size.minDimension * 0.14f).coerceAtLeast(1.5.dp.toPx()),
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round
+            )
+        )
+    }
 }
 
 @Composable
@@ -220,55 +358,67 @@ private fun SettingsRowFrame(
     val hovered by interactionSource.collectIsHoveredAsState()
     val pressed by interactionSource.collectIsPressedAsState()
 
+    val showFocus = focused && enabled
+    val rowShape = RoundedCornerShape((tokens.u * 1.6f).coerceIn(12.dp, 18.dp))
     val rowBackground = when {
-        focused -> Color(0xFF444444)
-        pressed -> Color(0xFF111111)
-        hovered -> Color(0xFF1A1A1A)
+        showFocus -> Color(0xFF2C2C32)
+        pressed && enabled -> Color(0xFF323236)
+        hovered && enabled -> Color(0xFF252528)
         else -> Color.Transparent
     }
-    val verticalPad = if (tokens.portrait) tokens.vh * 1.6f else tokens.vw * 1.2f
+    val contentAlpha = if (enabled) 1f else 0.38f
+    val horizontalPad = (tokens.u * 1.4f).coerceIn(12.dp, 18.dp)
+    val verticalPad = (if (tokens.portrait) tokens.vh * 1.45f else tokens.vw * 1.15f).coerceIn(10.dp, 16.dp)
+    val badgeSize = (tokens.u * 3.2f).coerceIn(28.dp, 36.dp)
     val resolvedDesc = description ?: settingDescription(label)
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .graphicsLayer { alpha = if (enabled) 1f else 0.3f }
-            .background(rowBackground)
+            .clip(rowShape)
+            .background(rowBackground, rowShape)
+            .then(
+                if (showFocus) Modifier.border(1.5.dp, colors.accent1, rowShape)
+                else Modifier
+            )
             .hoverable(interactionSource = interactionSource, enabled = enabled)
             .onFocusChanged { focused = it.hasFocus }
             .navigationClickable(enabled = enabled, onClick = onClick)
             .navigationFocusable(enabled = enabled)
-            .padding(
-                start = tokens.u * 2f,
-                end = if (trailingContent != null) tokens.u * 1f else tokens.u * 5f,
-                top = verticalPad,
-                bottom = verticalPad
-            ),
-        verticalAlignment = Alignment.Top
+            .padding(horizontal = horizontalPad, vertical = verticalPad),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier.width(tokens.u * 4f),
-            contentAlignment = Alignment.TopStart
-        ) {
-            if (!icon.isNullOrBlank()) {
+        if (!icon.isNullOrBlank()) {
+            Box(
+                modifier = Modifier
+                    .size(badgeSize)
+                    .clip(CircleShape)
+                    .background(SettingsIconBadgeBg.copy(alpha = contentAlpha)),
+                contentAlignment = Alignment.Center
+            ) {
                 Text(
                     text = icon,
-                    color = Color.White,
+                    color = SettingsIconTint.copy(alpha = contentAlpha),
                     fontFamily = LocalIconFont.current,
-                    fontSize = fsSp(tokens.fs20),
-                    lineHeight = fsSp(tokens.fs20) * 1.05f
+                    fontSize = fsSp(tokens.fs15),
+                    lineHeight = fsSp(tokens.fs15),
+                    letterSpacing = 0.sp,
+                    textAlign = TextAlign.Center
                 )
             }
+            Spacer(modifier = Modifier.width((tokens.u * 1.3f).coerceIn(10.dp, 16.dp)))
         }
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = label,
-                color = Color.White,
-                fontSize = fsSp(tokens.fs15),
-                lineHeight = fsSp(tokens.fs15) * 1.2f
+                color = Color.White.copy(alpha = contentAlpha),
+                fontSize = fsSp(tokens.fs14),
+                lineHeight = fsSp(tokens.fs14) * 1.2f,
+                fontWeight = FontWeight.SemiBold
             )
             if (value.isNotBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.4f)
@@ -277,14 +427,15 @@ private fun SettingsRowFrame(
                         Text(
                             text = valueIcon,
                             fontFamily = LocalIconFont.current,
-                            color = colors.accent1,
+                            color = colors.accent1.copy(alpha = contentAlpha),
                             fontSize = fsSp(tokens.fs12),
-                            lineHeight = fsSp(tokens.fs12) * 1.2f
+                            lineHeight = fsSp(tokens.fs12) * 1.2f,
+                            letterSpacing = 0.sp
                         )
                     }
                     Text(
                         text = value,
-                        color = colors.accent1,
+                        color = colors.accent1.copy(alpha = contentAlpha),
                         fontSize = fsSp(tokens.fs12),
                         lineHeight = fsSp(tokens.fs12) * 1.2f,
                         modifier = Modifier.weight(1f, fill = false)
@@ -293,12 +444,12 @@ private fun SettingsRowFrame(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(tokens.u * 0.2f))
-                                .background(colors.primaryBg)
+                                .background(colors.primaryBg.copy(alpha = contentAlpha))
                                 .padding(horizontal = tokens.u * 0.4f)
                         ) {
                             Text(
                                 text = valueBadge,
-                                color = Color.White,
+                                color = Color.White.copy(alpha = contentAlpha),
                                 fontSize = fsSp(tokens.fs8),
                                 fontWeight = FontWeight.Bold,
                                 lineHeight = fsSp(tokens.fs8) * 1.2f
@@ -308,17 +459,20 @@ private fun SettingsRowFrame(
                 }
             }
             if (!resolvedDesc.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = resolvedDesc,
-                    color = Color(0xFFAAAAAA),
+                    color = Color(0xFF9E9EA6).copy(alpha = contentAlpha),
                     fontSize = fsSp(tokens.fs10),
-                    lineHeight = fsSp(tokens.fs10) * 1.2f
+                    lineHeight = fsSp(tokens.fs10) * 1.25f,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
 
         if (trailingContent != null) {
-            Spacer(Modifier.width(tokens.u * 0.6f))
+            Spacer(Modifier.width((tokens.u * 1.0f).coerceIn(8.dp, 14.dp)))
             trailingContent()
         }
     }

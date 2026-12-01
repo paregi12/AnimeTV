@@ -91,12 +91,17 @@ internal fun SettingsGroupTitle(title: String) {
     val tokens = LocalAnimeTvTokens.current
     Text(
         text = title,
-        color = Color(0xFFAAAAAA),
-        fontSize = fsSp(tokens.fs12),
-        lineHeight = fsSp(tokens.fs12) * 1.2f,
-        fontWeight = FontWeight.Normal,
+        color = Color.White,
+        fontSize = fsSp(tokens.fs13),
+        lineHeight = fsSp(tokens.fs13) * 1.2f,
+        fontWeight = FontWeight.Bold,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = tokens.u * 2f, vertical = tokens.u * 0.5f)
+            .padding(
+                start = tokens.u * 0.6f,
+                end = tokens.u * 0.6f,
+                top = tokens.u * 0.6f,
+                bottom = tokens.u * 0.5f
+            )
     )
 }

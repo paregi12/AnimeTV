@@ -1,12 +1,14 @@
 package com.paregi.animetv.core.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -34,7 +36,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -751,44 +752,71 @@ internal fun AnimeTvSwitch(
     val tokens = LocalAnimeTvTokens.current
     val colors = LocalAnimeTvColors.current
     val density = LocalDensity.current
-    val trackWidth = tokens.u * 4f
-    val trackHeight = tokens.u * 2f
-    val thumbSize = tokens.u * 1.6f
-    val thumbOffsetPx = animateFloatAsState(
-        targetValue = with(density) { (if (checked) tokens.u * 2.1f else tokens.u * 0.2f).toPx() },
-        animationSpec = tween(durationMillis = tokens.tim2s, easing = tokens.easing)
-    )
-    val trackColor = when {
-        !enabled && checked -> colors.dimm1
-        checked -> colors.primary3
-        else -> Color(0xFF333333)
+    val trackWidth = tokens.u * 4.2f
+    val trackHeight = tokens.u * 2.4f
+    val thumbSize = tokens.u * 1.8f
+    val thumbInset = (trackHeight - thumbSize) / 2f
+    val alpha = if (enabled) 1f else 0.38f
+    val animEnabled = tokens.tim2s > 0
+    val colorSpec = if (animEnabled) {
+        tween<Color>(durationMillis = tokens.tim2s, easing = tokens.easing)
+    } else {
+        snap()
     }
-    val thumbColor = if (checked) Color.White else Color(0xFFEEEEEE)
+    val targetTrackColor = when {
+        !enabled && checked -> colors.dimm1
+        checked -> colors.primary3.copy(alpha = alpha)
+        else -> Color.Transparent
+    }
+    val targetBorderColor = if (checked) {
+        Color.Transparent
+    } else {
+        Color(0xFF8E8E93).copy(alpha = 0.45f * alpha)
+    }
+    val targetThumbColor = if (checked) {
+        Color.White.copy(alpha = alpha)
+    } else {
+        Color(0xFF8E8E93).copy(alpha = alpha)
+    }
+    val trackColor by animateColorAsState(
+        targetValue = targetTrackColor,
+        animationSpec = colorSpec
+    )
+    val borderColor by animateColorAsState(
+        targetValue = targetBorderColor,
+        animationSpec = colorSpec
+    )
+    val thumbColor by animateColorAsState(
+        targetValue = targetThumbColor,
+        animationSpec = colorSpec
+    )
+    val targetThumbOffsetPx = with(density) {
+        (if (checked) trackWidth - thumbSize - thumbInset else thumbInset).toPx()
+    }
+    val thumbOffsetPx by animateFloatAsState(
+        targetValue = targetThumbOffsetPx,
+        animationSpec = if (animEnabled) {
+            tween(durationMillis = tokens.tim2s, easing = tokens.easing)
+        } else {
+            snap()
+        }
+    )
 
     Box(
         modifier = modifier
             .size(width = trackWidth, height = trackHeight)
-            .clip(RoundedCornerShape(tokens.u * 3f))
+            .clip(CircleShape)
             .background(trackColor)
+            .border(1.dp, borderColor, CircleShape)
     ) {
         Box(
             modifier = Modifier
-                .offset(y = tokens.u * 0.2f)
-                .graphicsLayer { translationX = thumbOffsetPx.value }
+                .align(Alignment.CenterStart)
+                .graphicsLayer { translationX = thumbOffsetPx }
                 .size(thumbSize)
                 .clip(CircleShape)
-                .background(thumbColor),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = if (checked) IconGlyphs.Check else IconGlyphs.Clear,
-                fontFamily = LocalIconFont.current,
-                color = colors.primary1,
-                fontSize = fsSp(tokens.u * 1.3f),
-                lineHeight = fsSp(tokens.u * 1.3f) * 1.15f,
-                fontWeight = FontWeight.Bold
-            )
-        }
+                .background(thumbColor)
+        )
     }
 }
 

@@ -92,13 +92,18 @@ internal fun AccountIntegrationRows(
     progressSetting: SettingValue,
     trackingSetting: SettingValue,
     onConnect: (AccountProvider) -> Unit,
-    onLogoutRequest: (AccountProvider) -> Unit
+    onLogoutRequest: (AccountProvider) -> Unit,
+    firstRowModifier: Modifier = Modifier,
+    rowFocusChanged: (Boolean) -> Unit = {},
+    showTitle: Boolean = true,
+    modifier: Modifier = Modifier
 ) {
-    Column {
-        SettingsGroupTitle("Integration")
-        val malConnected = accountState.malUsername != null
-        SettingValueRow(
-            SettingValue(
+    val malConnected = accountState.malUsername != null
+    val aniListConnected = accountState.aniListUsername != null
+    val focusTracker = Modifier.onFocusChanged { rowFocusChanged(it.hasFocus) }
+    val items = listOf(
+        SettingsCardItem.Value(
+            item = SettingValue(
                 label = if (malConnected) "MAL Logout" else "MAL Login",
                 value = accountState.malUsername.orEmpty(),
                 description = if (malConnected) "Disconnect MyAnimeList account" else "Connect to MyAnimeList account",
@@ -106,11 +111,11 @@ internal fun AccountIntegrationRows(
             ) {
                 if (malConnected) onLogoutRequest(AccountProvider.MAL)
                 else onConnect(AccountProvider.MAL)
-            }
-        )
-        val aniListConnected = accountState.aniListUsername != null
-        SettingValueRow(
-            SettingValue(
+            },
+            modifier = firstRowModifier.then(focusTracker)
+        ),
+        SettingsCardItem.Value(
+            item = SettingValue(
                 label = if (aniListConnected) "AniList Logout" else "AniList Login",
                 value = accountState.aniListUsername.orEmpty(),
                 description = if (aniListConnected) "Disconnect AniList account" else "Connect to AniList account",
@@ -118,10 +123,25 @@ internal fun AccountIntegrationRows(
             ) {
                 if (aniListConnected) onLogoutRequest(AccountProvider.ANILIST)
                 else onConnect(AccountProvider.ANILIST)
-            }
+            },
+            modifier = focusTracker
+        ),
+        SettingsCardItem.Value(
+            item = progressSetting,
+            modifier = focusTracker
+        ),
+        SettingsCardItem.Value(
+            item = trackingSetting,
+            modifier = focusTracker
         )
-        SettingValueRow(progressSetting)
-        SettingValueRow(trackingSetting)
+    )
+    if (showTitle) {
+        Column(modifier = modifier) {
+            SettingsGroupTitle("Integration")
+            SettingsGroupCard(items = items)
+        }
+    } else {
+        SettingsGroupCard(items = items, modifier = modifier)
     }
 }
 

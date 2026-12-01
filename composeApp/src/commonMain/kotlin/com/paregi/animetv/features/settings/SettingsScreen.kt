@@ -16,15 +16,13 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -431,17 +429,12 @@ internal fun SettingsScreen(
     val playClickSound = LocalNavigationSound.current
     val groupRequesters = remember { List(8) { if (it == 0) firstItemRequester else FocusRequester() } }
     var focusedGroupIndex by remember { mutableIntStateOf(0) }
-    val groupHeaderIndices = remember(tokens.isTouch, isAdminProfile) {
-        val g0Header = 0
-        val g1Header = 6
-        val g2Header = g1Header + 10 + (if (tokens.isTouch) 1 else 0) + 1
-        val g3Header = g2Header + 5 + (if (isAdminProfile) 1 else 0) + 1
-        val g4Header = g3Header + 8 + (if (isAdminProfile) 1 else 0) + 1
-        val g5Header = g4Header + 6 + 1
-        val g6Header = g5Header + 8 + (if (isAdminProfile) 2 else 0) + 1
-        val g7Header = g6Header + 2
-        listOf(g0Header, g1Header, g2Header, g3Header, g4Header, g5Header, g6Header, g7Header)
-    }
+    val groupHeaderIndices = remember { listOf(0, 2, 4, 6, 8, 10, 12, 14) }
+    val sectionSpacing = tokens.u * 1.0f
+
+    fun groupRowModifier(groupIndex: Int, requester: FocusRequester? = null): Modifier =
+        (if (requester != null) Modifier.focusRequester(requester) else Modifier)
+            .onFocusChanged { if (it.hasFocus) focusedGroupIndex = groupIndex }
 
     var groupJumpJob by remember { mutableStateOf<Job?>(null) }
     fun jumpToSettingsGroup(delta: Int) {
@@ -482,7 +475,7 @@ internal fun SettingsScreen(
                     else -> false
                 }
             }
-            .background(Color(0xFF222222))
+            .background(SettingsScreenBg)
     ) {
         SettingsPanelHeader(
             onBack = if (tokens.portrait && onClose != null) {
@@ -498,398 +491,419 @@ internal fun SettingsScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
-            contentPadding = PaddingValues(bottom = tokens.sysNavHeight)
+            contentPadding = PaddingValues(
+                start = tokens.u * 1.4f,
+                end = tokens.u * 1.4f,
+                bottom = tokens.sysNavHeight + tokens.u * 2f
+            )
         ) {
             item(key = "header_subtitles", contentType = "header") { SettingsGroupTitle("Subtitle & Languages") }
-            item(key = "row_sub_lang", contentType = "value_row") {
-                SettingValueRow(
-                    item = SettingValue(
-                        label = "Subtitle Language",
-                        value = selectedSubtitleLanguage.label,
-                        valueIcon = subtitleValueIcon,
-                        valueBadge = subtitleValueBadge
-                    ) { subtitleLanguageDialog = true },
-                    modifier = Modifier
-                        .focusRequester(groupRequesters[0])
-                        .onFocusChanged { if (it.hasFocus) focusedGroupIndex = 0 }
+            item(key = "card_subtitles", contentType = "group_card") {
+                SettingsGroupCard(
+                    items = listOf(
+                        SettingsCardItem.Value(
+                            item = SettingValue(
+                                label = "Subtitle Language",
+                                value = selectedSubtitleLanguage.label,
+                                valueIcon = subtitleValueIcon,
+                                valueBadge = subtitleValueBadge
+                            ) { subtitleLanguageDialog = true },
+                            modifier = groupRowModifier(0, groupRequesters[0])
+                        ),
+                        SettingsCardItem.Value(
+                            item = SettingValue("Subtitle Style", SubtitleStyleCatalog.summary(settings.subtitleStyle)) {
+                                subtitleStyleDialog = true
+                            },
+                            modifier = groupRowModifier(0)
+                        ),
+                        SettingsCardItem.SubCluster(
+                            parent = SettingsCardItem.Toggle(
+                                item = preferDubToggle,
+                                modifier = groupRowModifier(0)
+                            ),
+                            children = listOf(
+                                SettingsCardItem.Value(
+                                    item = SettingValue("Audio Language", selectedAudioLanguage.label) {
+                                        audioLanguageDialog = true
+                                    },
+                                    modifier = groupRowModifier(0)
+                                )
+                            ),
+                            expanded = settings.preferDub
+                        )
+                    ),
+                    modifier = Modifier.padding(bottom = sectionSpacing)
                 )
             }
-            item(key = "row_sub_style", contentType = "value_row") {
-                SettingValueRow(
-                    item = SettingValue("Subtitle Style", SubtitleStyleCatalog.summary(settings.subtitleStyle)) {
-                        subtitleStyleDialog = true
-                    },
-                    modifier = Modifier.onFocusChanged { if (it.hasFocus) focusedGroupIndex = 0 }
-                )
-            }
-            item(key = "row_prefer_dub", contentType = "toggle_row") {
-                SettingToggleRow(
-                    item = preferDubToggle,
-                    modifier = Modifier.onFocusChanged { if (it.hasFocus) focusedGroupIndex = 0 }
-                )
-            }
-            item(key = "row_audio_lang", contentType = "value_row") {
-                SettingValueRow(
-                    item = SettingValue("Audio Language", selectedAudioLanguage.label) {
-                        audioLanguageDialog = true
-                    },
-                    modifier = Modifier.onFocusChanged { if (it.hasFocus) focusedGroupIndex = 0 }
-                )
-            }
-            item(key = "spacer_subtitles", contentType = "spacer") { Spacer(Modifier.height(tokens.u * 0.5f)) }
 
             item(key = "header_playback", contentType = "header") { SettingsGroupTitle("Playback") }
-            itemsIndexed(
-                playbackToggles,
-                key = { _, toggle -> "row_${toggle.label}" },
-                contentType = { _, _ -> "toggle_row" }
-            ) { idx, toggle ->
-                SettingToggleRow(
-                    item = toggle,
-                    modifier = (if (idx == 0) Modifier.focusRequester(groupRequesters[1]) else Modifier)
-                        .onFocusChanged { if (it.hasFocus) focusedGroupIndex = 1 }
-                )
-            }
-            item(key = "row_video_scaling", contentType = "value_row") {
-                SettingValueRow(
-                    item = SettingValue("Video Scaling", VIDEO_SCALING_OPTIONS[settings.videoScale.coerceIn(0, 2)]) {
-                        activeValuePicker = ValuePickerType.VIDEO_SCALING
+            item(key = "card_playback", contentType = "group_card") {
+                SettingsGroupCard(
+                    items = buildList {
+                        playbackToggles.forEachIndexed { idx, toggle ->
+                            add(
+                                SettingsCardItem.Toggle(
+                                    item = toggle,
+                                    modifier = groupRowModifier(1, if (idx == 0) groupRequesters[1] else null)
+                                )
+                            )
+                        }
+                        add(
+                            SettingsCardItem.Value(
+                                item = SettingValue("Video Scaling", VIDEO_SCALING_OPTIONS[settings.videoScale.coerceIn(0, 2)]) {
+                                    activeValuePicker = ValuePickerType.VIDEO_SCALING
+                                },
+                                modifier = groupRowModifier(1)
+                            )
+                        )
+                        add(
+                            SettingsCardItem.Value(
+                                item = SettingValue("Video Quality", VIDEO_QUALITY_OPTIONS[settings.playbackQuality.coerceIn(0, 3)]) {
+                                    activeValuePicker = ValuePickerType.VIDEO_QUALITY
+                                },
+                                modifier = groupRowModifier(1)
+                            )
+                        )
+                        add(
+                            SettingsCardItem.Value(
+                                item = SettingValue("Seek Value", "${settings.seekSeconds} seconds") {
+                                    activeValuePicker = ValuePickerType.SEEK_VALUE
+                                },
+                                modifier = groupRowModifier(1)
+                            )
+                        )
+                        add(
+                            SettingsCardItem.Value(
+                                item = SettingValue("Video Buffer", VIDEO_BUFFER_OPTIONS[settings.videoBuffer.coerceIn(0, 4)]) {
+                                    activeValuePicker = ValuePickerType.VIDEO_BUFFER
+                                },
+                                modifier = groupRowModifier(1)
+                            )
+                        )
+                        add(
+                            SettingsCardItem.Value(
+                                item = SettingValue("Close Confirmation", CLOSE_CONFIRM_OPTIONS[settings.closeConfirmation.coerceIn(0, 2)]) {
+                                    activeValuePicker = ValuePickerType.CLOSE_CONFIRMATION
+                                },
+                                modifier = groupRowModifier(1)
+                            )
+                        )
+                        if (tokens.isTouch) {
+                            add(
+                                SettingsCardItem.Toggle(
+                                    item = disableTouchToggle,
+                                    modifier = groupRowModifier(1)
+                                )
+                            )
+                        }
+                        add(
+                            SettingsCardItem.Toggle(
+                                item = preloadNextToggle,
+                                modifier = groupRowModifier(1)
+                            )
+                        )
                     },
-                    modifier = Modifier.onFocusChanged { if (it.hasFocus) focusedGroupIndex = 1 }
+                    modifier = Modifier.padding(bottom = sectionSpacing)
                 )
             }
-            item(key = "row_video_quality", contentType = "value_row") {
-                SettingValueRow(
-                    item = SettingValue("Video Quality", VIDEO_QUALITY_OPTIONS[settings.playbackQuality.coerceIn(0, 3)]) {
-                        activeValuePicker = ValuePickerType.VIDEO_QUALITY
-                    },
-                    modifier = Modifier.onFocusChanged { if (it.hasFocus) focusedGroupIndex = 1 }
-                )
-            }
-            item(key = "row_seek_value", contentType = "value_row") {
-                SettingValueRow(
-                    item = SettingValue("Seek Value", "${settings.seekSeconds} seconds") {
-                        activeValuePicker = ValuePickerType.SEEK_VALUE
-                    },
-                    modifier = Modifier.onFocusChanged { if (it.hasFocus) focusedGroupIndex = 1 }
-                )
-            }
-            item(key = "row_video_buffer", contentType = "value_row") {
-                SettingValueRow(
-                    item = SettingValue("Video Buffer", VIDEO_BUFFER_OPTIONS[settings.videoBuffer.coerceIn(0, 4)]) {
-                        activeValuePicker = ValuePickerType.VIDEO_BUFFER
-                    },
-                    modifier = Modifier.onFocusChanged { if (it.hasFocus) focusedGroupIndex = 1 }
-                )
-            }
-            item(key = "row_close_confirm", contentType = "value_row") {
-                SettingValueRow(
-                    item = SettingValue("Close Confirmation", CLOSE_CONFIRM_OPTIONS[settings.closeConfirmation.coerceIn(0, 2)]) {
-                        activeValuePicker = ValuePickerType.CLOSE_CONFIRMATION
-                    },
-                    modifier = Modifier.onFocusChanged { if (it.hasFocus) focusedGroupIndex = 1 }
-                )
-            }
-            if (tokens.isTouch) {
-                item(key = "row_disable_touch", contentType = "toggle_row") {
-                    SettingToggleRow(
-                        item = disableTouchToggle,
-                        modifier = Modifier.onFocusChanged { if (it.hasFocus) focusedGroupIndex = 1 }
-                    )
-                }
-            }
-            item(key = "row_preload_next", contentType = "toggle_row") {
-                SettingToggleRow(
-                    item = preloadNextToggle,
-                    modifier = Modifier.onFocusChanged { if (it.hasFocus) focusedGroupIndex = 1 }
-                )
-            }
-            item(key = "spacer_playback", contentType = "spacer") { Spacer(Modifier.height(tokens.u * 0.5f)) }
 
             item(key = "header_styling", contentType = "header") { SettingsGroupTitle("Styling") }
-            item(key = "row_font_size", contentType = "value_row") {
-                SettingValueRow(
-                    item = SettingValue("Font Size", FONT_SIZE_OPTIONS[settings.fontSize.coerceIn(0, 3)]) {
-                        activeValuePicker = ValuePickerType.FONT_SIZE
+            item(key = "card_styling", contentType = "group_card") {
+                SettingsGroupCard(
+                    items = buildList {
+                        add(
+                            SettingsCardItem.Value(
+                                item = SettingValue("Font Size", FONT_SIZE_OPTIONS[settings.fontSize.coerceIn(0, 3)]) {
+                                    activeValuePicker = ValuePickerType.FONT_SIZE
+                                },
+                                modifier = groupRowModifier(2, groupRequesters[2])
+                            )
+                        )
+                        add(
+                            SettingsCardItem.Value(
+                                item = SettingValue("Interface Color", formatThemeName(settings.theme)) {
+                                    activeValuePicker = ValuePickerType.INTERFACE_COLOR
+                                },
+                                modifier = groupRowModifier(2)
+                            )
+                        )
+                        add(
+                            SettingsCardItem.Value(
+                                item = SettingValue("Wallpaper", settings.wallpaperTitle.ifBlank { "No Wallpaper" }) {
+                                    wallpaperDialog = true
+                                },
+                                modifier = groupRowModifier(2)
+                            )
+                        )
+                        add(
+                            SettingsCardItem.Toggle(
+                                item = SettingToggle("Large UI", settings.largeUi) { onChange(settings.copy(largeUi = it)) },
+                                modifier = groupRowModifier(2)
+                            )
+                        )
+                        if (isAdminProfile) {
+                            add(
+                                SettingsCardItem.Value(
+                                    item = SettingValue("Login Style", LOGIN_STYLE_OPTIONS[settings.loginScreenStyle.coerceIn(0, 2)]) {
+                                        activeValuePicker = ValuePickerType.LOGIN_STYLE
+                                    },
+                                    modifier = groupRowModifier(2)
+                                )
+                            )
+                        }
                     },
-                    modifier = Modifier
-                        .focusRequester(groupRequesters[2])
-                        .onFocusChanged { if (it.hasFocus) focusedGroupIndex = 2 }
+                    modifier = Modifier.padding(bottom = sectionSpacing)
                 )
             }
-            item(key = "row_interface_color", contentType = "value_row") {
-                SettingValueRow(
-                    item = SettingValue("Interface Color", formatThemeName(settings.theme)) {
-                        activeValuePicker = ValuePickerType.INTERFACE_COLOR
-                    },
-                    modifier = Modifier.onFocusChanged { if (it.hasFocus) focusedGroupIndex = 2 }
-                )
-            }
-            item(key = "row_wallpaper", contentType = "value_row") {
-                SettingValueRow(
-                    item = SettingValue("Wallpaper", settings.wallpaperTitle.ifBlank { "No Wallpaper" }) {
-                        wallpaperDialog = true
-                    },
-                    modifier = Modifier.onFocusChanged { if (it.hasFocus) focusedGroupIndex = 2 }
-                )
-            }
-            item(key = "row_large_ui", contentType = "toggle_row") {
-                SettingToggleRow(
-                    item = SettingToggle("Large UI", settings.largeUi) { onChange(settings.copy(largeUi = it)) },
-                    modifier = Modifier.onFocusChanged { if (it.hasFocus) focusedGroupIndex = 2 }
-                )
-            }
-            if (isAdminProfile) {
-                item(key = "row_login_style", contentType = "value_row") {
-                    SettingValueRow(
-                        item = SettingValue("Login Style", LOGIN_STYLE_OPTIONS[settings.loginScreenStyle.coerceIn(0, 2)]) {
-                            activeValuePicker = ValuePickerType.LOGIN_STYLE
-                        },
-                        modifier = Modifier.onFocusChanged { if (it.hasFocus) focusedGroupIndex = 2 }
-                    )
-                }
-            }
-            item(key = "spacer_styling", contentType = "spacer") { Spacer(Modifier.height(tokens.u * 0.5f)) }
 
             item(key = "header_ui_perf", contentType = "header") { SettingsGroupTitle("UI & Performance") }
-            item(key = "row_transition_anim", contentType = "value_row") {
-                SettingValueRow(
-                    item = SettingValue("Transition Animation", ANIMATION_OPTIONS[settings.animation.coerceIn(0, 3)]) {
-                        activeValuePicker = ValuePickerType.TRANSITION_ANIMATION
+            item(key = "card_ui_perf", contentType = "group_card") {
+                SettingsGroupCard(
+                    items = buildList {
+                        add(
+                            SettingsCardItem.Value(
+                                item = SettingValue("Transition Animation", ANIMATION_OPTIONS[settings.animation.coerceIn(0, 3)]) {
+                                    activeValuePicker = ValuePickerType.TRANSITION_ANIMATION
+                                },
+                                modifier = groupRowModifier(3, groupRequesters[3])
+                            )
+                        )
+                        add(
+                            SettingsCardItem.Value(
+                                item = SettingValue("Performance UI", performanceSummary) {
+                                    performanceDialog = true
+                                },
+                                modifier = groupRowModifier(3)
+                            )
+                        )
+                        add(
+                            SettingsCardItem.Toggle(
+                                item = SettingToggle("Navigation Sound", settings.navigationSound) {
+                                    onChange(settings.copy(navigationSound = it))
+                                },
+                                modifier = groupRowModifier(3)
+                            )
+                        )
+                        uiToggles.forEach { toggle ->
+                            add(
+                                SettingsCardItem.Toggle(
+                                    item = toggle,
+                                    modifier = groupRowModifier(3)
+                                )
+                            )
+                        }
+                        if (isAdminProfile) {
+                            add(
+                                SettingsCardItem.Value(
+                                    item = SettingValue("Exit Mode", EXIT_MODE_OPTIONS[settings.exitMode.coerceIn(0, 4)]) {
+                                        activeValuePicker = ValuePickerType.EXIT_MODE
+                                    },
+                                    modifier = groupRowModifier(3)
+                                )
+                            )
+                        }
                     },
-                    modifier = Modifier
-                        .focusRequester(groupRequesters[3])
-                        .onFocusChanged { if (it.hasFocus) focusedGroupIndex = 3 }
+                    modifier = Modifier.padding(bottom = sectionSpacing)
                 )
             }
-            item(key = "row_performance_ui", contentType = "value_row") {
-                SettingValueRow(
-                    item = SettingValue("Performance UI", performanceSummary) {
-                        performanceDialog = true
-                    },
-                    modifier = Modifier.onFocusChanged { if (it.hasFocus) focusedGroupIndex = 3 }
-                )
-            }
-            item(key = "row_nav_sound", contentType = "toggle_row") {
-                SettingToggleRow(
-                    item = SettingToggle("Navigation Sound", settings.navigationSound) {
-                        onChange(settings.copy(navigationSound = it))
-                    },
-                    modifier = Modifier.onFocusChanged { if (it.hasFocus) focusedGroupIndex = 3 }
-                )
-            }
-            items(
-                uiToggles,
-                key = { "row_${it.label}" },
-                contentType = { "toggle_row" }
-            ) {
-                SettingToggleRow(
-                    item = it,
-                    modifier = Modifier.onFocusChanged { st -> if (st.hasFocus) focusedGroupIndex = 3 }
-                )
-            }
-            if (isAdminProfile) {
-                item(key = "row_exit_mode", contentType = "value_row") {
-                    SettingValueRow(
-                        item = SettingValue("Exit Mode", EXIT_MODE_OPTIONS[settings.exitMode.coerceIn(0, 4)]) {
-                            activeValuePicker = ValuePickerType.EXIT_MODE
-                        },
-                        modifier = Modifier.onFocusChanged { if (it.hasFocus) focusedGroupIndex = 3 }
-                    )
-                }
-            }
-            item(key = "spacer_ui_perf", contentType = "spacer") { Spacer(Modifier.height(tokens.u * 0.5f)) }
 
             item(key = "header_others", contentType = "header") { SettingsGroupTitle("Others") }
-            item(key = "row_anilist_slideshow", contentType = "toggle_row") {
-                SettingToggleRow(
-                    item = SettingToggle("AniList Slideshow", settings.aniListSlideshow) {
-                        needReload = true
-                        onChange(settings.copy(aniListSlideshow = it))
-                    },
-                    modifier = Modifier
-                        .focusRequester(groupRequesters[4])
-                        .onFocusChanged { if (it.hasFocus) focusedGroupIndex = 4 }
+            item(key = "card_others", contentType = "group_card") {
+                SettingsGroupCard(
+                    items = listOf(
+                        SettingsCardItem.Toggle(
+                            item = SettingToggle("AniList Slideshow", settings.aniListSlideshow) {
+                                needReload = true
+                                onChange(settings.copy(aniListSlideshow = it))
+                            },
+                            modifier = groupRowModifier(4, groupRequesters[4])
+                        ),
+                        SettingsCardItem.Toggle(
+                            item = SettingToggle("HiRes AniList Banner", settings.highResolutionBanners) {
+                                needReload = true
+                                onChange(settings.copy(highResolutionBanners = it))
+                            },
+                            modifier = groupRowModifier(4)
+                        ),
+                        SettingsCardItem.Value(
+                            item = SettingValue("Play Trailer", TRAILER_OPTIONS[settings.trailerMode.coerceIn(0, 2)]) {
+                                activeValuePicker = ValuePickerType.PLAY_TRAILER
+                            },
+                            modifier = groupRowModifier(4)
+                        ),
+                        SettingsCardItem.Toggle(
+                            item = SettingToggle("Chinese Anime", settings.includeChineseAnime) {
+                                needReload = true
+                                onChange(settings.copy(includeChineseAnime = it))
+                            },
+                            modifier = groupRowModifier(4)
+                        ),
+                        SettingsCardItem.Toggle(
+                            item = SettingToggle("Japanese Titles", settings.japaneseTitles) {
+                                onChange(settings.copy(japaneseTitles = it))
+                            },
+                            modifier = groupRowModifier(4)
+                        )
+                    ),
+                    modifier = Modifier.padding(bottom = sectionSpacing)
                 )
             }
-            item(key = "row_hires_banner", contentType = "toggle_row") {
-                SettingToggleRow(
-                    item = SettingToggle("HiRes AniList Banner", settings.highResolutionBanners) {
-                        needReload = true
-                        onChange(settings.copy(highResolutionBanners = it))
-                    },
-                    modifier = Modifier.onFocusChanged { if (it.hasFocus) focusedGroupIndex = 4 }
-                )
-            }
-            item(key = "row_play_trailer", contentType = "value_row") {
-                SettingValueRow(
-                    item = SettingValue("Play Trailer", TRAILER_OPTIONS[settings.trailerMode.coerceIn(0, 2)]) {
-                        activeValuePicker = ValuePickerType.PLAY_TRAILER
-                    },
-                    modifier = Modifier.onFocusChanged { if (it.hasFocus) focusedGroupIndex = 4 }
-                )
-            }
-            item(key = "row_chinese_anime", contentType = "toggle_row") {
-                SettingToggleRow(
-                    item = SettingToggle("Chinese Anime", settings.includeChineseAnime) {
-                        needReload = true
-                        onChange(settings.copy(includeChineseAnime = it))
-                    },
-                    modifier = Modifier.onFocusChanged { if (it.hasFocus) focusedGroupIndex = 4 }
-                )
-            }
-            item(key = "row_japanese_titles", contentType = "toggle_row") {
-                SettingToggleRow(
-                    item = SettingToggle("Japanese Titles", settings.japaneseTitles) {
-                        onChange(settings.copy(japaneseTitles = it))
-                    },
-                    modifier = Modifier.onFocusChanged { if (it.hasFocus) focusedGroupIndex = 4 }
-                )
-            }
-            item(key = "spacer_others", contentType = "spacer") { Spacer(Modifier.height(tokens.u * 0.5f)) }
 
             item(key = "header_networks", contentType = "header") { SettingsGroupTitle("Networks") }
-            item(key = "row_http_client", contentType = "value_row") {
-                SettingValueRow(
-                    item = SettingValue("HTTP Client", HTTP_CLIENT_OPTIONS[settings.httpClient.coerceIn(0, 2)]) {
-                        activeValuePicker = ValuePickerType.HTTP_CLIENT
+            item(key = "card_networks", contentType = "group_card") {
+                SettingsGroupCard(
+                    items = buildList {
+                        add(
+                            SettingsCardItem.SubCluster(
+                                parent = SettingsCardItem.Value(
+                                    item = SettingValue("HTTP Client", HTTP_CLIENT_OPTIONS[settings.httpClient.coerceIn(0, 2)]) {
+                                        activeValuePicker = ValuePickerType.HTTP_CLIENT
+                                    },
+                                    modifier = groupRowModifier(5, groupRequesters[5])
+                                ),
+                                children = listOf(
+                                    SettingsCardItem.Toggle(
+                                        item = SettingToggle(
+                                            label = "Use DoH",
+                                            checked = settings.useDnsOverHttps,
+                                            enabled = settings.httpClient == 0
+                                        ) {
+                                            onChange(settings.copy(useDnsOverHttps = it))
+                                        },
+                                        modifier = groupRowModifier(5)
+                                    )
+                                ),
+                                expanded = settings.httpClient == 0
+                            )
+                        )
+                        if (isAdminProfile) {
+                            add(
+                                SettingsCardItem.Value(
+                                    item = SettingValue("Cache Size", "${settings.cacheSizeMb} MB") {
+                                        activeValuePicker = ValuePickerType.CACHE_SIZE
+                                    },
+                                    modifier = groupRowModifier(5)
+                                )
+                            )
+                        }
+                        add(
+                            SettingsCardItem.SubCluster(
+                                parent = SettingsCardItem.Toggle(
+                                    item = SettingToggle("Progressive Cache", settings.progressiveCache) {
+                                        onChange(settings.copy(progressiveCache = it))
+                                    },
+                                    modifier = groupRowModifier(5)
+                                ),
+                                children = listOf(
+                                    SettingsCardItem.Toggle(
+                                        item = SettingToggle("Auto-Clear Playback Cache", settings.autoClearPlaybackCache) {
+                                            onChange(settings.copy(autoClearPlaybackCache = it))
+                                        },
+                                        modifier = groupRowModifier(5)
+                                    )
+                                ),
+                                expanded = settings.progressiveCache
+                            )
+                        )
+                        if (isAdminProfile) {
+                            add(
+                                SettingsCardItem.Toggle(
+                                    item = SettingToggle("Use Image CDN", settings.useImageCdn) {
+                                        onChange(settings.copy(useImageCdn = it))
+                                    },
+                                    modifier = groupRowModifier(5)
+                                )
+                            )
+                        }
+                        add(
+                            SettingsCardItem.Toggle(
+                                item = SettingToggle("HLS Stream Proxy", settings.hlsProxy) {
+                                    onChange(settings.copy(hlsProxy = it))
+                                },
+                                modifier = groupRowModifier(5)
+                            )
+                        )
+                        add(
+                            SettingsCardItem.SubCluster(
+                                parent = SettingsCardItem.Toggle(
+                                    item = SettingToggle("Debug Logging", debugLogging) { enabled ->
+                                        debugLogRepository.setEnabled(enabled)
+                                        debugLogging = debugLogRepository.isEnabled()
+                                    },
+                                    modifier = groupRowModifier(5)
+                                ),
+                                children = listOf(
+                                    SettingsCardItem.Value(
+                                        item = SettingValue("View Logs", "") { loadDiagnosticLogs() },
+                                        modifier = groupRowModifier(5)
+                                    )
+                                ),
+                                expanded = debugLogging
+                            )
+                        )
                     },
-                    modifier = Modifier
-                        .focusRequester(groupRequesters[5])
-                        .onFocusChanged { if (it.hasFocus) focusedGroupIndex = 5 }
+                    modifier = Modifier.padding(bottom = sectionSpacing)
                 )
             }
-            item(key = "row_use_doh", contentType = "toggle_row") {
-                SettingToggleRow(
-                    item = SettingToggle(
-                        label = "Use DoH",
-                        checked = settings.useDnsOverHttps,
-                        enabled = settings.httpClient == 0
-                    ) {
-                        onChange(settings.copy(useDnsOverHttps = it))
-                    },
-                    modifier = Modifier.onFocusChanged { if (it.hasFocus) focusedGroupIndex = 5 }
-                )
-            }
-            if (isAdminProfile) {
-                item(key = "row_cache_size", contentType = "value_row") {
-                    SettingValueRow(
-                        item = SettingValue("Cache Size", "${settings.cacheSizeMb} MB") {
-                            activeValuePicker = ValuePickerType.CACHE_SIZE
-                        },
-                        modifier = Modifier.onFocusChanged { if (it.hasFocus) focusedGroupIndex = 5 }
-                    )
-                }
-            }
-            item(key = "row_progressive_cache", contentType = "toggle_row") {
-                SettingToggleRow(
-                    item = SettingToggle("Progressive Cache", settings.progressiveCache) {
-                        onChange(settings.copy(progressiveCache = it))
-                    },
-                    modifier = Modifier.onFocusChanged { if (it.hasFocus) focusedGroupIndex = 5 }
-                )
-            }
-            item(key = "row_auto_clear_playback_cache", contentType = "toggle_row") {
-                SettingToggleRow(
-                    item = SettingToggle("Auto-Clear Playback Cache", settings.autoClearPlaybackCache) {
-                        onChange(settings.copy(autoClearPlaybackCache = it))
-                    },
-                    modifier = Modifier.onFocusChanged { if (it.hasFocus) focusedGroupIndex = 5 }
-                )
-            }
-            if (isAdminProfile) {
-                item(key = "row_image_cdn", contentType = "toggle_row") {
-                    SettingToggleRow(
-                        item = SettingToggle("Use Image CDN", settings.useImageCdn) {
-                            onChange(settings.copy(useImageCdn = it))
-                        },
-                        modifier = Modifier.onFocusChanged { if (it.hasFocus) focusedGroupIndex = 5 }
-                    )
-                }
-            }
-            item(key = "row_hls_proxy", contentType = "toggle_row") {
-                SettingToggleRow(
-                    item = SettingToggle("HLS Stream Proxy", settings.hlsProxy) {
-                        onChange(settings.copy(hlsProxy = it))
-                    },
-                    modifier = Modifier.onFocusChanged { if (it.hasFocus) focusedGroupIndex = 5 }
-                )
-            }
-            item(key = "row_debug_logging", contentType = "toggle_row") {
-                SettingToggleRow(
-                    item = SettingToggle("Debug Logging", debugLogging) { enabled ->
-                        debugLogRepository.setEnabled(enabled)
-                        debugLogging = debugLogRepository.isEnabled()
-                    },
-                    modifier = Modifier.onFocusChanged { if (it.hasFocus) focusedGroupIndex = 5 }
-                )
-            }
-            item(key = "row_view_logs", contentType = "value_row") {
-                SettingValueRow(
-                    item = SettingValue("View Logs", "") { loadDiagnosticLogs() },
-                    modifier = Modifier.onFocusChanged { if (it.hasFocus) focusedGroupIndex = 5 }
-                )
-            }
-            item(key = "spacer_networks", contentType = "spacer") { Spacer(Modifier.height(tokens.u * 0.5f)) }
 
-            item(key = "group_integration", contentType = "integration_group") {
-                Box(
-                    modifier = Modifier
-                        .focusRequester(groupRequesters[6])
-                        .focusGroup()
-                        .onFocusChanged { if (it.hasFocus) focusedGroupIndex = 6 }
-                ) {
-                    AccountIntegrationRows(
-                        accountState = accountState,
-                        progressSetting = SettingValue(
-                            "Update watch progress",
-                            PROGRESS_MODE_OPTIONS[settings.listProgressMode.coerceIn(0, 4)]
-                        ) { activeValuePicker = ValuePickerType.WATCH_PROGRESS },
-                        trackingSetting = SettingValue(
-                            "Auto Tracking",
-                            AUTO_TRACKING_OPTIONS[settings.malTrackingDialog.coerceIn(0, 4)]
-                        ) { activeValuePicker = ValuePickerType.AUTO_TRACKING },
-                        onConnect = { provider ->
-                            if (provider == AccountProvider.MAL) {
-                                malLoginTypeDialog = true
-                            } else {
-                                startQrLogin(AccountProvider.ANILIST)
-                            }
-                        },
-                        onLogoutRequest = { logoutConfirmation = it }
-                    )
-                }
+            item(key = "header_integration", contentType = "header") { SettingsGroupTitle("Integration") }
+            item(key = "card_integration", contentType = "group_card") {
+                AccountIntegrationRows(
+                    accountState = accountState,
+                    progressSetting = SettingValue(
+                        "Update watch progress",
+                        PROGRESS_MODE_OPTIONS[settings.listProgressMode.coerceIn(0, 4)]
+                    ) { activeValuePicker = ValuePickerType.WATCH_PROGRESS },
+                    trackingSetting = SettingValue(
+                        "Auto Tracking",
+                        AUTO_TRACKING_OPTIONS[settings.malTrackingDialog.coerceIn(0, 4)]
+                    ) { activeValuePicker = ValuePickerType.AUTO_TRACKING },
+                    onConnect = { provider ->
+                        if (provider == AccountProvider.MAL) {
+                            malLoginTypeDialog = true
+                        } else {
+                            startQrLogin(AccountProvider.ANILIST)
+                        }
+                    },
+                    onLogoutRequest = { logoutConfirmation = it },
+                    firstRowModifier = Modifier.focusRequester(groupRequesters[6]),
+                    rowFocusChanged = { if (it) focusedGroupIndex = 6 },
+                    showTitle = false,
+                    modifier = Modifier.padding(bottom = sectionSpacing)
+                )
             }
-            item(key = "spacer_integration", contentType = "spacer") { Spacer(Modifier.height(tokens.u * 0.5f)) }
 
             item(key = "header_about", contentType = "header") { SettingsGroupTitle("About") }
-            item(key = "row_donation", contentType = "value_row") {
-                SettingValueRow(
-                    item = SettingValue("Donation", "") { aboutUri = "https://ko-fi.com/paregi" },
-                    modifier = Modifier
-                        .focusRequester(groupRequesters[7])
-                        .onFocusChanged { if (it.hasFocus) focusedGroupIndex = 7 }
+            item(key = "card_about", contentType = "group_card") {
+                SettingsGroupCard(
+                    items = buildList {
+                        add(
+                            SettingsCardItem.Value(
+                                item = SettingValue("Donation", "") { aboutUri = "https://ko-fi.com/paregi" },
+                                modifier = groupRowModifier(7, groupRequesters[7])
+                            )
+                        )
+                        add(
+                            SettingsCardItem.Value(
+                                item = SettingValue("Discord Server", "") { aboutUri = "https://discord.gg/M76sBtFpH" },
+                                modifier = groupRowModifier(7)
+                            )
+                        )
+                        if (isAdminProfile) {
+                            add(
+                                SettingsCardItem.Value(
+                                    item = SettingValue(
+                                        label = "Check for Update",
+                                        value = currentVersionName.takeIf { it.isNotBlank() }?.let { "v$it" }.orEmpty(),
+                                        onClick = onCheckForUpdate
+                                    ),
+                                    modifier = groupRowModifier(7)
+                                )
+                            )
+                        }
+                    }
                 )
             }
-            item(key = "row_discord", contentType = "value_row") {
-                SettingValueRow(
-                    item = SettingValue("Discord Server", "") { aboutUri = "https://discord.gg/M76sBtFpH" },
-                    modifier = Modifier.onFocusChanged { if (it.hasFocus) focusedGroupIndex = 7 }
-                )
-            }
-            if (isAdminProfile) {
-                item(key = "row_check_update", contentType = "value_row") {
-                    SettingValueRow(
-                        item = SettingValue(
-                            label = "Check for Update",
-                            value = currentVersionName.takeIf { it.isNotBlank() }?.let { "v$it" }.orEmpty(),
-                            onClick = onCheckForUpdate
-                        ),
-                        modifier = Modifier.onFocusChanged { if (it.hasFocus) focusedGroupIndex = 7 }
-                    )
-                }
-            }
-            item(key = "spacer_about", contentType = "spacer") { Spacer(Modifier.height(tokens.u * 0.5f)) }
         }
     }
 
@@ -1235,58 +1249,55 @@ private fun SettingsPanelHeader(onBack: (() -> Unit)?) {
 
     val backHighlight = when {
         pressed || backFocused -> colors.primary1
-        hovered -> Color(0xFF333333)
-        else -> Color.Transparent
+        hovered -> Color(0xFF2C2C32)
+        else -> SettingsCardBg
     }
+    val titleSize = if (tokens.portrait) tokens.fs22 else tokens.fs20
 
-    Column(modifier = Modifier.fillMaxWidth().background(Color(0xFF2A2A2A))) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(
-                    top = if (tokens.portrait) tokens.sysStatHeight else 0.dp,
-                    start = if (onBack != null) tokens.u * 1f else tokens.u * 2f,
-                    end = tokens.u * 2f
-                )
-                .heightIn(min = tokens.u * 6f),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (onBack != null) {
-                Box(
-                    modifier = Modifier
-                        .padding(end = tokens.u * 1f)
-                        .clip(CircleShape)
-                        .background(backHighlight)
-                        .hoverable(interactionSource = interactionSource)
-                        .onFocusChanged { backFocused = it.hasFocus }
-                        .navigationClickable(onClick = onBack)
-                        .navigationFocusable()
-                        .padding(tokens.u * 1f),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = IconGlyphs.Back,
-                        fontFamily = LocalIconFont.current,
-                        color = Color.White,
-                        fontSize = fsSp(tokens.fs17),
-                        lineHeight = fsSp(tokens.fs17)
-                    )
-                }
-            }
-            Text(
-                text = "Settings",
-                color = Color.White,
-                fontSize = fsSp(tokens.fs17),
-                lineHeight = fsSp(tokens.fs17) * 1.15f,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(SettingsScreenBg)
+            .padding(
+                top = if (tokens.portrait) tokens.sysStatHeight else 0.dp,
+                start = tokens.u * 1.4f,
+                end = tokens.u * 1.4f,
+                bottom = tokens.u * 0.4f
             )
+            .heightIn(min = tokens.u * 6.4f),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (onBack != null) {
+            Box(
+                modifier = Modifier
+                    .padding(end = tokens.u * 1.1f)
+                    .size((tokens.u * 4f).coerceAtLeast(36.dp))
+                    .clip(CircleShape)
+                    .background(backHighlight)
+                    .hoverable(interactionSource = interactionSource)
+                    .onFocusChanged { backFocused = it.hasFocus }
+                    .navigationClickable(onClick = onBack)
+                    .navigationFocusable(),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = IconGlyphs.Back,
+                    fontFamily = LocalIconFont.current,
+                    color = Color.White,
+                    fontSize = fsSp(tokens.fs17),
+                    lineHeight = fsSp(tokens.fs17)
+                )
+            }
         }
-        HorizontalDivider(
-            thickness = (tokens.u * 0.1f).coerceAtLeast(1.dp),
-            color = Color(0xFF111111)
+        Text(
+            text = "Settings",
+            color = Color.White,
+            fontSize = fsSp(titleSize),
+            lineHeight = fsSp(titleSize) * 1.15f,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
