@@ -856,32 +856,65 @@ private fun AniListMetricsAndDetails(
     synonymsValue: String,
     studiosValue: String
 ) {
+    val portrait = LocalAnimeTvTokens.current.portrait
+
     Column(modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth()) {
-            AniListKeyValCell(
-                icon = IconGlyphs.Star,
-                label = "Score",
-                value = "${info.score ?: "-"}\u00A0/\u00A0100",
-                modifier = Modifier.weight(1f)
-            )
-            AniListKeyValCell(
-                icon = IconGlyphs.Celebration,
-                label = "Popularity",
-                value = info.popularity?.toString() ?: "-",
-                modifier = Modifier.weight(1f)
-            )
-            AniListKeyValCell(
-                icon = IconGlyphs.Favorite,
-                label = "Favorites",
-                value = info.favourites?.toString() ?: "-",
-                modifier = Modifier.weight(1f)
-            )
-            AniListKeyValCell(
-                icon = IconGlyphs.TrendingUp,
-                label = "Trend",
-                value = info.trending?.toString() ?: "-",
-                modifier = Modifier.weight(1f)
-            )
+        if (portrait) {
+            Row(Modifier.fillMaxWidth()) {
+                AniListKeyValCell(
+                    icon = IconGlyphs.Star,
+                    label = "Score",
+                    value = "${info.score ?: "-"}\u00A0/\u00A0100",
+                    modifier = Modifier.weight(1f)
+                )
+                AniListKeyValCell(
+                    icon = IconGlyphs.Celebration,
+                    label = "Popularity",
+                    value = info.popularity?.toString() ?: "-",
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Row(Modifier.fillMaxWidth()) {
+                AniListKeyValCell(
+                    icon = IconGlyphs.Favorite,
+                    label = "Favorites",
+                    value = info.favourites?.toString() ?: "-",
+                    modifier = Modifier.weight(1f)
+                )
+                AniListKeyValCell(
+                    icon = IconGlyphs.TrendingUp,
+                    label = "Trend",
+                    value = info.trending?.toString() ?: "-",
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        } else {
+            Row(Modifier.fillMaxWidth()) {
+                AniListKeyValCell(
+                    icon = IconGlyphs.Star,
+                    label = "Score",
+                    value = "${info.score ?: "-"}\u00A0/\u00A0100",
+                    modifier = Modifier.weight(1f)
+                )
+                AniListKeyValCell(
+                    icon = IconGlyphs.Celebration,
+                    label = "Popularity",
+                    value = info.popularity?.toString() ?: "-",
+                    modifier = Modifier.weight(1f)
+                )
+                AniListKeyValCell(
+                    icon = IconGlyphs.Favorite,
+                    label = "Favorites",
+                    value = info.favourites?.toString() ?: "-",
+                    modifier = Modifier.weight(1f)
+                )
+                AniListKeyValCell(
+                    icon = IconGlyphs.TrendingUp,
+                    label = "Trend",
+                    value = info.trending?.toString() ?: "-",
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
         AniListKeyValCell(
             icon = IconGlyphs.ShoppingMode,
@@ -915,6 +948,7 @@ private fun AniListKeyValCell(
 ) {
     val tokens = LocalAnimeTvTokens.current
     val colors = LocalAnimeTvColors.current
+    val padUnit = if (tokens.portrait) tokens.u else tokens.vw
 
     Column(modifier = modifier) {
         HorizontalDivider(
@@ -922,7 +956,7 @@ private fun AniListKeyValCell(
             color = Color(0xFF222222)
         )
         Column(
-            modifier = Modifier.padding(top = tokens.vw * 0.5f, bottom = tokens.vw * 0.5f, start = tokens.vw * 0.5f)
+            modifier = Modifier.padding(top = padUnit * 0.5f, bottom = padUnit * 0.5f, start = padUnit * 0.5f)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -930,7 +964,7 @@ private fun AniListKeyValCell(
                     fontFamily = LocalIconFont.current,
                     color = Color(0xFF999999),
                     fontSize = fsSp(tokens.fs12),
-                    modifier = Modifier.padding(end = tokens.vw * 0.6f)
+                    modifier = Modifier.padding(end = padUnit * 0.6f)
                 )
                 Text(
                     text = label,
@@ -946,8 +980,8 @@ private fun AniListKeyValCell(
                 fontSize = fsSp(tokens.fs13),
                 lineHeight = fsSp(tokens.fs13) * 1.25f,
                 modifier = Modifier.padding(
-                    horizontal = tokens.vw * 1f,
-                    vertical = tokens.vw * 0.1f
+                    horizontal = padUnit * 1f,
+                    vertical = padUnit * 0.1f
                 )
             )
         }

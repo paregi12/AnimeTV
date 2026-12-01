@@ -102,8 +102,21 @@ private class HighRateVoter(private val root: View) {
         pixel.activeTokens.add(token)
         if (pixel.votingActive) return
         pixel.votingActive = true
+        val display = root.display
+        val currentMode = display?.mode
+        val matchingMaxRate = if (currentMode != null) {
+            display.supportedModes
+                .asSequence()
+                .filter {
+                    it.physicalWidth == currentMode.physicalWidth &&
+                        it.physicalHeight == currentMode.physicalHeight
+                }
+                .maxOfOrNull { it.refreshRate }
+        } else {
+            null
+        }
         pixel.requestedFrameRate =
-            root.display?.supportedModes?.maxOfOrNull { it.refreshRate }?.takeIf { it > 0f }
+            matchingMaxRate?.takeIf { it > 0f }
                 ?: View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
         pixel.invalidate()
     }

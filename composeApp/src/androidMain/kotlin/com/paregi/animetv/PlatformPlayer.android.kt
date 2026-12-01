@@ -107,7 +107,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.floor
@@ -431,25 +430,25 @@ actual fun PlatformPlayer(
         onDispose { brightnessController.reset() }
     }
 
-    var positionMs by remember(url, headers) { mutableLongStateOf(startPositionMs) }
-    var durationMs by remember(url, headers) { mutableLongStateOf(0L) }
-    var bufferedPositionMs by remember(url, headers) { mutableLongStateOf(0L) }
-    var playing by remember(url, headers) { mutableStateOf(true) }
-    var isBuffering by remember(url, headers) { mutableStateOf(true) }
-    var ended by remember(url, headers) { mutableStateOf(false) }
-    var firstFrameRendered by remember(url, headers) { mutableStateOf(false) }
-    var playbackErrorMessage by remember(url, headers) { mutableStateOf<String?>(null) }
-    var statusText by remember(url, headers) { mutableStateOf<String?>("LOADING SERVER") }
-    var detectedVideoHeight by remember(url, headers) { mutableIntStateOf(0) }
-    var availableVideoHeights by remember(url, headers) { mutableStateOf<List<Int>>(emptyList()) }
-    var currentTracks by remember(url, headers) { mutableStateOf(Tracks.EMPTY) }
-    var activeCues by remember(url, headers) { mutableStateOf<List<Cue>>(emptyList()) }
-    var retryCount by remember(url, headers) { mutableIntStateOf(0) }
+    var positionMs by remember(selectedEpisodeId, url, headers) { mutableLongStateOf(startPositionMs) }
+    var durationMs by remember(selectedEpisodeId, url, headers) { mutableLongStateOf(0L) }
+    var bufferedPositionMs by remember(selectedEpisodeId, url, headers) { mutableLongStateOf(0L) }
+    var playing by remember(selectedEpisodeId, url, headers) { mutableStateOf(true) }
+    var isBuffering by remember(selectedEpisodeId, url, headers) { mutableStateOf(true) }
+    var ended by remember(selectedEpisodeId, url, headers) { mutableStateOf(false) }
+    var firstFrameRendered by remember(selectedEpisodeId, url, headers) { mutableStateOf(false) }
+    var playbackErrorMessage by remember(selectedEpisodeId, url, headers) { mutableStateOf<String?>(null) }
+    var statusText by remember(selectedEpisodeId, url, headers) { mutableStateOf<String?>("LOADING SERVER") }
+    var detectedVideoHeight by remember(selectedEpisodeId, url, headers) { mutableIntStateOf(0) }
+    var availableVideoHeights by remember(selectedEpisodeId, url, headers) { mutableStateOf<List<Int>>(emptyList()) }
+    var currentTracks by remember(selectedEpisodeId, url, headers) { mutableStateOf(Tracks.EMPTY) }
+    var activeCues by remember(selectedEpisodeId, url, headers) { mutableStateOf<List<Cue>>(emptyList()) }
+    var retryCount by remember(selectedEpisodeId, url, headers) { mutableIntStateOf(0) }
 
-    var osdState by remember(url, headers) { mutableStateOf<PlayerOsdHudState?>(null) }
-    var osdNonce by remember(url, headers) { mutableIntStateOf(0) }
-    var seekIndicatorSide by remember(url, headers) { mutableStateOf<Int?>(null) }
-    var seekDebounceJob by remember(url, headers) { mutableStateOf<Job?>(null) }
+    var osdState by remember(selectedEpisodeId, url, headers) { mutableStateOf<PlayerOsdHudState?>(null) }
+    var osdNonce by remember(selectedEpisodeId, url, headers) { mutableIntStateOf(0) }
+    var seekIndicatorSide by remember(selectedEpisodeId, url, headers) { mutableStateOf<Int?>(null) }
+    var seekDebounceJob by remember(selectedEpisodeId, url, headers) { mutableStateOf<Job?>(null) }
 
     val latestShowToast = rememberUpdatedState(showToast)
     val latestOnDetectedVideoHeightsChanged = rememberUpdatedState(onDetectedVideoHeightsChanged)
@@ -468,10 +467,10 @@ actual fun PlatformPlayer(
         osdNonce += 1
     }
 
-    val httpFactory = remember(context, url, headers, videoBuffer, progressiveCache, cacheSizeMb, isLowRam) {
+    val httpFactory = remember(context, selectedEpisodeId, url, headers, videoBuffer, progressiveCache, cacheSizeMb, isLowRam) {
         DefaultHttpDataSource.Factory()
     }
-    val player = remember(context, url, headers, videoBuffer, progressiveCache, cacheSizeMb, isLowRam) {
+    val player = remember(context, selectedEpisodeId, url, headers, videoBuffer, progressiveCache, cacheSizeMb, isLowRam) {
         val upstreamFactory: DataSource.Factory = DefaultDataSource.Factory(appContext, httpFactory)
         val dataSourceFactory: DataSource.Factory = if (progressiveCache) {
             LazyCacheDataSourceFactory(appContext, cacheSizeMb, upstreamFactory)
@@ -721,8 +720,7 @@ actual fun PlatformPlayer(
     LaunchedEffect(player, url, headers, subtitles) {
         val subtitleUrls = subtitles.map { it.url }
         if (appliedUrl != url || appliedHeaders != headers) {
-            val previousAppliedUrl = appliedUrl
-            val targetPos = if (previousAppliedUrl == null) positionMs.coerceAtLeast(0L) else startPositionMs.coerceAtLeast(0L)
+            val targetPos = positionMs.coerceAtLeast(0L)
             durationMs = 0L
             bufferedPositionMs = 0L
             playing = true
@@ -741,12 +739,6 @@ actual fun PlatformPlayer(
             seekDebounceJob = null
             retryCount = 0
 
-            if (previousAppliedUrl != null && progressiveCache && latestAutoClearPlaybackCache.value) {
-                player.stop()
-                withContext(Dispatchers.IO) {
-                    PlaybackCache.clear(appContext)
-                }
-            }
             httpFactory.setDefaultRequestProperties(headers)
             player.setMediaItem(buildPlaybackMediaItem(url, subtitles), targetPos)
             player.playWhenReady = true
@@ -841,9 +833,9 @@ actual fun PlatformPlayer(
         }
     }
 
+    var endedReported by remember(player, selectedEpisodeId) { mutableStateOf(false) }
     LaunchedEffect(player, url, skipRanges, autoSkipIntro, skipFiller) {
         var lastReport = 0L
-        var endedReported = false
         var lastSessionState = -1
         var lastSessionSpeed = -1f
         var lastSessionNavMask = -1
@@ -1123,7 +1115,7 @@ actual fun PlatformPlayer(
             val screenHeightDp = tokens.screenHeight.value
             val showNativeSubtitles = !useComposeCueOverlay
             Box(Modifier.fillMaxSize()) {
-                key(url, headers) {
+                key(selectedEpisodeId, url, headers) {
                     val appliedState = remember { PlayerViewAppliedState() }
                     AndroidView(
                         factory = { ctx ->

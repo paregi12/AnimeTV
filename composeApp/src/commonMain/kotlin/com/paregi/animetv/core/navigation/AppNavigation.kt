@@ -21,6 +21,7 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -367,7 +368,7 @@ private fun PortraitNavCapsule(
     val shadowElevation = if (transparentTabs) tokens.vh * 0.6f else tokens.vh * 0.08f
     val capsuleBg = if (transparentTabs) FloatingPillBg else Color(0xFF222222)
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .padding(bottom = tokens.sysNavHeight + tokens.vh * 2f)
@@ -376,6 +377,10 @@ private fun PortraitNavCapsule(
             },
         contentAlignment = Alignment.BottomCenter
     ) {
+        val navVh = minOf(
+            tokens.vh,
+            ((maxWidth - 16.dp).coerceAtLeast(160.dp)) / (if (transparentTabs) 38.2f else 35.5f)
+        )
         Row(
             modifier = Modifier
                 .then(
@@ -389,51 +394,52 @@ private fun PortraitNavCapsule(
                     if (transparentTabs) {
                         Modifier
                             .border(1.dp, FloatingPillHairline, CircleShape)
-                            .padding(horizontal = tokens.vh * 1.0f, vertical = tokens.vh * 0.65f)
+                            .padding(horizontal = navVh * 1.0f, vertical = navVh * 0.65f)
                     } else {
                         Modifier.padding(
-                            start = tokens.vh * 0.3f,
-                            top = tokens.vh * 0.9f,
-                            end = tokens.vh * 0.7f,
-                            bottom = tokens.vh * 0.6f
+                            start = navVh * 0.3f,
+                            top = navVh * 0.9f,
+                            end = navVh * 0.7f,
+                            bottom = navVh * 0.6f
                         )
                     }
                 ),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            val slotHeight = tokens.vh * 4.6f
-            val originalIconSize = tokens.vh * 5f
+            val slotHeight = navVh * 4.6f
+            val originalIconSize = navVh * 5f
             PortraitNavIcon(
                 icon = IconGlyphs.Menu,
                 active = false,
                 transparentTabs = transparentTabs,
                 width = if (transparentTabs) slotHeight else originalIconSize,
                 height = if (transparentTabs) slotHeight else originalIconSize,
+                unitVh = navVh,
                 pressHighlight = transparentTabs,
                 onClick = onOpenSidebar
             )
 
             if (transparentTabs) {
-                Spacer(Modifier.width(tokens.vh * 0.85f))
+                Spacer(Modifier.width(navVh * 0.85f))
                 Box(
                     modifier = Modifier
                         .width(1.dp)
-                        .height(tokens.vh * 2.4f)
+                        .height(navVh * 2.4f)
                         .background(FloatingPillHairline)
                 )
-                Spacer(Modifier.width(tokens.vh * 0.85f))
+                Spacer(Modifier.width(navVh * 0.85f))
 
                 TransparentPortraitTabStrip(
                     tabs = tabs,
                     selected = selected,
-                    slotWidth = tokens.vh * 5.9f,
+                    slotWidth = navVh * 5.9f,
                     slotHeight = slotHeight,
                     animEnabled = animEnabled,
                     onSelect = onSelect,
                     onTabClick = handleTabClick
                 )
             } else {
-                Spacer(Modifier.width(tokens.vh * 1.5f))
+                Spacer(Modifier.width(navVh * 1.5f))
 
                 tabs.forEach { tab ->
                     val selectable = tab == Section.Home || tab == Section.MyList || tab == Section.Schedule
@@ -443,6 +449,7 @@ private fun PortraitNavCapsule(
                         transparentTabs = false,
                         width = originalIconSize,
                         height = originalIconSize,
+                        unitVh = navVh,
                         onClick = { handleTabClick(tab) }
                     )
                 }
@@ -591,6 +598,7 @@ private fun PortraitNavIcon(
     transparentTabs: Boolean,
     width: Dp,
     height: Dp,
+    unitVh: Dp = LocalAnimeTvTokens.current.vh,
     pressHighlight: Boolean = false,
     onClick: () -> Unit
 ) {
@@ -621,16 +629,16 @@ private fun PortraitNavIcon(
     val clipShape = if (transparentTabs) {
         CircleShape
     } else {
-        remember(tokens.vh) { RoundedCornerShape(tokens.vh * 4f) }
+        remember(unitVh) { RoundedCornerShape(unitVh * 4f) }
     }
     val baseModifier = if (transparentTabs) {
         Modifier.size(width = width, height = height)
     } else {
         Modifier
-            .padding(start = tokens.vh * 0.5f)
+            .padding(start = unitVh * 0.5f)
             .drawHeaderUnderline(
-                lineThickness = tokens.vh * 0.25f,
-                topOffset = tokens.vh * 0.25f
+                lineThickness = unitVh * 0.25f,
+                topOffset = unitVh * 0.25f
             ) { if (active) 1f else 0f }
             .size(width = width, height = height)
     }

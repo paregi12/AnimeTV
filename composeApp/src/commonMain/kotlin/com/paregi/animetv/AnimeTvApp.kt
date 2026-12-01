@@ -1770,7 +1770,7 @@ fun AnimeTvApp(
                                 val onLoadMoreHomeSectionRemembered = remember {
                                     { sectionId: String -> currentLoadMoreHomeSection(sectionId) }
                                 }
-                                val sectionSaveableStateHolder = key(activeProfile?.prefix) {
+                                val sectionSaveableStateHolder = key(activeProfile?.prefix, profileActivation) {
                                     rememberSaveableStateHolder()
                                 }
                                 val activeEpisode = selectedEpisode
