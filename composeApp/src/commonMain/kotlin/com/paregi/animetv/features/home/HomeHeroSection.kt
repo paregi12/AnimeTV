@@ -345,7 +345,8 @@ internal fun HomeHeroSection(
             .focusRequester(heroFocusRequester)
             .navigationFocusable()
     ) {
-        val heroWidthPx = with(density) { maxWidth.toPx().coerceAtLeast(1f) }
+        val heroWidth = maxWidth
+        val heroWidthPx = with(density) { heroWidth.toPx().coerceAtLeast(1f) }
         val heroHeightPx = with(density) { heroHeight.toPx().coerceAtLeast(1f) }
         val scrollOffsetPx by remember(listState, heroHeightPx) {
             derivedStateOf {
@@ -401,8 +402,8 @@ internal fun HomeHeroSection(
                     val layerAnime = items[layer.itemIndex]
                     val rawUrl = layerAnime.bannerUrl ?: layerAnime.posterUrl
                     val resolvedUrl = remember(rawUrl, imageCdn) { imageCdnUrl(rawUrl, imageCdn) }
-                    val heroImageRequest = remember(resolvedUrl, maxWidth, heroHeight, portrait, isLowRam, platformContext) {
-                        val rawW = with(density) { maxWidth.roundToPx().coerceAtLeast(1) }
+                    val heroImageRequest = remember(resolvedUrl, heroWidth, heroHeight, portrait, isLowRam, platformContext) {
+                        val rawW = with(density) { heroWidth.roundToPx().coerceAtLeast(1) }
                         val rawH = with(density) { heroHeight.roundToPx().coerceAtLeast(1) }
                         val capW = if (portrait) (if (isLowRam) 720 else 1080) else (if (isLowRam) 1280 else 1920)
                         val capH = if (portrait) (if (isLowRam) 1280 else 1920) else (if (isLowRam) 720 else 1080)
