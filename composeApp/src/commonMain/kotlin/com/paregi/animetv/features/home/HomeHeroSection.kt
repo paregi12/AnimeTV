@@ -503,9 +503,9 @@ internal fun HomeHeroSection(
                 Box(modifier = Modifier.fillMaxSize().background(leftFadeBrush))
             }
             val bottomFadeHeight = if (portrait) {
-                (heroHeight * 0.48f).coerceIn(160.dp, 240.dp)
+                (heroHeight * 0.48f).coerceAtMost(240.dp)
             } else {
-                (heroHeight * 0.46f).coerceIn(140.dp, 210.dp)
+                (heroHeight * 0.46f).coerceAtMost(210.dp)
             }
             Box(
                 modifier = Modifier
@@ -527,8 +527,8 @@ internal fun HomeHeroSection(
                 .padding(
                     start = if (portrait) 24.dp else tokens.vw * 5f,
                     end = if (portrait) 24.dp else tokens.vw * 5f,
-                    top = if (portrait) 16.dp else 18.dp,
-                    bottom = if (portrait) 16.dp else 22.dp
+                    top = if (portrait) 12.dp else 14.dp,
+                    bottom = if (portrait) 12.dp else 14.dp
                 ),
             horizontalAlignment = if (portrait) Alignment.CenterHorizontally else Alignment.Start
         ) {
@@ -559,7 +559,7 @@ internal fun HomeHeroSection(
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             HeroWatchNowButton(
                 active = heroActive || btnPressed,
                 onPressChanged = { btnPressed = it },
@@ -570,7 +570,7 @@ internal fun HomeHeroSection(
             )
 
             if (items.size > 1) {
-                Spacer(modifier = Modifier.height(if (portrait) 12.dp else 14.dp))
+                Spacer(modifier = Modifier.height(10.dp))
                 HeroPagerDots(
                     itemCount = items.size,
                     visiblePages = visiblePages,
@@ -620,7 +620,7 @@ private fun HeroContentBlock(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.fillMaxWidth()
         )
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(8.dp))
         HomeHeroMetaRows(
             anime = anime,
             portrait = portrait,

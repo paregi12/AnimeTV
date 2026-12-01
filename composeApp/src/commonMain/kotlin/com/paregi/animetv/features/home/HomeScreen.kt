@@ -214,9 +214,9 @@ internal fun HomeScreen(
     val horizontalInset = if (portrait) tokens.vh * 2f else tokens.vw * 5f
     val shelfSpacing = tokens.u * 1f
     val heroHeight = when {
-        portrait -> (tokens.screenHeight * 0.64f).coerceIn(360.dp, 640.dp)
-        effectiveLargeUi -> (tokens.screenWidth * 0.48f).coerceIn(340.dp, 520.dp)
-        else -> (tokens.screenWidth * 0.42f).coerceIn(320.dp, 440.dp)
+        portrait -> (tokens.vh * 50f).coerceAtLeast(280.dp)
+        effectiveLargeUi -> (tokens.vw * 40f).coerceAtLeast(300.dp)
+        else -> (tokens.vw * 33f).coerceAtLeast(240.dp)
     }
 
     // Pull-to-refresh state for portrait / touch screens (#home_pull_refresh).
