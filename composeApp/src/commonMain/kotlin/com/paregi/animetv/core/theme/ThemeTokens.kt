@@ -271,6 +271,19 @@ internal object IconGlyphs {
     const val ExpandMore = "\uE5CF"
     const val ChevronRight = "\uE5CC"
     const val Close = "\uE5CD"
+    const val BookmarkAdd = "\uE598"
+    const val Interests = "\uE7C8"
+    const val CalendarClock = "\uF540"
+    const val EventAvailable = "\uE614"
+    const val MenuBook = "\uEA19"
+    const val CaptivePortal = "\uF728"
+    const val Routine = "\uE20C"
+    const val Celebration = "\uEA65"
+    const val Favorite = "\uE87D"
+    const val TrendingUp = "\uE8E5"
+    const val ShoppingMode = "\uEFB7"
+    const val Package = "\uE48F"
+    const val SourceEnvironment = "\uE527"
 }
 
 internal fun colorSchemeForTheme(theme: String, loginScreen: Boolean = false): ColorScheme {

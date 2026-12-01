@@ -20,6 +20,7 @@ private val SYNOPSIS_LT_REGEX = Regex("(?i)&lt;")
 private val SYNOPSIS_GT_REGEX = Regex("(?i)&gt;")
 private val SYNOPSIS_SPACES_REGEX = Regex("[ \\t]+")
 private val SYNOPSIS_NEWLINES_REGEX = Regex("\\n{2,}")
+private val SYNOPSIS_PARAGRAPH_NEWLINES_REGEX = Regex("\\n{3,}")
 private val DIGITS_REGEX = Regex("\\d+")
 private val UPCOMING_MONTH_NAMES = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
@@ -48,7 +49,7 @@ private fun encodeURIComponent(value: String): String = buildString {
 internal fun displayAnimeTitle(anime: Anime, japaneseTitles: Boolean): String =
     if (japaneseTitles) anime.originalTitle?.takeIf { it.isNotBlank() } ?: anime.title else anime.title
 
-internal fun displayAnimeSynopsis(synopsis: String): String = synopsis
+internal fun displayAnimeSynopsis(synopsis: String, preserveParagraphs: Boolean = false): String = synopsis
     .replace(SYNOPSIS_BREAK_REGEX, "\n")
     .replace(SYNOPSIS_TAG_REGEX, "")
     .replace(SYNOPSIS_NBSP_REGEX, " ")
@@ -58,7 +59,10 @@ internal fun displayAnimeSynopsis(synopsis: String): String = synopsis
     .replace(SYNOPSIS_LT_REGEX, "<")
     .replace(SYNOPSIS_GT_REGEX, ">")
     .replace(SYNOPSIS_SPACES_REGEX, " ")
-    .replace(SYNOPSIS_NEWLINES_REGEX, "\n")
+    .replace(
+        if (preserveParagraphs) SYNOPSIS_PARAGRAPH_NEWLINES_REGEX else SYNOPSIS_NEWLINES_REGEX,
+        if (preserveParagraphs) "\n\n" else "\n"
+    )
     .trim()
 
 internal enum class CardBadgeMode {

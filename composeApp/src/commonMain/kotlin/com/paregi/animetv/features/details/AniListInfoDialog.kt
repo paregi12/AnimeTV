@@ -30,6 +30,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -58,7 +59,6 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -66,6 +66,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import com.paregi.animetv.PlatformTrailer
@@ -133,390 +134,263 @@ internal fun AniListInfoDialog(
 
     val titleShadow = if (!textShadowDisabled) Shadow(Color.Black, Offset(0f, 1.5f), 3f) else null
 
-    Column(
-        modifier = modifier
-            .focusProperties { onExit = { cancelFocusChange() } }
-            .focusGroup()
-    ) {
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .background(Color(0x66080808))
+    CompositionLocalProvider(LocalTextStyle provides LocalTextStyle.current.copy(letterSpacing = 0.sp)) {
+        Column(
+            modifier = modifier
+                .focusProperties { onExit = { cancelFocusChange() } }
+                .focusGroup()
         ) {
-            when {
-                loading -> Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(initialFocusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
-                        .focusable(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.8f)
-                    ) {
-                        AnimeTvSpinner(
-                            size = tokens.u * 2f,
-                            strokeWidth = tokens.u * 0.25f,
-                            color = Color.White
-                        )
-                        Text("Loading Data...", color = Color.White, fontSize = fsSp(tokens.fs14))
-                    }
-                }
-                info == null -> Column(
-                    modifier = Modifier.align(Alignment.Center).padding(tokens.u * 2f),
-                    verticalArrangement = Arrangement.spacedBy(tokens.u * 1f),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    var retryFocused by remember { mutableStateOf(false) }
-                    val retryInteraction = remember { MutableInteractionSource() }
-                    val retryHovered by retryInteraction.collectIsHoveredAsState()
-                    val retryShape = RoundedCornerShape(tokens.u * 0.5f)
-                    val retryBg = when {
-                        retryFocused -> colors.primary1
-                        retryHovered -> colors.primary3
-                        else -> Color(0xFF333333)
-                    }
-                    Text(
-                        text = error ?: if (loaded) "Matching AniList Not Found." else "AniList details are unavailable.",
-                        color = if (error != null) Color(0xFFFF7A8A) else TextSecondary,
-                        fontSize = fsSp(tokens.fs14),
-                        textAlign = TextAlign.Center
-                    )
-                    Text(
-                        text = "Retry",
-                        color = Color.White,
-                        fontSize = fsSp(tokens.fs13),
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .background(Color(0x66080808))
+            ) {
+                when {
+                    loading -> Box(
                         modifier = Modifier
-                            .clip(retryShape)
-                            .background(retryBg)
-                            .then(
-                                if (retryFocused) {
-                                    Modifier.border((tokens.u * 0.15f).coerceAtLeast(1.dp), Color.White, retryShape)
-                                } else Modifier
-                            )
-                            .hoverable(retryInteraction)
-                            .onFocusChanged { retryFocused = it.hasFocus }
-                            .navigationClickable(onClick = onRetry)
+                            .fillMaxSize()
                             .then(initialFocusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
-                            .navigationFocusable()
-                            .padding(horizontal = tokens.u * 1.4f, vertical = tokens.u * 0.5f)
-                    )
-                }
-                else -> {
-                    val primaryTitle = remember(info, japaneseTitles) {
-                        if (japaneseTitles) {
-                            info.titleRomaji ?: info.titleEnglish ?: info.titleNative.orEmpty()
-                        } else {
-                            info.titleEnglish ?: info.titleRomaji ?: info.titleNative.orEmpty()
-                        }
-                    }
-                    val otherTitle = remember(info, japaneseTitles) {
-                        if (japaneseTitles) {
-                            info.titleEnglish ?: info.titleRomaji
-                        } else {
-                            info.titleRomaji ?: info.titleEnglish
-                        }
-                    }
-                    val bannerUrl = remember(info.bannerUrl, info.trailerId) {
-                        info.bannerUrl?.takeIf { it.isNotBlank() }
-                            ?: info.trailerId?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
-                    }
-                    val aniListStatusText = remember(tracking.aniList.status) {
-                        tracking.aniList.status
-                            ?.replace('_', ' ')
-                            ?.lowercase()
-                            ?.replaceFirstChar { it.uppercase() }
-                            ?: "Not on your list"
-                    }
-                    val formattedSource = remember(info.source) {
-                        info.source
-                            ?.replace('_', ' ')
-                            ?.lowercase()
-                            ?.replaceFirstChar { it.uppercase() }
-                            ?: "-"
-                    }
-                    val formattedSeason = remember(info.season) {
-                        info.season
-                            ?.lowercase()
-                            ?.replaceFirstChar { it.uppercase() }
-                            ?: "-"
-                    }
-                    val genresValue = remember(info.genres) {
-                        info.genres.takeIf { it.isNotEmpty() }?.joinToString("\n") ?: "-"
-                    }
-                    val synonymsValue = remember(info.synonyms) {
-                        info.synonyms.takeIf { it.isNotEmpty() }?.joinToString("\n") ?: "-"
-                    }
-                    val studiosValue = remember(info.studios) {
-                        info.studios.takeIf { it.isNotEmpty() }?.joinToString("\n") ?: "-"
-                    }
-                    val displayDescription = remember(info.description) {
-                        info.description?.takeIf { it.isNotBlank() }?.let(::displayAnimeSynopsis)
-                    }
-
-                    if (portrait) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .verticalScroll(scrollState)
+                            .focusable(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.8f)
                         ) {
-                            val activeTrailerId = selectedTrailerId
-                            if (activeTrailerId != null) {
-                                key(activeTrailerId) {
-                                    PlatformTrailer(
-                                        youtubeId = activeTrailerId,
-                                        muted = false,
-                                        controller = trailerController,
-                                        hideUntilPlaying = false,
-                                        onPlaybackState = { state -> trailerState = state },
+                            AnimeTvSpinner(
+                                size = tokens.u * 2f,
+                                strokeWidth = tokens.u * 0.25f,
+                                color = Color.White
+                            )
+                            Text("Loading Data...", color = Color.White, fontSize = fsSp(tokens.fs14))
+                        }
+                    }
+                    info == null -> Column(
+                        modifier = Modifier.align(Alignment.Center).padding(tokens.u * 2f),
+                        verticalArrangement = Arrangement.spacedBy(tokens.u * 1f),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        var retryFocused by remember { mutableStateOf(false) }
+                        val retryInteraction = remember { MutableInteractionSource() }
+                        val retryHovered by retryInteraction.collectIsHoveredAsState()
+                        val retryShape = RoundedCornerShape(tokens.u * 0.5f)
+                        val retryBg = when {
+                            retryFocused -> colors.primary1
+                            retryHovered -> colors.primary3
+                            else -> Color(0xFF333333)
+                        }
+                        Text(
+                            text = error ?: if (loaded) "Matching AniList Not Found." else "AniList details are unavailable.",
+                            color = if (error != null) Color(0xFFFF7A8A) else TextSecondary,
+                            fontSize = fsSp(tokens.fs14),
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = "Retry",
+                            color = Color.White,
+                            fontSize = fsSp(tokens.fs13),
+                            modifier = Modifier
+                                .clip(retryShape)
+                                .background(retryBg)
+                                .then(
+                                    if (retryFocused) {
+                                        Modifier.border((tokens.u * 0.15f).coerceAtLeast(1.dp), Color.White, retryShape)
+                                    } else Modifier
+                                )
+                                .hoverable(retryInteraction)
+                                .onFocusChanged { retryFocused = it.hasFocus }
+                                .navigationClickable(onClick = onRetry)
+                                .then(initialFocusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
+                                .navigationFocusable()
+                                .padding(horizontal = tokens.u * 1.4f, vertical = tokens.u * 0.5f)
+                        )
+                    }
+                    else -> {
+                        val primaryTitle = remember(info, japaneseTitles) {
+                            if (japaneseTitles) {
+                                info.titleRomaji ?: info.titleEnglish ?: info.titleNative.orEmpty()
+                            } else {
+                                info.titleEnglish ?: info.titleRomaji ?: info.titleNative.orEmpty()
+                            }
+                        }
+                        val otherTitle = remember(info, japaneseTitles) {
+                            if (japaneseTitles) {
+                                info.titleEnglish ?: info.titleRomaji
+                            } else {
+                                info.titleRomaji ?: info.titleEnglish
+                            }
+                        }
+                        val bannerUrl = remember(info.bannerUrl, info.trailerId) {
+                            info.bannerUrl?.takeIf { it.isNotBlank() }
+                                ?: info.trailerId?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
+                        }
+                        val aniListStatusText = remember(tracking.aniList.status) {
+                            tracking.aniList.status
+                                ?.replace('_', ' ')
+                                ?.lowercase()
+                                ?.replaceFirstChar { it.uppercase() }
+                                ?: "Not on your list"
+                        }
+                        val formattedSource = remember(info.source) {
+                            info.source?.replace('_', ' ')?.takeIf { it.isNotBlank() } ?: "-"
+                        }
+                        val formattedSeason = remember(info.season) {
+                            info.season?.takeIf { it.isNotBlank() } ?: "-"
+                        }
+                        val genresValue = remember(info.genres) {
+                            info.genres.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: "-"
+                        }
+                        val synonymsValue = remember(info.synonyms) {
+                            info.synonyms.takeIf { it.isNotEmpty() }?.joinToString("\n") ?: "-"
+                        }
+                        val studiosValue = remember(info.studios) {
+                            info.studios.takeIf { it.isNotEmpty() }?.joinToString("\n") ?: "-"
+                        }
+                        val displayDescription = remember(info.description) {
+                            info.description?.takeIf { it.isNotBlank() }?.let { displayAnimeSynopsis(it, preserveParagraphs = true) }
+                        }
+
+                        if (portrait) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(scrollState)
+                            ) {
+                                val activeTrailerId = selectedTrailerId
+                                if (activeTrailerId != null) {
+                                    key(activeTrailerId) {
+                                        PlatformTrailer(
+                                            youtubeId = activeTrailerId,
+                                            muted = false,
+                                            controller = trailerController,
+                                            hideUntilPlaying = false,
+                                            onPlaybackState = { state -> trailerState = state },
+                                            modifier = Modifier
+                                                .align(Alignment.TopCenter)
+                                                .zIndex(20f)
+                                                .fillMaxWidth()
+                                                .height(tokens.vh * 26.8f)
+                                        )
+                                    }
+                                } else if (bannerUrl != null) {
+                                    AsyncImage(
+                                        model = imageCdnUrl(bannerUrl, LocalImageCdn.current),
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
                                         modifier = Modifier
                                             .align(Alignment.TopCenter)
-                                            .zIndex(20f)
                                             .fillMaxWidth()
                                             .height(tokens.vh * 26.8f)
+                                            .background(Color.Black)
+                                            .alpha(0.35f)
                                     )
                                 }
-                            } else if (bannerUrl != null) {
-                                AsyncImage(
-                                    model = imageCdnUrl(bannerUrl, LocalImageCdn.current),
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
+                                HorizontalDivider(
+                                    thickness = 1.dp,
+                                    color = Color.Black,
                                     modifier = Modifier
                                         .align(Alignment.TopCenter)
+                                        .zIndex(21f)
+                                        .padding(top = tokens.vh * 26.8f)
+                                )
+
+                                Column(
+                                    modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(tokens.vh * 26.8f)
-                                        .background(Color.Black)
-                                        .alpha(0.35f)
-                                )
-                            }
-                            HorizontalDivider(
-                                thickness = 1.dp,
-                                color = Color.Black,
-                                modifier = Modifier
-                                    .align(Alignment.TopCenter)
-                                    .zIndex(21f)
-                                    .padding(top = tokens.vh * 26.8f)
-                            )
-
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(tokens.vh * 1.5f)
-                            ) {
-                                Box(modifier = Modifier.fillMaxWidth()) {
-                                    AsyncImage(
-                                        model = imageCdnUrl(info.coverUrl, LocalImageCdn.current),
-                                        contentDescription = primaryTitle,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .width(tokens.vh * 16f)
-                                            .height(tokens.vh * 22f)
-                                            .clip(RoundedCornerShape(tokens.vh * 0.8f))
-                                            .border(tokens.vw * 0.2f, Color.White, RoundedCornerShape(tokens.vh * 0.8f))
-                                            .background(Color.Black)
-                                    )
-                                    Text(
-                                        text = primaryTitle,
-                                        color = Color.White,
-                                        fontSize = fsSp(tokens.fs22),
-                                        fontWeight = FontWeight.Bold,
-                                        lineHeight = fsSp(tokens.fs22) * 1.15f,
-                                        style = TextStyle(shadow = titleShadow),
-                                        maxLines = 4,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(start = tokens.vh * 17.5f, top = tokens.vh * 1.5f)
-                                    )
-                                }
-
-                                Spacer(Modifier.height(tokens.vh * 3f))
-
-                                AniListKeyValCell(
-                                    icon = IconGlyphs.Tune,
-                                    label = "Genres",
-                                    value = genresValue,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                Row(Modifier.fillMaxWidth()) {
-                                    AniListKeyValCell(
-                                        icon = IconGlyphs.EventUpcoming,
-                                        label = "Start Date",
-                                        value = info.startDate ?: "-",
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    AniListKeyValCell(
-                                        icon = IconGlyphs.FactCheck,
-                                        label = "End Date",
-                                        value = info.endDate ?: "-",
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                                Row(Modifier.fillMaxWidth()) {
-                                    AniListKeyValCell(
-                                        icon = IconGlyphs.LiveTv,
-                                        label = "Source",
-                                        value = formattedSource,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    AniListKeyValCell(
-                                        icon = IconGlyphs.Public,
-                                        label = "Country",
-                                        value = info.countryOfOrigin ?: "-",
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                                Row(Modifier.fillMaxWidth()) {
-                                    AniListKeyValCell(
-                                        icon = IconGlyphs.PartlyCloudyNight,
-                                        label = "Season",
-                                        value = formattedSeason,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Spacer(Modifier.weight(1f))
-                                }
-
-                                Spacer(Modifier.height(tokens.vh * 0.8f))
-
-                                AniListInfoboxRow(info = info, textShadow = titleShadow)
-
-                                info.description?.takeIf { it.isNotBlank() }?.let { _ ->
-                                    Text(
-                                        text = displayDescription.orEmpty(),
-                                        color = Color.White,
-                                        fontSize = fsSp(tokens.fs13),
-                                        lineHeight = fsSp(tokens.fs13) * 1.2f,
-                                        modifier = Modifier.padding(tokens.vh * 0.5f)
-                                    )
-                                }
-
-                                Spacer(Modifier.height(tokens.vh * 1.5f))
-
-                                AniListMetricsAndDetails(
-                                    info = info,
-                                    otherTitle = otherTitle,
-                                    synonymsValue = synonymsValue,
-                                    studiosValue = studiosValue
-                                )
-
-                                AniListReviewsBlock(reviews = info.reviews)
-                            }
-                        }
-                    } else {
-                        val mediaWidth = if (isBigFont) tokens.vw * 50f else tokens.vw * 42f
-                        val trailerHeight = if (isBigFont) tokens.vw * 28f else tokens.vw * 22f
-                        val bannerHeight = tokens.vw * 22f
-
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .verticalScroll(scrollState)
-                                .padding(tokens.vw * 1.5f)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(tokens.vw * 2f),
-                                verticalAlignment = Alignment.Top
-                            ) {
-                                Column(modifier = Modifier.width(tokens.vw * 16f)) {
-                                    AsyncImage(
-                                        model = imageCdnUrl(info.coverUrl, LocalImageCdn.current),
-                                        contentDescription = primaryTitle,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .width(tokens.vw * 16f)
-                                            .height(tokens.vw * 22f)
-                                            .clip(RoundedCornerShape(tokens.vw * 0.8f))
-                                            .background(Color.Black)
-                                    )
-                                    Spacer(Modifier.height(tokens.vw * 1f))
-                                    Text(
-                                        text = aniListStatusText,
-                                        color = Color.White,
-                                        fontSize = fsSp(tokens.fs13),
-                                        lineHeight = fsSp(tokens.fs13) * 1.6f,
-                                        textAlign = TextAlign.Center,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(tokens.vw * 0.5f))
-                                            .background(Color(0x66282828))
-                                            .padding(horizontal = tokens.vw * 0.8f, vertical = tokens.vw * 0.25f)
-                                    )
-                                    Spacer(Modifier.height(tokens.vw * 1f))
-                                    AniListKeyValCell(IconGlyphs.Tune, "Genres", genresValue, Modifier.fillMaxWidth())
-                                    AniListKeyValCell(IconGlyphs.EventUpcoming, "Start Date", info.startDate ?: "-", Modifier.fillMaxWidth())
-                                    AniListKeyValCell(IconGlyphs.FactCheck, "End Date", info.endDate ?: "-", Modifier.fillMaxWidth())
-                                    AniListKeyValCell(IconGlyphs.LiveTv, "Source", formattedSource, Modifier.fillMaxWidth())
-                                    AniListKeyValCell(IconGlyphs.Public, "Country", info.countryOfOrigin ?: "-", Modifier.fillMaxWidth())
-                                    AniListKeyValCell(IconGlyphs.PartlyCloudyNight, "Season", formattedSeason, Modifier.fillMaxWidth())
-                                    AniListKeyValCell(IconGlyphs.Schedule, "Year", info.year?.toString() ?: "-", Modifier.fillMaxWidth())
-                                }
-
-                                Column(modifier = Modifier.weight(1f)) {
-                                    val activeTrailerId = selectedTrailerId
-                                    if (activeTrailerId != null) {
-                                        Box(
-                                            modifier = Modifier
-                                                .width(mediaWidth)
-                                                .height(trailerHeight)
-                                                .clip(RoundedCornerShape(tokens.vw * 0.8f))
-                                                .background(Color.Black)
-                                        ) {
-                                            key(activeTrailerId) {
-                                                PlatformTrailer(
-                                                    youtubeId = activeTrailerId,
-                                                    muted = false,
-                                                    controller = trailerController,
-                                                    hideUntilPlaying = false,
-                                                    onPlaybackState = { state -> trailerState = state },
-                                                    modifier = Modifier.fillMaxSize()
-                                                )
-                                            }
-                                        }
-                                        Spacer(Modifier.height(tokens.vw * 1f))
-                                    } else if (bannerUrl != null) {
+                                        .padding(tokens.vh * 1.5f)
+                                ) {
+                                    Box(modifier = Modifier.fillMaxWidth()) {
                                         AsyncImage(
-                                            model = imageCdnUrl(bannerUrl, LocalImageCdn.current),
-                                            contentDescription = null,
+                                            model = imageCdnUrl(info.coverUrl, LocalImageCdn.current),
+                                            contentDescription = primaryTitle,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier
-                                                .width(mediaWidth)
-                                                .height(bannerHeight)
-                                                .clip(RoundedCornerShape(tokens.vw * 0.8f))
+                                                .width(tokens.vh * 16f)
+                                                .height(tokens.vh * 22f)
+                                                .clip(RoundedCornerShape(tokens.vh * 0.8f))
+                                                .border(tokens.vw * 0.2f, Color.White, RoundedCornerShape(tokens.vh * 0.8f))
                                                 .background(Color.Black)
                                         )
-                                        Spacer(Modifier.height(tokens.vw * 1f))
+                                        Text(
+                                            text = primaryTitle,
+                                            color = Color.White,
+                                            fontSize = fsSp(tokens.fs22),
+                                            fontWeight = FontWeight.Bold,
+                                            lineHeight = fsSp(tokens.fs22) * 1.15f,
+                                            style = LocalTextStyle.current.copy(shadow = titleShadow),
+                                            maxLines = 4,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = tokens.vh * 17.5f, top = tokens.vh * 1.5f)
+                                        )
                                     }
 
-                                    Text(
-                                        text = primaryTitle,
-                                        color = colors.accent1,
-                                        fontSize = fsSp(tokens.fs22),
-                                        fontWeight = FontWeight.Bold,
-                                        lineHeight = fsSp(tokens.fs22) * 1.15f,
-                                        modifier = Modifier.padding(bottom = tokens.vw * 0.8f)
-                                    )
+                                    Spacer(Modifier.height(tokens.vh * 3.5f))
 
-                                    AniListInfoboxRow(info = info, textShadow = null)
+                                    AniListKeyValCell(
+                                        icon = IconGlyphs.Interests,
+                                        label = "Genres",
+                                        value = genresValue,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Row(Modifier.fillMaxWidth()) {
+                                        AniListKeyValCell(
+                                            icon = IconGlyphs.CalendarClock,
+                                            label = "Start Date",
+                                            value = info.startDate ?: "-",
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        AniListKeyValCell(
+                                            icon = IconGlyphs.EventAvailable,
+                                            label = "End Date",
+                                            value = info.endDate ?: "-",
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    Row(Modifier.fillMaxWidth()) {
+                                        AniListKeyValCell(
+                                            icon = IconGlyphs.MenuBook,
+                                            label = "Source",
+                                            value = formattedSource,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        AniListKeyValCell(
+                                            icon = IconGlyphs.CaptivePortal,
+                                            label = "Country",
+                                            value = info.countryOfOrigin ?: "-",
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    Row(Modifier.fillMaxWidth()) {
+                                        AniListKeyValCell(
+                                            icon = IconGlyphs.Routine,
+                                            label = "Season",
+                                            value = formattedSeason,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        AniListKeyValCell(
+                                            icon = IconGlyphs.Schedule,
+                                            label = "Year",
+                                            value = info.year?.toString() ?: "-",
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+
+                                    AniListInfoboxRow(info = info, textShadow = titleShadow)
 
                                     info.description?.takeIf { it.isNotBlank() }?.let { _ ->
                                         Text(
                                             text = displayDescription.orEmpty(),
                                             color = Color.White,
                                             fontSize = fsSp(tokens.fs13),
-                                            lineHeight = fsSp(tokens.fs13) * 1.25f,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .heightIn(min = tokens.vw * 5f)
-                                                .padding(bottom = tokens.vw * 0.5f)
+                                            lineHeight = fsSp(tokens.fs13) * 1.2f,
+                                            modifier = Modifier.padding(tokens.vh * 0.5f)
                                         )
                                     }
 
-                                    Spacer(Modifier.height(tokens.vw * 1.5f))
+                                    Spacer(Modifier.height(tokens.vw * 2f))
 
                                     AniListMetricsAndDetails(
                                         info = info,
@@ -525,126 +399,262 @@ internal fun AniListInfoDialog(
                                         studiosValue = studiosValue
                                     )
 
-                                    Spacer(Modifier.height(tokens.vw * 1.5f))
-
                                     AniListReviewsBlock(reviews = info.reviews)
+                                }
+                            }
+                        } else {
+                            val mediaWidth = if (isBigFont) tokens.vw * 50f else tokens.vw * 42f
+                            val trailerHeight = if (isBigFont) tokens.vw * 28f else tokens.vw * 22f
+                            val bannerHeight = tokens.vw * 22f
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(scrollState)
+                                    .padding(tokens.vw * 1.5f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(tokens.vw * 2f),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Column(modifier = Modifier.width(tokens.vw * 16f)) {
+                                        AsyncImage(
+                                            model = imageCdnUrl(info.coverUrl, LocalImageCdn.current),
+                                            contentDescription = primaryTitle,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .width(tokens.vw * 16f)
+                                                .height(tokens.vw * 22f)
+                                                .clip(RoundedCornerShape(tokens.vw * 0.8f))
+                                                .background(Color.Black)
+                                        )
+                                        Spacer(Modifier.height(tokens.vw * 1f))
+                                        Text(
+                                            text = aniListStatusText,
+                                            color = Color.White,
+                                            fontSize = fsSp(tokens.fs13),
+                                            lineHeight = fsSp(tokens.fs13) * 1.6f,
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(tokens.vw * 0.5f))
+                                                .background(Color(0x66282828))
+                                                .padding(horizontal = tokens.vw * 0.8f, vertical = tokens.vw * 0.25f)
+                                        )
+                                        Spacer(Modifier.height(tokens.vw * 1f))
+                                        AniListKeyValCell(IconGlyphs.Interests, "Genres", genresValue, Modifier.fillMaxWidth())
+                                        AniListKeyValCell(IconGlyphs.CalendarClock, "Start Date", info.startDate ?: "-", Modifier.fillMaxWidth())
+                                        AniListKeyValCell(IconGlyphs.EventAvailable, "End Date", info.endDate ?: "-", Modifier.fillMaxWidth())
+                                        AniListKeyValCell(IconGlyphs.MenuBook, "Source", formattedSource, Modifier.fillMaxWidth())
+                                        AniListKeyValCell(IconGlyphs.CaptivePortal, "Country", info.countryOfOrigin ?: "-", Modifier.fillMaxWidth())
+                                        AniListKeyValCell(IconGlyphs.Routine, "Season", formattedSeason, Modifier.fillMaxWidth())
+                                        AniListKeyValCell(IconGlyphs.Schedule, "Year", info.year?.toString() ?: "-", Modifier.fillMaxWidth())
+                                    }
+
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        val activeTrailerId = selectedTrailerId
+                                        if (activeTrailerId != null) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(mediaWidth)
+                                                    .height(trailerHeight)
+                                                    .clip(RoundedCornerShape(tokens.vw * 0.8f))
+                                                    .background(Color.Black)
+                                            ) {
+                                                key(activeTrailerId) {
+                                                    PlatformTrailer(
+                                                        youtubeId = activeTrailerId,
+                                                        muted = false,
+                                                        controller = trailerController,
+                                                        hideUntilPlaying = false,
+                                                        onPlaybackState = { state -> trailerState = state },
+                                                        modifier = Modifier.fillMaxSize()
+                                                    )
+                                                }
+                                            }
+                                            Spacer(Modifier.height(tokens.vw * 1f))
+                                        } else if (bannerUrl != null) {
+                                            AsyncImage(
+                                                model = imageCdnUrl(bannerUrl, LocalImageCdn.current),
+                                                contentDescription = null,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .width(mediaWidth)
+                                                    .height(bannerHeight)
+                                                    .clip(RoundedCornerShape(tokens.vw * 0.8f))
+                                                    .background(Color.Black)
+                                            )
+                                            Spacer(Modifier.height(tokens.vw * 1f))
+                                        }
+
+                                        Text(
+                                            text = primaryTitle,
+                                            color = colors.accent1,
+                                            fontSize = fsSp(tokens.fs22),
+                                            fontWeight = FontWeight.Bold,
+                                            lineHeight = fsSp(tokens.fs22) * 1.15f,
+                                            modifier = Modifier.padding(bottom = tokens.vw * 0.8f)
+                                        )
+
+                                        AniListInfoboxRow(info = info, textShadow = null)
+
+                                        info.description?.takeIf { it.isNotBlank() }?.let { _ ->
+                                            Text(
+                                                text = displayDescription.orEmpty(),
+                                                color = Color.White,
+                                                fontSize = fsSp(tokens.fs13),
+                                                lineHeight = fsSp(tokens.fs13) * 1.25f,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = tokens.vw * 5f)
+                                                    .padding(bottom = tokens.vw * 0.5f)
+                                            )
+                                        }
+
+                                        Spacer(Modifier.height(tokens.vw * 1.5f))
+
+                                        AniListMetricsAndDetails(
+                                            info = info,
+                                            otherTitle = otherTitle,
+                                            synonymsValue = synonymsValue,
+                                            studiosValue = studiosValue
+                                        )
+
+                                        Spacer(Modifier.height(tokens.vw * 1.5f))
+
+                                        AniListReviewsBlock(reviews = info.reviews)
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
-        }
 
-        HorizontalDivider(
-            thickness = (tokens.u * 0.1f).coerceAtLeast(1.dp),
-            color = Color(0x1AFFFFFF)
-        )
-
-        trackingMessage?.let { message ->
-            Text(
-                text = message,
-                color = Color(0xFFFF7A8A),
-                fontSize = fsSp(tokens.fs11),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = tokens.u * 1f, vertical = tokens.u * 0.25f)
+            HorizontalDivider(
+                thickness = (tokens.u * 0.1f).coerceAtLeast(1.dp),
+                color = Color(0x1AFFFFFF)
             )
-        }
 
-        if (info != null) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(tokens.u * 0.6f)
-                    .onPreviewKeyEvent { event ->
-                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                        val step = with(density) { (tokens.screenHeight * 0.20f).roundToPx().coerceAtLeast(1) }
-                        when (event.key) {
-                            Key.DirectionUp -> {
-                                coroutineScope.launch { scrollState.animateScrollTo((scrollState.value - step).coerceAtLeast(0)) }
-                                true
-                            }
-                            Key.DirectionDown -> {
-                                coroutineScope.launch { scrollState.animateScrollTo((scrollState.value + step).coerceAtMost(scrollState.maxValue)) }
-                                true
-                            }
-                            Key.PageUp -> {
-                                coroutineScope.launch { scrollState.animateScrollTo((scrollState.value - step * 2).coerceAtLeast(0)) }
-                                true
-                            }
-                            Key.PageDown -> {
-                                coroutineScope.launch { scrollState.animateScrollTo((scrollState.value + step * 2).coerceAtMost(scrollState.maxValue)) }
-                                true
-                            }
-                            else -> false
-                        }
-                    },
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                info.trailerId?.let { trailerId ->
-                    val (trailerIcon, trailerLabel) = when {
-                        selectedTrailerId == null -> IconGlyphs.Play to if (portrait) "Trailer" else "Play Trailer"
-                        trailerState == "yt-error" -> IconGlyphs.Close to if (portrait) "Close" else "Close Trailer"
-                        trailerState == "yt-play" -> IconGlyphs.Pause to if (portrait) "Pause" else "Pause Trailer"
-                        else -> IconGlyphs.Play to if (portrait) "Trailer" else "Play Trailer"
-                    }
-                    AniListToolButton(
-                        icon = trailerIcon,
-                        text = trailerLabel,
-                        focusRequester = initialFocusRequester,
-                        onClick = {
-                            when {
-                                selectedTrailerId == null -> {
-                                    trailerState = null
-                                    onPlayTrailer(trailerId)
-                                }
-                                trailerState == "yt-error" -> {
-                                    trailerState = null
-                                    onPlayTrailer(null)
-                                }
-                                else -> {
-                                    trailerController.toggle()
-                                }
-                            }
-                        }
-                    )
-                    Spacer(Modifier.width(tokens.u * 0.5f))
-                }
+            trackingMessage?.let { message ->
+                Text(
+                    text = message,
+                    color = Color(0xFFFF7A8A),
+                    fontSize = fsSp(tokens.fs11),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = tokens.u * 1f, vertical = tokens.u * 0.25f)
+                )
+            }
+
+            if (info != null) {
+                var selectedToolIdx by remember(info.id) { mutableStateOf(0) }
+                val hasTrailer = info.trailerId != null
+                val aniListButtonIndex = if (hasTrailer) 1 else 0
+                val malButtonIndex = aniListButtonIndex + 1
 
                 Row(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.5f, Alignment.End),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(tokens.u * 0.6f)
+                        .onPreviewKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            val step = with(density) { (tokens.screenHeight * 0.20f).roundToPx().coerceAtLeast(1) }
+                            when (event.key) {
+                                Key.DirectionUp -> {
+                                    coroutineScope.launch { scrollState.animateScrollTo((scrollState.value - step).coerceAtLeast(0)) }
+                                    true
+                                }
+                                Key.DirectionDown -> {
+                                    coroutineScope.launch { scrollState.animateScrollTo((scrollState.value + step).coerceAtMost(scrollState.maxValue)) }
+                                    true
+                                }
+                                Key.PageUp -> {
+                                    coroutineScope.launch { scrollState.animateScrollTo((scrollState.value - step * 2).coerceAtLeast(0)) }
+                                    true
+                                }
+                                Key.PageDown -> {
+                                    coroutineScope.launch { scrollState.animateScrollTo((scrollState.value + step * 2).coerceAtMost(scrollState.maxValue)) }
+                                    true
+                                }
+                                else -> false
+                            }
+                        },
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    AniListToolButton(
-                        icon = if (tracking.aniList.isTracked) IconGlyphs.Bookmark else IconGlyphs.Add,
-                        text = aniListButtonLabel(tracking.aniList, trackingLoading, trackingBusy, portrait),
-                        focusRequester = initialFocusRequester.takeIf { info.trailerId == null },
-                        modifier = Modifier.weight(1f, fill = false),
-                        onClick = {
-                            when {
-                                trackingLoading || trackingBusy -> Unit
-                                !tracking.aniList.connected -> toast("Please login to AniList first...")
-                                tracking.aniList.mediaId == null -> toast("AniList entry unavailable")
-                                else -> statusProvider = AccountProvider.ANILIST
-                            }
+                    info.trailerId?.let { trailerId ->
+                        val (trailerIcon, trailerLabel) = when {
+                            selectedTrailerId == null -> IconGlyphs.Play to if (portrait) "Trailer" else "Play Trailer"
+                            trailerState == "yt-error" -> IconGlyphs.Close to if (portrait) "Close" else "Close Trailer"
+                            trailerState == "yt-play" -> IconGlyphs.Pause to if (portrait) "Pause" else "Pause Trailer"
+                            else -> IconGlyphs.Play to if (portrait) "Trailer" else "Play Trailer"
                         }
-                    )
+                        AniListToolButton(
+                            icon = trailerIcon,
+                            text = trailerLabel,
+                            selected = tokens.isTouch && selectedToolIdx == 0,
+                            focusRequester = initialFocusRequester,
+                            onClick = {
+                                selectedToolIdx = 0
+                                when {
+                                    selectedTrailerId == null -> {
+                                        trailerState = null
+                                        onPlayTrailer(trailerId)
+                                    }
+                                    trailerState == "yt-error" -> {
+                                        trailerState = null
+                                        onPlayTrailer(null)
+                                    }
+                                    else -> {
+                                        trailerController.toggle()
+                                    }
+                                }
+                            }
+                        )
+                        Spacer(Modifier.width(tokens.u * 0.5f))
+                    }
 
-                    AniListToolButton(
-                        icon = if (tracking.mal.isTracked) IconGlyphs.Bookmark else IconGlyphs.Add,
-                        text = malButtonLabel(tracking.mal, trackingLoading, trackingBusy, portrait),
-                        modifier = Modifier.weight(1f, fill = false),
-                        onClick = {
-                            when {
-                                trackingLoading || trackingBusy -> Unit
-                                !tracking.mal.connected -> toast("Please login to MAL first...")
-                                tracking.mal.mediaId == null -> toast("MAL entry unavailable")
-                                else -> statusProvider = AccountProvider.MAL
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.5f, Alignment.End),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        AniListToolButton(
+                            icon = if (tracking.aniList.isTracked) IconGlyphs.Bookmark else IconGlyphs.BookmarkAdd,
+                            text = aniListButtonLabel(tracking.aniList, trackingLoading, trackingBusy, portrait),
+                            selected = tokens.isTouch && selectedToolIdx == aniListButtonIndex,
+                            focusRequester = initialFocusRequester.takeIf { info.trailerId == null },
+                            modifier = Modifier.weight(1f, fill = false),
+                            onClick = {
+                                selectedToolIdx = aniListButtonIndex
+                                when {
+                                    trackingLoading || trackingBusy -> Unit
+                                    !tracking.aniList.connected -> toast("Please login to AniList first...")
+                                    tracking.aniList.mediaId == null -> toast("AniList entry unavailable")
+                                    else -> statusProvider = AccountProvider.ANILIST
+                                }
                             }
-                        }
-                    )
+                        )
+
+                        AniListToolButton(
+                            icon = if (tracking.mal.isTracked) IconGlyphs.Bookmark else IconGlyphs.BookmarkAdd,
+                            text = malButtonLabel(tracking.mal, trackingLoading, trackingBusy, portrait),
+                            selected = tokens.isTouch && selectedToolIdx == malButtonIndex,
+                            modifier = Modifier.weight(1f, fill = false),
+                            onClick = {
+                                selectedToolIdx = malButtonIndex
+                                when {
+                                    trackingLoading || trackingBusy -> Unit
+                                    !tracking.mal.connected -> toast("Please login to MAL first...")
+                                    tracking.mal.mediaId == null -> toast("MAL entry unavailable")
+                                    else -> statusProvider = AccountProvider.MAL
+                                }
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -750,7 +760,7 @@ private fun AniListInfoboxRow(info: AniListAnimeInfo, textShadow: Shadow?) {
                 info.format?.replace("TV_SHORT", "TV")?.takeIf { it.isNotBlank() },
                 info.year?.toString()
             ).joinToString(" · ")
-            if (fmtYear.isNotBlank()) add(InfoboxChip.Label(fmtYear, Color.White))
+            if (fmtYear.isNotBlank()) add(InfoboxChip.Label(fmtYear, Color.White.copy(alpha = 0.7f)))
             info.status?.takeIf { it.isNotBlank() }?.let { st ->
                 add(InfoboxChip.Label(st.replace('_', ' '), Color(0xFF11AA11)))
             }
@@ -764,7 +774,7 @@ private fun AniListInfoboxRow(info: AniListAnimeInfo, textShadow: Shadow?) {
                 info.episodeCount != null -> "${info.episodeCount} Episodes"
                 else -> null
             }
-            episodeText?.let { epTxt -> add(InfoboxChip.Label(epTxt, Color.White)) }
+            episodeText?.let { epTxt -> add(InfoboxChip.Label(epTxt, Color.White.copy(alpha = 0.9f))) }
         }
     }
 
@@ -772,7 +782,10 @@ private fun AniListInfoboxRow(info: AniListAnimeInfo, textShadow: Shadow?) {
         FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = tokens.u * 0.5f, bottom = tokens.u * 1.5f),
+                .padding(
+                    top = if (tokens.portrait) tokens.vh * 0.7f else tokens.vw * 0.5f,
+                    bottom = if (tokens.portrait) tokens.vh * 0.9f else tokens.vw * 1.5f
+                ),
             verticalArrangement = Arrangement.spacedBy(tokens.u * 0.35f)
         ) {
             items.forEachIndexed { index, item ->
@@ -783,7 +796,7 @@ private fun AniListInfoboxRow(info: AniListAnimeInfo, textShadow: Shadow?) {
                     if (index > 0) {
                         Box(
                             modifier = Modifier
-                                .padding(horizontal = tokens.u * 0.7f)
+                                .padding(horizontal = tokens.vw * 0.8f)
                                 .width((tokens.u * 0.1f).coerceAtLeast(1.dp))
                                 .fillMaxHeight()
                                 .background(Color.White.copy(alpha = 0.2f))
@@ -794,15 +807,15 @@ private fun AniListInfoboxRow(info: AniListAnimeInfo, textShadow: Shadow?) {
                             Box {
                                 Text(
                                     text = "★★★★★",
-                                    color = Color(0xFF666666),
-                                    fontSize = fsSp(tokens.fs13),
+                                    color = Color.White.copy(alpha = 0.25f),
+                                    fontSize = fsSp(tokens.fs11),
                                     maxLines = 1,
                                     softWrap = false
                                 )
                                 Text(
                                     text = "★★★★★",
                                     color = Color(0xFFFFD76A),
-                                    fontSize = fsSp(tokens.fs13),
+                                    fontSize = fsSp(tokens.fs11),
                                     maxLines = 1,
                                     softWrap = false,
                                     modifier = Modifier.drawWithContent {
@@ -818,7 +831,7 @@ private fun AniListInfoboxRow(info: AniListAnimeInfo, textShadow: Shadow?) {
                                 text = "18+",
                                 color = Color(0xFFFF3333),
                                 fontSize = fsSp(tokens.fs13),
-                                style = TextStyle(shadow = textShadow)
+                                style = LocalTextStyle.current.copy(shadow = textShadow)
                             )
                         }
                         is InfoboxChip.Label -> {
@@ -826,7 +839,7 @@ private fun AniListInfoboxRow(info: AniListAnimeInfo, textShadow: Shadow?) {
                                 text = item.text,
                                 color = item.color,
                                 fontSize = fsSp(tokens.fs13),
-                                style = TextStyle(shadow = textShadow)
+                                style = LocalTextStyle.current.copy(shadow = textShadow)
                             )
                         }
                     }
@@ -843,80 +856,48 @@ private fun AniListMetricsAndDetails(
     synonymsValue: String,
     studiosValue: String
 ) {
-    val tokens = LocalAnimeTvTokens.current
     Column(modifier = Modifier.fillMaxWidth()) {
-        if (tokens.portrait) {
-            Row(Modifier.fillMaxWidth()) {
-                AniListKeyValCell(
-                    icon = IconGlyphs.Star,
-                    label = "Score",
-                    value = "${info.score ?: "-"}\u00A0/\u00A0100",
-                    modifier = Modifier.weight(1f)
-                )
-                AniListKeyValCell(
-                    icon = IconGlyphs.Bolt,
-                    label = "Popularity",
-                    value = info.popularity?.toString() ?: "-",
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            Row(Modifier.fillMaxWidth()) {
-                AniListKeyValCell(
-                    icon = IconGlyphs.VolunteerActivism,
-                    label = "Favorites",
-                    value = info.favourites?.toString() ?: "-",
-                    modifier = Modifier.weight(1f)
-                )
-                AniListKeyValCell(
-                    icon = IconGlyphs.AvgPace,
-                    label = "Trend",
-                    value = info.trending?.toString() ?: "-",
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        } else {
-            Row(Modifier.fillMaxWidth()) {
-                AniListKeyValCell(
-                    icon = IconGlyphs.Star,
-                    label = "Score",
-                    value = "${info.score ?: "-"}\u00A0/\u00A0100",
-                    modifier = Modifier.weight(1f)
-                )
-                AniListKeyValCell(
-                    icon = IconGlyphs.Bolt,
-                    label = "Popularity",
-                    value = info.popularity?.toString() ?: "-",
-                    modifier = Modifier.weight(1f)
-                )
-                AniListKeyValCell(
-                    icon = IconGlyphs.VolunteerActivism,
-                    label = "Favorites",
-                    value = info.favourites?.toString() ?: "-",
-                    modifier = Modifier.weight(1f)
-                )
-                AniListKeyValCell(
-                    icon = IconGlyphs.AvgPace,
-                    label = "Trend",
-                    value = info.trending?.toString() ?: "-",
-                    modifier = Modifier.weight(1f)
-                )
-            }
+        Row(Modifier.fillMaxWidth()) {
+            AniListKeyValCell(
+                icon = IconGlyphs.Star,
+                label = "Score",
+                value = "${info.score ?: "-"}\u00A0/\u00A0100",
+                modifier = Modifier.weight(1f)
+            )
+            AniListKeyValCell(
+                icon = IconGlyphs.Celebration,
+                label = "Popularity",
+                value = info.popularity?.toString() ?: "-",
+                modifier = Modifier.weight(1f)
+            )
+            AniListKeyValCell(
+                icon = IconGlyphs.Favorite,
+                label = "Favorites",
+                value = info.favourites?.toString() ?: "-",
+                modifier = Modifier.weight(1f)
+            )
+            AniListKeyValCell(
+                icon = IconGlyphs.TrendingUp,
+                label = "Trend",
+                value = info.trending?.toString() ?: "-",
+                modifier = Modifier.weight(1f)
+            )
         }
         AniListKeyValCell(
-            icon = IconGlyphs.JapaneseKana,
+            icon = IconGlyphs.ShoppingMode,
             label = "Other Name",
             value = otherTitle?.takeIf { it.isNotBlank() } ?: "-",
             modifier = Modifier.fillMaxWidth()
         )
         Row(Modifier.fillMaxWidth()) {
             AniListKeyValCell(
-                icon = IconGlyphs.ListAlt,
+                icon = IconGlyphs.Package,
                 label = "Synonyms",
                 value = synonymsValue,
                 modifier = Modifier.weight(1f)
             )
             AniListKeyValCell(
-                icon = IconGlyphs.Movie,
+                icon = IconGlyphs.SourceEnvironment,
                 label = "Studios",
                 value = studiosValue,
                 modifier = Modifier.weight(1f)
@@ -941,7 +922,7 @@ private fun AniListKeyValCell(
             color = Color(0xFF222222)
         )
         Column(
-            modifier = Modifier.padding(top = tokens.u * 0.5f, bottom = tokens.u * 0.5f, start = tokens.u * 0.5f)
+            modifier = Modifier.padding(top = tokens.vw * 0.5f, bottom = tokens.vw * 0.5f, start = tokens.vw * 0.5f)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -949,7 +930,7 @@ private fun AniListKeyValCell(
                     fontFamily = LocalIconFont.current,
                     color = Color(0xFF999999),
                     fontSize = fsSp(tokens.fs12),
-                    modifier = Modifier.padding(end = tokens.u * 0.6f)
+                    modifier = Modifier.padding(end = tokens.vw * 0.6f)
                 )
                 Text(
                     text = label,
@@ -965,8 +946,8 @@ private fun AniListKeyValCell(
                 fontSize = fsSp(tokens.fs13),
                 lineHeight = fsSp(tokens.fs13) * 1.25f,
                 modifier = Modifier.padding(
-                    horizontal = if (tokens.portrait) tokens.u * 0.5f else tokens.u * 1f,
-                    vertical = tokens.u * 0.15f
+                    horizontal = tokens.vw * 1f,
+                    vertical = tokens.vw * 0.1f
                 )
             )
         }
@@ -1109,6 +1090,7 @@ private fun AniListReviewsBlock(reviews: List<AniListReview>) {
 private fun AniListToolButton(
     text: String,
     icon: String? = null,
+    selected: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
     focusRequester: FocusRequester? = null
@@ -1120,7 +1102,7 @@ private fun AniListToolButton(
     val hovered by interactionSource.collectIsHoveredAsState()
 
     val bg = when {
-        focused -> colors.primary1
+        focused || selected -> colors.primary1
         hovered -> colors.primary3
         else -> Color.Transparent
     }
@@ -1135,10 +1117,10 @@ private fun AniListToolButton(
             .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
             .navigationFocusable()
             .padding(
-                start = if (tokens.portrait) tokens.vh * 0.5f else tokens.vw * 1f,
-                end = if (tokens.portrait) tokens.vh * 0.5f else tokens.vw * 1.5f,
-                top = tokens.u * 0.25f,
-                bottom = tokens.u * 0.25f
+                start = if (tokens.portrait) tokens.vh * 0.6f else tokens.vw * 1f,
+                end = if (tokens.portrait) tokens.vh * 0.6f else tokens.vw * 1.5f,
+                top = tokens.u * 0.05f,
+                bottom = tokens.u * 0.05f
             ),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
@@ -1150,13 +1132,13 @@ private fun AniListToolButton(
                 color = Color.White,
                 fontSize = fsSp(tokens.fs14)
             )
-            Spacer(Modifier.width(tokens.u * 0.4f))
+            Spacer(Modifier.width(if (tokens.portrait) tokens.vh * 0.25f else tokens.vw * 0.4f))
         }
         Text(
             text = text,
             color = Color.White,
             fontSize = fsSp(tokens.fs13),
-            lineHeight = fsSp(tokens.fs13) * 1.3f,
+            lineHeight = fsSp(tokens.fs13) * 1.6f,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false)
