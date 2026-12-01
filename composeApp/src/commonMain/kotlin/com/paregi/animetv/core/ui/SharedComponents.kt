@@ -1,11 +1,12 @@
 package com.paregi.animetv.core.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -20,6 +21,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import com.paregi.animetv.core.theme.IconGlyphs
 import com.paregi.animetv.core.theme.LocalAnimeTvColors
 import com.paregi.animetv.core.theme.LocalAnimeTvTokens
@@ -28,7 +30,11 @@ import com.paregi.animetv.core.theme.fsSp
 import com.paregi.animetv.navigationClickable
 import com.paregi.animetv.navigationFocusable
 
-private val ChipInactiveBg = Color(0x59A0A5A7)
+internal val FloatingPillBg = Color(0xE6141416)
+internal val FloatingPillHairline = Color.White.copy(alpha = 0.10f)
+internal val FloatingPillActiveTint = Color.White.copy(alpha = 0.16f)
+internal val FloatingPillFocusBg = Color(0xFF2C2C32)
+
 private val ChipMutedLabel = Color.White.copy(alpha = 0.78f)
 
 @Composable
@@ -43,18 +49,28 @@ internal fun FilterChip(
     val colors = LocalAnimeTvColors.current
     var focused by remember { mutableStateOf(false) }
 
-    val chipBackground = if (focused || selected) colors.primary1 else ChipInactiveBg
-    val chipShape = remember(tokens.u) { RoundedCornerShape(tokens.u * 0.2f) }
+    val chipBackground = when {
+        focused -> colors.primary1
+        selected -> Color(0xFF2A2A32)
+        else -> FloatingPillBg
+    }
+    val borderWidth = if (focused) 1.5.dp else 1.dp
+    val borderColor = when {
+        focused -> Color.White
+        selected -> colors.accent1
+        else -> FloatingPillHairline
+    }
     val chipLineHeight = fsSp(tokens.fs12) * 1.2f
     Row(
         modifier = Modifier
-            .clip(chipShape)
+            .clip(CircleShape)
             .background(chipBackground)
+            .border(borderWidth, borderColor, CircleShape)
             .onFocusChanged { focused = it.hasFocus }
             .navigationClickable(onClick = onClick)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .navigationFocusable()
-            .padding(horizontal = tokens.u * 0.8f, vertical = tokens.u * 0.25f),
+            .padding(horizontal = tokens.u * 1.0f, vertical = tokens.u * 0.4f),
         horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.4f),
         verticalAlignment = Alignment.CenterVertically
     ) {

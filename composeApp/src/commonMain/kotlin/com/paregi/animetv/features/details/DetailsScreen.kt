@@ -1,8 +1,10 @@
 package com.paregi.animetv.features.details
 
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -23,6 +25,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -60,6 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
@@ -75,6 +79,8 @@ import com.paregi.animetv.core.theme.LocalJapaneseTitles
 import com.paregi.animetv.core.theme.LocalPerformanceEffects
 import com.paregi.animetv.core.theme.fsSp
 import com.paregi.animetv.core.ui.AnimeTvSpinner
+import com.paregi.animetv.core.ui.FloatingPillBg
+import com.paregi.animetv.core.ui.FloatingPillHairline
 import com.paregi.animetv.core.ui.displayAnimeSynopsis
 import com.paregi.animetv.core.ui.displayAnimeTitle
 import com.paregi.animetv.core.ui.imageCdnUrl
@@ -605,21 +611,29 @@ private fun FloatingMoreInfoButton(
     val expanded = portrait || focused || hovered
 
     val expandedWidth = maxOf(tokens.fs15 * 4.3f, tokens.u * 1.3f + tokens.fs17 + tokens.fs10 * 5.4f)
+    val collapsedWidth = tokens.fs17 + tokens.u * 0.8f
     val pillWidth by animateDpAsState(
-        targetValue = if (expanded) expandedWidth else tokens.fs17 + tokens.u * 0.8f,
-        animationSpec = tween(durationMillis = tokens.tim2s, easing = tokens.easing)
+        targetValue = if (expanded) expandedWidth else collapsedWidth,
+        animationSpec = if (tokens.tim2s == 0) {
+            snap()
+        } else {
+            tween(durationMillis = tokens.tim2s, easing = tokens.easing)
+        }
     )
     val bgColor = when {
         focused -> colors.primary1
-        hovered -> colors.primary3
-        else -> Color(0xFF333333)
+        hovered -> Color(0xFF26262C)
+        else -> FloatingPillBg
     }
+    val borderWidth = if (focused) 1.5.dp else 1.dp
+    val borderColor = if (focused) Color.White else FloatingPillHairline
 
     Row(
         modifier = modifier
             .width(pillWidth)
-            .clip(RoundedCornerShape(tokens.u * 4f))
+            .clip(CircleShape)
             .background(bgColor)
+            .border(borderWidth, borderColor, CircleShape)
             .hoverable(interactionSource = interactionSource)
             .onFocusChanged { focused = it.hasFocus }
             .navigationClickable(onClick = onClick)
