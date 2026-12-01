@@ -1,4 +1,10 @@
 # Changelogs
+- **1.0.3**
+  - Redesigned Home hero section and AniList More Info UI
+  - Restyled Settings and dialogs with clean card-grouped UI
+  - Added Transparent Tabs option in Settings (off by default)
+  - Fixed next-episode playback and added hold +/-10 episode jump
+  - Improved scrolling, navigation, and app smoothness
 - **1.0.2**
   - Improved app caching and added automatic playback cache cleanup
 - **1.0.1**
