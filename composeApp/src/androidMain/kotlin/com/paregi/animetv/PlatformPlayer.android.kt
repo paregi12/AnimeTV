@@ -431,25 +431,25 @@ actual fun PlatformPlayer(
         onDispose { brightnessController.reset() }
     }
 
-    var positionMs by remember(url) { mutableLongStateOf(startPositionMs) }
-    var durationMs by remember(url) { mutableLongStateOf(0L) }
-    var bufferedPositionMs by remember(url) { mutableLongStateOf(0L) }
-    var playing by remember(url) { mutableStateOf(true) }
-    var isBuffering by remember(url) { mutableStateOf(true) }
-    var ended by remember(url) { mutableStateOf(false) }
-    var firstFrameRendered by remember(url) { mutableStateOf(false) }
-    var playbackErrorMessage by remember(url) { mutableStateOf<String?>(null) }
-    var statusText by remember(url) { mutableStateOf<String?>("LOADING SERVER") }
-    var detectedVideoHeight by remember(url) { mutableIntStateOf(0) }
-    var availableVideoHeights by remember(url) { mutableStateOf<List<Int>>(emptyList()) }
-    var currentTracks by remember(url) { mutableStateOf(Tracks.EMPTY) }
-    var activeCues by remember(url) { mutableStateOf<List<Cue>>(emptyList()) }
-    var retryCount by remember(url) { mutableIntStateOf(0) }
+    var positionMs by remember(url, headers) { mutableLongStateOf(startPositionMs) }
+    var durationMs by remember(url, headers) { mutableLongStateOf(0L) }
+    var bufferedPositionMs by remember(url, headers) { mutableLongStateOf(0L) }
+    var playing by remember(url, headers) { mutableStateOf(true) }
+    var isBuffering by remember(url, headers) { mutableStateOf(true) }
+    var ended by remember(url, headers) { mutableStateOf(false) }
+    var firstFrameRendered by remember(url, headers) { mutableStateOf(false) }
+    var playbackErrorMessage by remember(url, headers) { mutableStateOf<String?>(null) }
+    var statusText by remember(url, headers) { mutableStateOf<String?>("LOADING SERVER") }
+    var detectedVideoHeight by remember(url, headers) { mutableIntStateOf(0) }
+    var availableVideoHeights by remember(url, headers) { mutableStateOf<List<Int>>(emptyList()) }
+    var currentTracks by remember(url, headers) { mutableStateOf(Tracks.EMPTY) }
+    var activeCues by remember(url, headers) { mutableStateOf<List<Cue>>(emptyList()) }
+    var retryCount by remember(url, headers) { mutableIntStateOf(0) }
 
-    var osdState by remember(url) { mutableStateOf<PlayerOsdHudState?>(null) }
-    var osdNonce by remember(url) { mutableIntStateOf(0) }
-    var seekIndicatorSide by remember(url) { mutableStateOf<Int?>(null) }
-    var seekDebounceJob by remember(url) { mutableStateOf<Job?>(null) }
+    var osdState by remember(url, headers) { mutableStateOf<PlayerOsdHudState?>(null) }
+    var osdNonce by remember(url, headers) { mutableIntStateOf(0) }
+    var seekIndicatorSide by remember(url, headers) { mutableStateOf<Int?>(null) }
+    var seekDebounceJob by remember(url, headers) { mutableStateOf<Job?>(null) }
 
     val latestShowToast = rememberUpdatedState(showToast)
     val latestOnDetectedVideoHeightsChanged = rememberUpdatedState(onDetectedVideoHeightsChanged)
@@ -468,10 +468,10 @@ actual fun PlatformPlayer(
         osdNonce += 1
     }
 
-    val httpFactory = remember(context, videoBuffer, progressiveCache, cacheSizeMb, isLowRam) {
+    val httpFactory = remember(context, url, headers, videoBuffer, progressiveCache, cacheSizeMb, isLowRam) {
         DefaultHttpDataSource.Factory()
     }
-    val player = remember(context, videoBuffer, progressiveCache, cacheSizeMb, isLowRam) {
+    val player = remember(context, url, headers, videoBuffer, progressiveCache, cacheSizeMb, isLowRam) {
         val upstreamFactory: DataSource.Factory = DefaultDataSource.Factory(appContext, httpFactory)
         val dataSourceFactory: DataSource.Factory = if (progressiveCache) {
             LazyCacheDataSourceFactory(appContext, cacheSizeMb, upstreamFactory)
@@ -835,7 +835,10 @@ actual fun PlatformPlayer(
             builder.setMinVideoSize(0, 0)
             builder.setMaxVideoSize(Int.MAX_VALUE, fallbackMaxHeight)
         }
-        player.trackSelectionParameters = builder.build()
+        val nextParams = builder.build()
+        if (player.trackSelectionParameters != nextParams) {
+            player.trackSelectionParameters = nextParams
+        }
     }
 
     LaunchedEffect(player, url, skipRanges, autoSkipIntro, skipFiller) {
@@ -893,6 +896,17 @@ actual fun PlatformPlayer(
             durationMs = currentDuration()
             bufferedPositionMs = player.bufferedPosition.coerceAtLeast(0)
             playing = player.isPlaying
+            val playbackState = player.playbackState
+            if (playbackState == Player.STATE_READY) {
+                if (isBuffering) {
+                    isBuffering = false
+                    statusText = null
+                }
+                if (!firstFrameRendered && playing && currentPosition() > 250L && detectedVideoHeight > 0) {
+                    firstFrameRendered = true
+                    statusText = null
+                }
+            }
             val sessionState = if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
             val sessionSpeed = if (playing) latestPlaybackSpeed.value else 0f
             val navMask = (if (latestHasNext.value) 1 else 0) or (if (latestHasPrevious.value) 2 else 0)
@@ -1107,77 +1121,79 @@ actual fun PlatformPlayer(
             val primary1Argb = colors.primary1.toArgb()
             val accent1Argb = colors.accent1.toArgb()
             val screenHeightDp = tokens.screenHeight.value
-            val appliedState = remember { PlayerViewAppliedState() }
             val showNativeSubtitles = !useComposeCueOverlay
             Box(Modifier.fillMaxSize()) {
-                AndroidView(
-                    factory = { ctx ->
-                        PlayerView(ctx).apply {
-                            this.player = player
-                            useController = false
-                            subtitleView?.visibility =
-                                if (showNativeSubtitleViewState.value) View.VISIBLE else View.GONE
-                            applySubtitleStyle(this, subtitleStyle, primary1Argb, accent1Argb, tokens)
-                            resizeMode = when (videoScale) {
-                                1 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                                2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL
-                                else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
-                            }
-                            setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
-                            setKeepContentOnPlayerReset(true)
-                            isFocusable = false
-                            isFocusableInTouchMode = false
-                            descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-                            appliedState.player = player
-                            appliedState.showNativeSubtitles = showNativeSubtitleViewState.value
-                            appliedState.subtitleStyle = subtitleStyle
-                            appliedState.primary1Argb = primary1Argb
-                            appliedState.accent1Argb = accent1Argb
-                            appliedState.screenHeightDp = screenHeightDp
-                            appliedState.videoScale = videoScale
-                            post {
+                key(url, headers) {
+                    val appliedState = remember { PlayerViewAppliedState() }
+                    AndroidView(
+                        factory = { ctx ->
+                            PlayerView(ctx).apply {
+                                this.player = player
+                                useController = false
                                 subtitleView?.visibility =
                                     if (showNativeSubtitleViewState.value) View.VISIBLE else View.GONE
                                 applySubtitleStyle(this, subtitleStyle, primary1Argb, accent1Argb, tokens)
+                                resizeMode = when (videoScale) {
+                                    1 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                    2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                                    else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                }
+                                setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                                setKeepContentOnPlayerReset(false)
+                                isFocusable = false
+                                isFocusableInTouchMode = false
+                                descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                                appliedState.player = player
+                                appliedState.showNativeSubtitles = showNativeSubtitleViewState.value
+                                appliedState.subtitleStyle = subtitleStyle
+                                appliedState.primary1Argb = primary1Argb
+                                appliedState.accent1Argb = accent1Argb
+                                appliedState.screenHeightDp = screenHeightDp
+                                appliedState.videoScale = videoScale
+                                post {
+                                    subtitleView?.visibility =
+                                        if (showNativeSubtitleViewState.value) View.VISIBLE else View.GONE
+                                    applySubtitleStyle(this, subtitleStyle, primary1Argb, accent1Argb, tokens)
+                                }
                             }
-                        }
-                    },
-                    update = {
-                        if (appliedState.player !== player) {
-                            it.player = player
-                            appliedState.player = player
-                        }
-                        if (appliedState.showNativeSubtitles != showNativeSubtitles) {
-                            it.subtitleView?.visibility =
-                                if (showNativeSubtitles) View.VISIBLE else View.GONE
-                            appliedState.showNativeSubtitles = showNativeSubtitles
-                        }
-                        if (
-                            appliedState.subtitleStyle != subtitleStyle ||
-                            appliedState.primary1Argb != primary1Argb ||
-                            appliedState.accent1Argb != accent1Argb ||
-                            appliedState.screenHeightDp != screenHeightDp
-                        ) {
-                            applySubtitleStyle(it, subtitleStyle, primary1Argb, accent1Argb, tokens)
-                            appliedState.subtitleStyle = subtitleStyle
-                            appliedState.primary1Argb = primary1Argb
-                            appliedState.accent1Argb = accent1Argb
-                            appliedState.screenHeightDp = screenHeightDp
-                        }
-                        if (appliedState.videoScale != videoScale) {
-                            it.resizeMode = when (videoScale) {
-                                1 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                                2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL
-                                else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        },
+                        update = {
+                            if (appliedState.player !== player) {
+                                it.player = player
+                                appliedState.player = player
                             }
-                            appliedState.videoScale = videoScale
-                        }
-                    },
-                    onRelease = { it.player = null },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .focusProperties { canFocus = false }
-                )
+                            if (appliedState.showNativeSubtitles != showNativeSubtitles) {
+                                it.subtitleView?.visibility =
+                                    if (showNativeSubtitles) View.VISIBLE else View.GONE
+                                appliedState.showNativeSubtitles = showNativeSubtitles
+                            }
+                            if (
+                                appliedState.subtitleStyle != subtitleStyle ||
+                                appliedState.primary1Argb != primary1Argb ||
+                                appliedState.accent1Argb != accent1Argb ||
+                                appliedState.screenHeightDp != screenHeightDp
+                            ) {
+                                applySubtitleStyle(it, subtitleStyle, primary1Argb, accent1Argb, tokens)
+                                appliedState.subtitleStyle = subtitleStyle
+                                appliedState.primary1Argb = primary1Argb
+                                appliedState.accent1Argb = accent1Argb
+                                appliedState.screenHeightDp = screenHeightDp
+                            }
+                            if (appliedState.videoScale != videoScale) {
+                                it.resizeMode = when (videoScale) {
+                                    1 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                    2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                                    else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                }
+                                appliedState.videoScale = videoScale
+                            }
+                        },
+                        onRelease = { it.player = null },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .focusProperties { canFocus = false }
+                    )
+                }
                 if (useComposeCueOverlay) {
                     VttSubtitleCueOverlay(
                         cueLines = cueLines,

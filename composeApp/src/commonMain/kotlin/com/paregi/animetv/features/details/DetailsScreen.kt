@@ -31,6 +31,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -222,8 +223,6 @@ internal fun DetailsScreen(
         episodePickerId?.let { episodeIndexById[it] } ?: -1
     }
     val episodePickerEpisode = episodes.getOrNull(episodePickerIndex) ?: firstPlayableEpisode
-    val previousPickerEpisode = if (episodePickerIndex > 0) episodes.getOrNull(episodePickerIndex - 1) else null
-    val nextPickerEpisode = if (episodePickerIndex in 0 until episodes.lastIndex) episodes.getOrNull(episodePickerIndex + 1) else null
     val episodeTotal = detailAnime.episodeCount?.takeIf { it > 0 } ?: episodes.size
 
     val playClickSound = LocalNavigationSound.current
@@ -437,8 +436,6 @@ internal fun DetailsScreen(
                         episode = episodePickerEpisode,
                         episodeIndex = episodePickerIndex,
                         episodeTotal = episodeTotal,
-                        previousEpisode = previousPickerEpisode,
-                        nextPickerEpisode = nextPickerEpisode,
                         inWatchlist = inWatchlist,
                         inHistory = inHistory,
                         isTouch = isTouch,
@@ -515,8 +512,6 @@ internal fun DetailsScreen(
                         episode = episodePickerEpisode,
                         episodeIndex = episodePickerIndex,
                         episodeTotal = episodeTotal,
-                        previousEpisode = previousPickerEpisode,
-                        nextPickerEpisode = nextPickerEpisode,
                         inWatchlist = inWatchlist,
                         inHistory = inHistory,
                         isTouch = isTouch,
@@ -671,8 +666,6 @@ private fun DetailPlaybackActions(
     episode: Episode?,
     episodeIndex: Int,
     episodeTotal: Int,
-    previousEpisode: Episode?,
-    nextPickerEpisode: Episode?,
     inWatchlist: Boolean,
     inHistory: Boolean,
     isTouch: Boolean,
@@ -735,8 +728,6 @@ private fun DetailPlaybackActions(
             episode = episode,
             episodeIndex = episodeIndex,
             episodeTotal = episodeTotal,
-            previousEpisode = previousEpisode,
-            nextPickerEpisode = nextPickerEpisode,
             isPortrait = isPortrait,
             isTouch = isTouch,
             onStepEpisode = onStepEpisode,
@@ -871,8 +862,6 @@ private fun DetailEpisodeStepper(
     episode: Episode?,
     episodeIndex: Int,
     episodeTotal: Int,
-    previousEpisode: Episode?,
-    nextPickerEpisode: Episode?,
     isPortrait: Boolean,
     isTouch: Boolean,
     onStepEpisode: (Episode) -> Unit,
@@ -883,13 +872,30 @@ private fun DetailEpisodeStepper(
     val playClickSound = LocalNavigationSound.current
     val activeEpisode = episode?.takeIf { episodes.isNotEmpty() }
     val enabled = activeEpisode != null
+    val activeIndex = episodeIndex.takeIf { it in episodes.indices }
+        ?: activeEpisode?.let { ep -> episodes.indexOfFirst { it.id == ep.id } }
+        ?: -1
+    val canStepPrev = activeIndex > 0
+    val canStepNext = activeIndex in 0 until episodes.lastIndex
     var focused by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
     val hovered by interactionSource.collectIsHoveredAsState()
-    val prevHover = remember { MutableInteractionSource() }
-    val nextHover = remember { MutableInteractionSource() }
-    val isPrevHovered by prevHover.collectIsHoveredAsState()
-    val isNextHovered by nextHover.collectIsHoveredAsState()
+
+    val currentEpisodes = rememberUpdatedState(episodes)
+    val currentActiveIndex = rememberUpdatedState(activeIndex)
+    val currentPlayClickSound = rememberUpdatedState(playClickSound)
+    val currentOnStepEpisode = rememberUpdatedState(onStepEpisode)
+    val stepEpisodeBy: (Int) -> Unit = { delta ->
+        val epList = currentEpisodes.value
+        val idx = currentActiveIndex.value
+        if (idx in epList.indices) {
+            val targetIdx = (idx + delta).coerceIn(0, epList.lastIndex)
+            if (targetIdx != idx) {
+                currentPlayClickSound.value()
+                currentOnStepEpisode.value(epList[targetIdx])
+            }
+        }
+    }
 
     val bgColor = when {
         !enabled -> Color(0xFF252525)
@@ -912,31 +918,19 @@ private fun DetailEpisodeStepper(
                 if (!enabled || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (event.key) {
                     Key.DirectionLeft -> {
-                        previousEpisode?.let {
-                            playClickSound()
-                            onStepEpisode(it)
-                        }
+                        stepEpisodeBy(-1)
                         true
                     }
                     Key.DirectionRight -> {
-                        nextPickerEpisode?.let {
-                            playClickSound()
-                            onStepEpisode(it)
-                        }
+                        stepEpisodeBy(1)
                         true
                     }
-                    Key.PageUp -> {
-                        if (episodeIndex > 0) {
-                            playClickSound()
-                            onStepEpisode(episodes[(episodeIndex - 10).coerceAtLeast(0)])
-                        }
+                    Key.PageUp, Key.ChannelUp -> {
+                        stepEpisodeBy(-10)
                         true
                     }
-                    Key.PageDown -> {
-                        if (episodeIndex in 0 until episodes.lastIndex) {
-                            playClickSound()
-                            onStepEpisode(episodes[(episodeIndex + 10).coerceAtMost(episodes.lastIndex)])
-                        }
+                    Key.PageDown, Key.ChannelDown -> {
+                        stepEpisodeBy(10)
                         true
                     }
                     else -> false
@@ -949,31 +943,15 @@ private fun DetailEpisodeStepper(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(
-            text = IconGlyphs.Remove,
-            fontFamily = LocalIconFont.current,
-            color = when {
-                !enabled -> Color(0xFF666666)
-                isPrevHovered -> colors.accent1
-                else -> Color.White
-            },
-            fontSize = fsSp(tokens.fs13),
-            modifier = Modifier
-                .hoverable(interactionSource = prevHover, enabled = enabled && previousEpisode != null)
-                .then(
-                    if (enabled && previousEpisode != null) {
-                        Modifier.pointerInput(previousEpisode.id) {
-                            detectTapGestures {
-                                playClickSound()
-                                onStepEpisode(previousEpisode)
-                            }
-                        }
-                    } else Modifier
-                )
-                .padding(
-                    horizontal = if (isTouch) tokens.u * 0.8f else tokens.u * 0.45f,
-                    vertical = tokens.u * 0.3f
-                )
+        DetailEpisodeStepIcon(
+            glyph = IconGlyphs.Remove,
+            enabled = enabled,
+            canStep = canStepPrev,
+            episodes = episodes,
+            isTouch = isTouch,
+            tapDelta = -1,
+            longDelta = -10,
+            onStepBy = stepEpisodeBy
         )
 
         Text(
@@ -989,33 +967,76 @@ private fun DetailEpisodeStepper(
             modifier = Modifier.weight(1f)
         )
 
-        Text(
-            text = IconGlyphs.Add,
-            fontFamily = LocalIconFont.current,
-            color = when {
-                !enabled -> Color(0xFF666666)
-                isNextHovered -> colors.accent1
-                else -> Color.White
-            },
-            fontSize = fsSp(tokens.fs13),
-            modifier = Modifier
-                .hoverable(interactionSource = nextHover, enabled = enabled && nextPickerEpisode != null)
-                .then(
-                    if (enabled && nextPickerEpisode != null) {
-                        Modifier.pointerInput(nextPickerEpisode.id) {
-                            detectTapGestures {
-                                playClickSound()
-                                onStepEpisode(nextPickerEpisode)
-                            }
-                        }
-                    } else Modifier
-                )
-                .padding(
-                    horizontal = if (isTouch) tokens.u * 0.8f else tokens.u * 0.45f,
-                    vertical = tokens.u * 0.3f
-                )
+        DetailEpisodeStepIcon(
+            glyph = IconGlyphs.Add,
+            enabled = enabled,
+            canStep = canStepNext,
+            episodes = episodes,
+            isTouch = isTouch,
+            tapDelta = 1,
+            longDelta = 10,
+            onStepBy = stepEpisodeBy
         )
     }
+}
+
+@Composable
+private fun DetailEpisodeStepIcon(
+    glyph: String,
+    enabled: Boolean,
+    canStep: Boolean,
+    episodes: List<Episode>,
+    isTouch: Boolean,
+    tapDelta: Int,
+    longDelta: Int,
+    onStepBy: (Int) -> Unit
+) {
+    val tokens = LocalAnimeTvTokens.current
+    val colors = LocalAnimeTvColors.current
+    val hoverSource = remember { MutableInteractionSource() }
+    val hovered by hoverSource.collectIsHoveredAsState()
+    var pressed by remember { mutableStateOf(false) }
+    val currentCanStep = rememberUpdatedState(canStep)
+    val currentOnStepBy = rememberUpdatedState(onStepBy)
+
+    Text(
+        text = glyph,
+        fontFamily = LocalIconFont.current,
+        color = when {
+            !enabled -> Color(0xFF666666)
+            (hovered || pressed) && canStep -> colors.accent1
+            else -> Color.White
+        },
+        fontSize = fsSp(tokens.fs13),
+        modifier = Modifier
+            .hoverable(interactionSource = hoverSource, enabled = enabled && canStep)
+            .then(
+                if (enabled) {
+                    Modifier.pointerInput(enabled, episodes) {
+                        try {
+                            detectTapGestures(
+                                onPress = {
+                                    if (currentCanStep.value) pressed = true
+                                    try {
+                                        tryAwaitRelease()
+                                    } finally {
+                                        pressed = false
+                                    }
+                                },
+                                onLongPress = { currentOnStepBy.value(longDelta) },
+                                onTap = { currentOnStepBy.value(tapDelta) }
+                            )
+                        } finally {
+                            pressed = false
+                        }
+                    }
+                } else Modifier
+            )
+            .padding(
+                horizontal = if (isTouch) tokens.u * 0.8f else tokens.u * 0.45f,
+                vertical = tokens.u * 0.3f
+            )
+    )
 }
 
 @Composable

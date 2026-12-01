@@ -275,14 +275,14 @@ internal fun PlaybackScreen(
     settingsOverlayOpen: Boolean = false,
     autoClearPlaybackCache: Boolean = true
 ) {
-    var activeDialog by remember { mutableStateOf<PlaybackQuickDialog?>(null) }
+    var activeDialog by remember(selectedEpisodeId, choice.url) { mutableStateOf<PlaybackQuickDialog?>(null) }
     var subtitleStyleDialogOpen by remember { mutableStateOf(false) }
-    var dialogSubtitleIndex by remember(choice.url) { mutableIntStateOf(-1) }
-    var selectedSubtitleOverride by remember(choice.url, subtitleLanguage, choice.subtitles) {
+    var dialogSubtitleIndex by remember(selectedEpisodeId, choice.url) { mutableIntStateOf(-1) }
+    var selectedSubtitleOverride by remember(selectedEpisodeId, choice.url, subtitleLanguage, choice.subtitles) {
         mutableStateOf<Int?>(null)
     }
-    var availableAudioLanguages by remember(choice.url) { mutableStateOf<Set<String>>(emptySet()) }
-    var detectedVideoHeights by remember(choice.url) { mutableStateOf<List<Int>>(emptyList()) }
+    var availableAudioLanguages by remember(selectedEpisodeId, choice.url) { mutableStateOf<Set<String>>(emptySet()) }
+    var detectedVideoHeights by remember(selectedEpisodeId, choice.url) { mutableStateOf<List<Int>>(emptyList()) }
 
     val selectedAudioLanguage = AudioLanguageCatalog.all.firstOrNull { it.code == audioLanguage }
         ?: AudioLanguageCatalog.all.first()
@@ -841,8 +841,8 @@ internal fun PlaybackOsdContent(
         }
     }
 
-    var osdVisible by remember(metadataTitle, episodeLabel) { mutableStateOf(true) }
-    var activeZone by remember(metadataTitle, episodeLabel) {
+    var osdVisible by remember(selectedEpisodeId, metadataTitle, episodeLabel) { mutableStateOf(true) }
+    var activeZone by remember(selectedEpisodeId, metadataTitle, episodeLabel) {
         mutableStateOf(
             if (hasError) PlaybackMenuZone.TRACKS else PlaybackMenuZone.SETTINGS
         )
@@ -994,7 +994,7 @@ internal fun PlaybackOsdContent(
         if (!hasError) osdVisible = false
     }
     val gestureClock = remember { TimeSource.Monotonic.markNow() }
-    var gestureSeekMs by remember { mutableStateOf<Long?>(null) }
+    var gestureSeekMs by remember(selectedEpisodeId) { mutableStateOf<Long?>(null) }
     LaunchedEffect(gestureSeekMs) {
         val target = gestureSeekMs ?: return@LaunchedEffect
         snapshotFlow { readPositionMs() }.first { abs(it - target) < 1_000L }
