@@ -27,7 +27,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -81,6 +80,10 @@ import com.paregi.animetv.core.ui.ConfirmDialog
 import com.paregi.animetv.core.ui.ListOrderDialog
 import com.paregi.animetv.core.ui.ListOrderItem
 import com.paregi.animetv.core.ui.ListOrderMode
+import com.paregi.animetv.core.ui.ModalBorderColor
+import com.paregi.animetv.core.ui.ModalButtonBg
+import com.paregi.animetv.core.ui.ModalCardBg
+import com.paregi.animetv.core.ui.ModalWindowBg
 import com.paregi.animetv.core.ui.SettingsGroupTitle
 import com.paregi.animetv.domain.AccountProvider
 import com.paregi.animetv.domain.AccountRepository
@@ -1348,8 +1351,10 @@ private fun DiagnosticLogsDialog(
             contentAlignment = Alignment.Center
         ) {
             val windowWidth = (tokens.vw * if (tokens.portrait) 92f else 82f).coerceAtMost(960.dp)
-            val cornerRadius = tokens.u * 0.8f
-            val borderThickness = (tokens.u * 0.1f).coerceAtLeast(1.dp)
+            val cornerRadius = (tokens.u * 2.2f).coerceIn(18.dp, 26.dp)
+            val windowShape = RoundedCornerShape(cornerRadius)
+            val cardShape = RoundedCornerShape((tokens.u * 1.6f).coerceIn(14.dp, 20.dp))
+            val logSurfaceShape = RoundedCornerShape((tokens.u * 1.2f).coerceIn(10.dp, 16.dp))
 
             Column(
                 modifier = Modifier
@@ -1357,12 +1362,12 @@ private fun DiagnosticLogsDialog(
                     .heightIn(max = tokens.vh * 85f)
                     .then(
                         if (!shadowsDisabled) {
-                            Modifier.shadow(tokens.u * 2f, RoundedCornerShape(cornerRadius), clip = false)
+                            Modifier.shadow(tokens.u * 2f, windowShape, clip = false)
                         } else Modifier
                     )
-                    .clip(RoundedCornerShape(cornerRadius))
-                    .background(Color(0xFF16161A))
-                    .border(borderThickness, Color.White.copy(alpha = 0.15f), RoundedCornerShape(cornerRadius))
+                    .clip(windowShape)
+                    .background(ModalWindowBg)
+                    .border(1.dp, ModalBorderColor, windowShape)
                     .pointerInput(Unit) { detectTapGestures {} }
                     .onPreviewKeyEvent { event ->
                         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -1395,19 +1400,23 @@ private fun DiagnosticLogsDialog(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Color(0xFF1A1A22))
-                        .padding(horizontal = tokens.u * 1.5f, vertical = tokens.u * 1f)
+                        .padding(
+                            start = tokens.u * 1.6f,
+                            end = tokens.u * 1.6f,
+                            top = tokens.u * 1.3f,
+                            bottom = tokens.u * 0.9f
+                        )
                 ) {
                     Text(
                         text = "Diagnostic Logs",
                         color = Color.White,
-                        fontSize = fsSp(tokens.fs14),
-                        lineHeight = fsSp(tokens.fs14) * 1.2f,
+                        fontSize = fsSp(tokens.fs15),
+                        lineHeight = fsSp(tokens.fs15) * 1.2f,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
                         text = "File: $logPath",
-                        color = Color(0xFF888888),
+                        color = Color(0xFF9E9EA6),
                         fontSize = fsSp(tokens.u * 0.9f),
                         lineHeight = fsSp(tokens.u * 0.9f) * 1.25f,
                         maxLines = 2,
@@ -1415,57 +1424,68 @@ private fun DiagnosticLogsDialog(
                         modifier = Modifier.padding(top = tokens.u * 0.3f)
                     )
                 }
-                HorizontalDivider(thickness = borderThickness, color = Color.White.copy(alpha = 0.10f))
 
-                if (loading) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .padding(horizontal = tokens.u * 1.0f)
+                        .clip(cardShape)
+                        .background(ModalCardBg)
+                        .padding(6.dp)
+                ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f, fill = false)
-                            .heightIn(max = tokens.vh * 52f)
-                            .background(Color(0xFF0D0E12))
-                            .padding(horizontal = tokens.u * 1.5f, vertical = tokens.u * 2f)
+                            .clip(logSurfaceShape)
+                            .background(Color(0xFF141418))
+                            .border(1.dp, ModalBorderColor, logSurfaceShape)
                     ) {
-                        Text(
-                            text = "Loading logs...",
-                            color = Color(0xFFD1D5DB),
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = fsSp(tokens.fs10),
-                            lineHeight = fsSp(tokens.fs10) * 1.4f
-                        )
-                    }
-                } else {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f, fill = false)
-                            .heightIn(max = tokens.vh * 52f)
-                            .background(Color(0xFF0D0E12)),
-                        contentPadding = PaddingValues(horizontal = tokens.u * 1.5f, vertical = tokens.u * 1f)
-                    ) {
-                        itemsIndexed(
-                            logLines,
-                            key = { idx, _ -> idx },
-                            contentType = { _, _ -> "log_line" }
-                        ) { _, line ->
-                            Text(
-                                text = line,
-                                color = Color(0xFFD1D5DB),
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = fsSp(tokens.fs10),
-                                lineHeight = fsSp(tokens.fs10) * 1.4f
-                            )
+                        if (loading) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = tokens.vh * 52f)
+                                    .padding(horizontal = tokens.u * 1.4f, vertical = tokens.u * 1.6f)
+                            ) {
+                                Text(
+                                    text = "Loading logs...",
+                                    color = Color(0xFFD1D5DB),
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = fsSp(tokens.fs10),
+                                    lineHeight = fsSp(tokens.fs10) * 1.4f
+                                )
+                            }
+                        } else {
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = tokens.vh * 52f),
+                                contentPadding = PaddingValues(horizontal = tokens.u * 1.4f, vertical = tokens.u * 1.0f)
+                            ) {
+                                itemsIndexed(
+                                    logLines,
+                                    key = { idx, _ -> idx },
+                                    contentType = { _, _ -> "log_line" }
+                                ) { _, line ->
+                                    Text(
+                                        text = line,
+                                        color = Color(0xFFD1D5DB),
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = fsSp(tokens.fs10),
+                                        lineHeight = fsSp(tokens.fs10) * 1.4f
+                                    )
+                                }
+                            }
                         }
                     }
                 }
 
-                HorizontalDivider(thickness = borderThickness, color = Color.White.copy(alpha = 0.10f))
                 FlowRow(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Color(0xFF1A1A22))
-                        .padding(horizontal = tokens.u * 1.5f, vertical = tokens.u * 0.8f),
+                        .padding(horizontal = tokens.u * 1.4f, vertical = tokens.u * 1.0f),
                     horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.8f, Alignment.End),
                     verticalArrangement = Arrangement.spacedBy(tokens.u * 0.6f),
                     itemVerticalAlignment = Alignment.CenterVertically
@@ -1503,23 +1523,21 @@ private fun LogcatButton(
     val interactionSource = remember { MutableInteractionSource() }
     val hovered by interactionSource.collectIsHoveredAsState()
     val active = focused || hovered
-    val borderThickness = (tokens.u * 0.1f).coerceAtLeast(1.dp)
 
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(tokens.u * 0.4f))
-            .background(if (active) colors.primary1 else Color(0xFF262730))
-            .border(
-                borderThickness,
-                if (active) colors.accent1 else Color.Transparent,
-                RoundedCornerShape(tokens.u * 0.4f)
+            .clip(CircleShape)
+            .background(if (active) colors.primary1 else ModalButtonBg)
+            .then(
+                if (active) Modifier.border(1.5.dp, colors.accent1, CircleShape)
+                else Modifier
             )
             .hoverable(interactionSource = interactionSource)
             .onFocusChanged { focused = it.hasFocus }
             .navigationClickable(onClick = onClick)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .navigationFocusable()
-            .padding(horizontal = tokens.u * 1.1f, vertical = tokens.u * 0.6f),
+            .padding(horizontal = tokens.u * 1.2f, vertical = tokens.u * 0.65f),
         horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.4f),
         verticalAlignment = Alignment.CenterVertically
     ) {

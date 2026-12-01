@@ -1,6 +1,7 @@
 package com.paregi.animetv.features.settings
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,11 +18,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -55,7 +56,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -72,6 +72,10 @@ import com.paregi.animetv.core.ui.ConfirmDialog
 import com.paregi.animetv.core.ui.ListOrderDialog
 import com.paregi.animetv.core.ui.ListOrderItem
 import com.paregi.animetv.core.ui.ListOrderMode
+import com.paregi.animetv.core.ui.ModalBorderColor
+import com.paregi.animetv.core.ui.ModalButtonBg
+import com.paregi.animetv.core.ui.ModalCardBg
+import com.paregi.animetv.core.ui.ModalWindowBg
 import com.paregi.animetv.core.ui.SettingsGroupTitle
 import com.paregi.animetv.domain.AccountProvider
 import com.paregi.animetv.domain.AccountState
@@ -273,11 +277,18 @@ private fun MalPasswordLoginDialog(
 
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var visible by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { visible = true }
+    val animEnabled = tokens.tim3s > 0
+    var visible by remember { mutableStateOf(!animEnabled) }
+    if (animEnabled) {
+        LaunchedEffect(Unit) { visible = true }
+    }
     val animProgress by animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
-        animationSpec = tween(durationMillis = tokens.tim3s, easing = tokens.easing)
+        animationSpec = if (animEnabled) {
+            tween(durationMillis = tokens.tim3s, easing = tokens.easing)
+        } else {
+            snap()
+        }
     )
 
     val usernameRequester = remember { FocusRequester() }
@@ -303,8 +314,9 @@ private fun MalPasswordLoginDialog(
         ) {
             val baseWidth = if (tokens.portrait) tokens.vh * 36f else tokens.vw * 40f
             val dialogWidth = baseWidth.coerceAtMost(tokens.screenWidth * 0.90f)
-            val btnWidth = dialogWidth * (if (tokens.portrait) 0.40f else 0.45f)
-            val cornerRadius = tokens.u * 0.5f
+            val dialogRadius = (tokens.u * 2.2f).coerceIn(18.dp, 26.dp)
+            val dialogShape = RoundedCornerShape(dialogRadius)
+            val cardShape = RoundedCornerShape((tokens.u * 1.6f).coerceIn(14.dp, 20.dp))
 
             Column(
                 modifier = Modifier
@@ -317,11 +329,12 @@ private fun MalPasswordLoginDialog(
                     }
                     .then(
                         if (!shadowsDisabled) {
-                            Modifier.shadow(tokens.u * 0.6f, RoundedCornerShape(cornerRadius), clip = false)
+                            Modifier.shadow(tokens.u * 0.6f, dialogShape, clip = false)
                         } else Modifier
                     )
-                    .clip(RoundedCornerShape(cornerRadius))
-                    .background(Color(0xFF222222))
+                    .clip(dialogShape)
+                    .background(ModalWindowBg)
+                    .border(1.dp, ModalBorderColor, dialogShape)
                     .pointerInput(Unit) { detectTapGestures {} }
                     .onPreviewKeyEvent { event ->
                         if (event.type == KeyEventType.KeyDown && (event.key == Key.Back || event.key == Key.Escape)) {
@@ -334,74 +347,89 @@ private fun MalPasswordLoginDialog(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Color(0xFF181818))
-                        .padding(tokens.u * 0.6f),
+                        .padding(
+                            start = tokens.u * 1.6f,
+                            end = tokens.u * 1.6f,
+                            top = tokens.u * 1.3f,
+                            bottom = tokens.u * 0.8f
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = "MyAnimeList Login",
-                        color = Color(0xFFDDDDDD),
-                        fontSize = fsSp(tokens.fs12),
+                        color = Color.White,
+                        fontSize = fsSp(tokens.fs15),
+                        lineHeight = fsSp(tokens.fs15) * 1.2f,
                         fontWeight = FontWeight.Bold
                     )
                 }
-                HorizontalDivider(thickness = (tokens.u * 0.1f).coerceAtLeast(1.dp), color = Color(0xFF121212))
 
                 if (!errorMessage.isNullOrBlank()) {
                     Text(
                         text = errorMessage,
                         color = Color(0xFFFF7A7A),
                         fontSize = fsSp(tokens.fs12),
+                        lineHeight = fsSp(tokens.fs12) * 1.3f,
                         textAlign = TextAlign.Center,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = tokens.u * 1.5f, end = tokens.u * 1.5f, top = tokens.u * 1f)
+                            .padding(start = tokens.u * 1.4f, end = tokens.u * 1.4f, bottom = tokens.u * 0.8f)
                     )
                 }
 
-                MalInputField(
-                    value = username,
-                    onValueChange = { username = it },
-                    placeholder = "Username",
-                    isPassword = false,
-                    imeAction = ImeAction.Next,
-                    focusRequester = usernameRequester,
-                    onImeAction = { runCatching { passwordRequester.requestFocus() } },
-                    accentColor = colors.accent1
-                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = tokens.u * 1.0f)
+                        .clip(cardShape)
+                        .background(ModalCardBg)
+                        .padding(tokens.u * 1.0f),
+                    verticalArrangement = Arrangement.spacedBy(tokens.u * 0.8f)
+                ) {
+                    MalInputField(
+                        value = username,
+                        onValueChange = { username = it },
+                        placeholder = "Username",
+                        isPassword = false,
+                        imeAction = ImeAction.Next,
+                        focusRequester = usernameRequester,
+                        onImeAction = { runCatching { passwordRequester.requestFocus() } },
+                        accentColor = colors.accent1
+                    )
 
-                MalInputField(
-                    value = password,
-                    onValueChange = { password = it },
-                    placeholder = "Password",
-                    isPassword = true,
-                    imeAction = ImeAction.Done,
-                    focusRequester = passwordRequester,
-                    onImeAction = {
-                        if (!submitting) onSubmit(username, password)
-                    },
-                    accentColor = colors.accent1
-                )
+                    MalInputField(
+                        value = password,
+                        onValueChange = { password = it },
+                        placeholder = "Password",
+                        isPassword = true,
+                        imeAction = ImeAction.Done,
+                        focusRequester = passwordRequester,
+                        onImeAction = {
+                            if (!submitting) onSubmit(username, password)
+                        },
+                        accentColor = colors.accent1
+                    )
+                }
 
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = tokens.u * 1f, end = tokens.u * 1f, bottom = tokens.u * 1f),
-                    horizontalArrangement = Arrangement.spacedBy(tokens.u * 1f, Alignment.CenterHorizontally),
+                        .padding(horizontal = tokens.u * 1.0f, vertical = tokens.u * 1.0f),
+                    horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.8f, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     MalDialogButton(
                         label = "Login",
-                        width = btnWidth,
                         enabled = !submitting,
                         focusRequester = loginRequester,
+                        modifier = Modifier.weight(1f),
                         onClick = { onSubmit(username, password) }
                     )
                     MalDialogButton(
                         label = "Cancel",
-                        width = btnWidth,
                         enabled = !submitting,
                         focusRequester = cancelRequester,
+                        modifier = Modifier.weight(1f),
                         onClick = onDismiss
                     )
                 }
@@ -425,17 +453,17 @@ private fun MalInputField(
     val playClickSound = LocalNavigationSound.current
     val keyboardController = LocalSoftwareKeyboardController.current
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(tokens.u * 0.4f)
-    val borderWidth = (tokens.u * 0.12f).coerceAtLeast(1.dp)
+    val shape = RoundedCornerShape((tokens.u * 1.2f).coerceIn(10.dp, 16.dp))
+    val borderWidth = if (focused) 1.5.dp else 1.dp
+    val borderColor = if (focused) accentColor else ModalBorderColor
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = tokens.u * 1f, vertical = tokens.u * 0.6f)
             .clip(shape)
-            .background(if (focused) Color(0xFF1A1A1A) else Color(0xFF111111))
-            .border(borderWidth, if (focused) accentColor else Color.Transparent, shape)
-            .padding(tokens.u * 0.6f),
+            .background(Color(0xFF101012))
+            .border(borderWidth, borderColor, shape)
+            .padding(horizontal = tokens.u * 1.0f, vertical = tokens.u * 0.85f),
         contentAlignment = Alignment.Center
     ) {
         BasicTextField(
@@ -445,6 +473,7 @@ private fun MalInputField(
             textStyle = TextStyle(
                 color = Color.White,
                 fontSize = fsSp(tokens.fs15),
+                lineHeight = fsSp(tokens.fs15) * 1.2f,
                 textAlign = TextAlign.Center
             ),
             cursorBrush = SolidColor(accentColor),
@@ -462,8 +491,9 @@ private fun MalInputField(
                     if (value.isEmpty()) {
                         Text(
                             text = placeholder,
-                            color = Color(0xFF666666),
+                            color = Color(0xFF7A7A82),
                             fontSize = fsSp(tokens.fs15),
+                            lineHeight = fsSp(tokens.fs15) * 1.2f,
                             textAlign = TextAlign.Center
                         )
                     }
@@ -497,9 +527,9 @@ private fun MalInputField(
 @Composable
 private fun MalDialogButton(
     label: String,
-    width: Dp,
     enabled: Boolean,
     focusRequester: FocusRequester,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val tokens = LocalAnimeTvTokens.current
@@ -511,20 +541,23 @@ private fun MalDialogButton(
     val bgColor = when {
         focused -> colors.primary1
         hovered -> colors.primary2
-        else -> Color(0xFF111111)
+        else -> ModalButtonBg
     }
 
     Box(
-        modifier = Modifier
-            .width(width)
-            .clip(RoundedCornerShape(tokens.u * 0.6f))
+        modifier = modifier
+            .clip(CircleShape)
             .background(bgColor)
+            .then(
+                if (focused) Modifier.border(1.5.dp, colors.accent1, CircleShape)
+                else Modifier
+            )
             .hoverable(interactionSource = interactionSource, enabled = enabled)
             .onFocusChanged { focused = it.hasFocus }
             .navigationClickable(enabled = enabled, onClick = onClick)
             .focusRequester(focusRequester)
             .navigationFocusable(enabled = enabled)
-            .padding(tokens.u * 0.6f),
+            .padding(horizontal = tokens.u * 1.0f, vertical = tokens.u * 0.75f),
         contentAlignment = Alignment.Center
     ) {
         Text(

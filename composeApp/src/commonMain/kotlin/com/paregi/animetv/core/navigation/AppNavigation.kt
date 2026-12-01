@@ -331,7 +331,7 @@ private fun PortraitNavCapsule(
     var isStripTouched by remember { mutableStateOf(false) }
     var stripWidthPx by remember { mutableFloatStateOf(0f) }
 
-    val slotWidth = tokens.vh * 5.0f
+    val slotWidth = tokens.vh * 5.9f
     val slotHeight = tokens.vh * 4.6f
     val slotWidthPx = if (stripWidthPx > 0f) {
         stripWidthPx / tabs.size
@@ -374,7 +374,7 @@ private fun PortraitNavCapsule(
                 .clip(CircleShape)
                 .background(FloatingPillBg)
                 .border(1.dp, FloatingPillHairline, CircleShape)
-                .padding(horizontal = tokens.vh * 0.8f, vertical = tokens.vh * 0.65f),
+                .padding(horizontal = tokens.vh * 1.0f, vertical = tokens.vh * 0.65f),
             verticalAlignment = Alignment.CenterVertically
         ) {
             PortraitNavIcon(
@@ -386,14 +386,14 @@ private fun PortraitNavCapsule(
                 onClick = onOpenSidebar
             )
 
-            Spacer(Modifier.width(tokens.vh * 0.6f))
+            Spacer(Modifier.width(tokens.vh * 0.85f))
             Box(
                 modifier = Modifier
                     .width(1.dp)
                     .height(tokens.vh * 2.4f)
                     .background(FloatingPillHairline)
             )
-            Spacer(Modifier.width(tokens.vh * 0.6f))
+            Spacer(Modifier.width(tokens.vh * 0.85f))
 
             Row(
                 modifier = Modifier
@@ -711,7 +711,7 @@ private fun TvHeader(
             )
         }
 
-        Spacer(Modifier.width(tokens.vw * 1f))
+        Spacer(Modifier.width(tokens.vw * 1.45f))
 
         Box(
             modifier = Modifier
@@ -730,7 +730,7 @@ private fun TvHeader(
                     drawNavSlidingPill(state = tabPillState)
                 },
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(tokens.vw * 0.25f)
+                horizontalArrangement = Arrangement.spacedBy(tokens.vw * 0.65f)
             ) {
                 mainSections.forEachIndexed { index, item ->
                     val isSelected = selected == item
@@ -793,7 +793,7 @@ private fun TvHeader(
             }
         )
 
-        Spacer(Modifier.width(tokens.vw * 1f))
+        Spacer(Modifier.width(tokens.vw * 1.45f))
 
         TvHeaderIconItem(
             section = Section.Settings,
@@ -812,7 +812,7 @@ private fun TvHeader(
         )
 
         if (showClock) {
-            Spacer(Modifier.width(tokens.vw * 1f))
+            Spacer(Modifier.width(tokens.vw * 1.45f))
             ClockLabel(headerShadow = headerShadow)
         }
     }
@@ -889,7 +889,7 @@ private fun TvHeaderItem(
             .navigationClickable(onClick = onClick)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .navigationFocusable()
-            .padding(horizontal = tokens.vw * 1.05f, vertical = tokens.vw * 0.25f),
+            .padding(horizontal = tokens.vw * 1.15f, vertical = tokens.vw * 0.25f),
         contentAlignment = Alignment.Center
     ) {
         Row(

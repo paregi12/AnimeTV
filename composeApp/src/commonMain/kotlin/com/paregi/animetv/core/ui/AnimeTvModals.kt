@@ -54,7 +54,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -106,6 +105,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
@@ -130,6 +130,18 @@ import kotlinx.coroutines.yield
 
 private val DIALOG_BR_REGEX = Regex("(?i)<br\\s*/?>")
 private val DIALOG_C_TAG_REGEX = Regex("(?i)<c>.*?</c>")
+
+internal val ModalWindowBg = Color(0xFF0E0E10)
+internal val ModalCardBg = Color(0xFF1C1C1E)
+internal val ModalBorderColor = Color(0xFF2A2A2E)
+internal val ModalRowFocusBg = Color(0xFF2C2C32)
+internal val ModalRowHoverBg = Color(0xFF252528)
+internal val ModalButtonBg = Color(0xFF26262C)
+internal val ModalIconBadgeBg = Color(0xFFE5E5EA)
+internal val ModalIconTint = Color(0xFF1C1C1E)
+
+private fun modalDialogRadius(tokens: AnimeTvTokens): Dp = (tokens.u * 2.2f).coerceIn(18.dp, 26.dp)
+private fun modalCardRadius(tokens: AnimeTvTokens): Dp = (tokens.u * 1.8f).coerceIn(14.dp, 22.dp)
 
 enum class ListOrderMode { LIST, MENU, MULTI, THEME, ORDER }
 
@@ -208,25 +220,60 @@ private fun Modifier.modalWindowSurface(
     minScale: Float,
     backgroundColor: Color,
     shadowEnabled: Boolean,
-    shadowElevation: Dp
-): Modifier = this
-    .width(width)
-    .graphicsLayer {
-        val p = animProgress.value
-        val s = minScale + (1f - minScale) * p
-        scaleX = s
-        scaleY = s
-        alpha = p
+    shadowElevation: Dp,
+    borderColor: Color? = ModalBorderColor
+): Modifier {
+    val shape = RoundedCornerShape(cornerRadius)
+    return this
+        .width(width)
+        .graphicsLayer {
+            val p = animProgress.value
+            val s = minScale + (1f - minScale) * p
+            scaleX = s
+            scaleY = s
+            alpha = p
+        }
+        .then(
+            if (shadowEnabled) Modifier.shadow(shadowElevation, shape, clip = false)
+            else Modifier
+        )
+        .clip(shape)
+        .background(backgroundColor)
+        .then(
+            if (borderColor != null) Modifier.border(1.dp, borderColor, shape)
+            else Modifier
+        )
+        .pointerInput(Unit) {
+            detectTapGestures {}
+        }
+}
+
+@Composable
+private fun ModalIconBadge(
+    icon: String,
+    size: Dp,
+    iconSize: TextUnit,
+    backgroundColor: Color,
+    iconColor: Color
+) {
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(backgroundColor),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = icon,
+            fontFamily = LocalIconFont.current,
+            color = iconColor,
+            fontSize = iconSize,
+            lineHeight = iconSize,
+            letterSpacing = 0.sp,
+            textAlign = TextAlign.Center
+        )
     }
-    .then(
-        if (shadowEnabled) Modifier.shadow(shadowElevation, RoundedCornerShape(cornerRadius), clip = false)
-        else Modifier
-    )
-    .clip(RoundedCornerShape(cornerRadius))
-    .background(backgroundColor)
-    .pointerInput(Unit) {
-        detectTapGestures {}
-    }
+}
 
 @Composable
 private fun ModalHeaderBar(
@@ -234,36 +281,35 @@ private fun ModalHeaderBar(
     titleIcon: String? = null
 ) {
     val tokens = LocalAnimeTvTokens.current
+    val badgeSize = (tokens.u * 2.6f).coerceIn(22.dp, 30.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Color(0xFF181818))
-            .padding(tokens.u * 0.6f),
-        horizontalArrangement = Arrangement.Center,
+            .padding(horizontal = tokens.u * 1.6f, top = tokens.u * 1.3f, bottom = tokens.u * 0.8f),
+        horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.7f, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (!titleIcon.isNullOrBlank()) {
-            Text(
-                text = titleIcon,
-                fontFamily = LocalIconFont.current,
-                color = Color(0xFFDDDDDD),
-                fontSize = fsSp(tokens.fs12),
-                lineHeight = fsSp(tokens.fs12) * 1.2f,
-                modifier = Modifier.padding(end = tokens.u * 0.4f)
+            ModalIconBadge(
+                icon = titleIcon,
+                size = badgeSize,
+                iconSize = fsSp(tokens.fs13),
+                backgroundColor = ModalButtonBg,
+                iconColor = Color.White
             )
         }
         Text(
             text = title,
-            color = Color(0xFFDDDDDD),
-            fontSize = fsSp(tokens.fs12),
-            lineHeight = fsSp(tokens.fs12) * 1.2f,
+            color = Color.White,
+            fontSize = fsSp(tokens.fs15),
+            lineHeight = fsSp(tokens.fs15) * 1.2f,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
             maxLines = 2,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
         )
     }
-    HorizontalDivider(thickness = (tokens.u * 0.1f).coerceAtLeast(1.dp), color = Color(0xFF121212))
 }
 
 @Composable
@@ -361,9 +407,14 @@ fun ListOrderDialog(
 
     AnimeTvModalScrim(onDismiss = onDismiss) { animProgress, tokens, colors ->
         val dialogWidth = (tokens.u * 40f).coerceAtMost(tokens.screenWidth * 0.90f)
-        val cornerRadius = tokens.u * 0.5f
+        val dialogRadius = modalDialogRadius(tokens)
+        val cardShape = RoundedCornerShape(modalCardRadius(tokens))
+        val rowShape = RoundedCornerShape((tokens.u * 1.4f).coerceIn(10.dp, 16.dp))
+        val badgeSize = (tokens.u * 2.8f).coerceIn(24.dp, 32.dp)
+        val iconSlotWidth = maxOf(tokens.u * 4f, badgeSize + tokens.u * 1.0f)
+        val hasHeader = title.isNotBlank() || headerAvatar != null || headerTrailingIcon != null
         val maxListHeight = if (bottomClearance > 0.dp) {
-            (tokens.vh * 75f).coerceAtMost((tokens.screenHeight - bottomClearance - tokens.u * 6f).coerceAtLeast(tokens.vh * 25f))
+            (tokens.vh * 75f).coerceAtMost((tokens.screenHeight - bottomClearance - tokens.u * 8f).coerceAtLeast(tokens.vh * 25f))
         } else {
             tokens.vh * 75f
         }
@@ -373,12 +424,13 @@ fun ListOrderDialog(
                 .padding(bottom = bottomClearance)
                 .modalWindowSurface(
                     width = dialogWidth,
-                    cornerRadius = cornerRadius,
+                    cornerRadius = dialogRadius,
                     animProgress = animProgress,
                     minScale = 0.8f,
-                    backgroundColor = Color(0xFF222222),
+                    backgroundColor = ModalWindowBg,
                     shadowEnabled = !shadowsDisabled,
-                    shadowElevation = tokens.u * 0.6f
+                    shadowElevation = tokens.u * 0.6f,
+                    borderColor = ModalBorderColor
                 )
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown || workingItems.isEmpty()) return@onPreviewKeyEvent false
@@ -424,13 +476,12 @@ fun ListOrderDialog(
                     }
                 }
         ) {
-            if (title.isNotBlank() || headerAvatar != null || headerTrailingIcon != null) {
+            if (hasHeader) {
                 if (headerAvatar != null) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(Color(0xFF181818))
-                            .padding(tokens.u * 1.6f),
+                            .padding(horizontal = tokens.u * 1.6f, top = tokens.u * 1.3f, bottom = tokens.u * 0.8f),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(tokens.u * 1f)
                     ) {
@@ -439,304 +490,334 @@ fun ListOrderDialog(
                         }
                         Text(
                             text = title,
-                            color = Color(0xFFDDDDDD),
-                            fontSize = fsSp(tokens.fs12),
-                            lineHeight = fsSp(tokens.fs12) * 1.2f,
+                            color = Color.White,
+                            fontSize = fsSp(tokens.fs15),
+                            lineHeight = fsSp(tokens.fs15) * 1.2f,
                             fontWeight = FontWeight.Bold,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
                         if (headerTrailingIcon != null) {
-                            Text(
-                                text = headerTrailingIcon,
-                                fontFamily = LocalIconFont.current,
-                                color = Color(0xFFDDDDDD),
-                                fontSize = fsSp(tokens.fs14),
-                                lineHeight = fsSp(tokens.fs14) * 1.15f
+                            ModalIconBadge(
+                                icon = headerTrailingIcon,
+                                size = (tokens.u * 2.6f).coerceIn(22.dp, 30.dp),
+                                iconSize = fsSp(tokens.fs13),
+                                backgroundColor = ModalButtonBg,
+                                iconColor = Color.White
                             )
                         }
                     }
-                    HorizontalDivider(thickness = (tokens.u * 0.1f).coerceAtLeast(1.dp), color = Color(0xFF121212))
                 } else {
                     ModalHeaderBar(title = title)
                 }
             }
 
-            LazyColumn(
-                state = listState,
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = maxListHeight)
+                    .padding(
+                        start = tokens.u * 1.0f,
+                        end = tokens.u * 1.0f,
+                        top = if (hasHeader) 0.dp else tokens.u * 1.0f,
+                        bottom = if (footerTip.isNullOrBlank()) tokens.u * 1.0f else tokens.u * 0.5f
+                    )
+                    .clip(cardShape)
+                    .background(ModalCardBg)
+                    .padding(horizontal = 6.dp, vertical = 6.dp)
             ) {
-                itemsIndexed(
-                    workingItems,
-                    key = { index, item -> if (hasDistinctIds) item.id else "${item.id}:$index" }
-                ) { index, item ->
-                    val requester = remember { FocusRequester() }
-                    var rowFocused by remember { mutableStateOf(false) }
-                    val interactionSource = remember { MutableInteractionSource() }
-                    val rowHovered by interactionSource.collectIsHoveredAsState()
-                    var rowHeightPx by remember { mutableFloatStateOf(0f) }
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = maxListHeight)
+                ) {
+                    itemsIndexed(
+                        workingItems,
+                        key = { index, item -> if (hasDistinctIds) item.id else "${item.id}:$index" }
+                    ) { index, item ->
+                        val requester = remember { FocusRequester() }
+                        var rowFocused by remember { mutableStateOf(false) }
+                        val interactionSource = remember { MutableInteractionSource() }
+                        val rowHovered by interactionSource.collectIsHoveredAsState()
+                        var rowHeightPx by remember { mutableFloatStateOf(0f) }
 
-                    LaunchedEffect(pendingFocusIndex) {
-                        if (pendingFocusIndex == index) {
-                            yield()
-                            runCatching { requester.requestFocus() }
-                            pendingFocusIndex = null
+                        LaunchedEffect(pendingFocusIndex) {
+                            if (pendingFocusIndex == index) {
+                                yield()
+                                runCatching { requester.requestFocus() }
+                                pendingFocusIndex = null
+                            }
                         }
-                    }
 
-                    val rowBackground = when {
-                        rowFocused -> Color(0xFF444444)
-                        rowHovered -> Color(0xFF1A1A1A)
-                        else -> Color.Transparent
-                    }
-                    val contentAlpha = if (!item.enabled || item.disabledByOther) 0.4f else 1f
-                    val verticalPad = if (tokens.portrait) tokens.vh * 1.6f else tokens.vw * 1.0f
+                        val rowBackground = when {
+                            rowFocused -> ModalRowFocusBg
+                            rowHovered -> ModalRowHoverBg
+                            else -> Color.Transparent
+                        }
+                        val rowEnabled = item.enabled && !item.disabledByOther
+                        val contentAlpha = if (!rowEnabled) 0.4f else 1f
+                        val badgeBg = if (rowEnabled) ModalIconBadgeBg else Color(0xFF6C6C70)
+                        val verticalPad = (if (tokens.portrait) tokens.vh * 1.5f else tokens.vw * 1.0f).coerceIn(9.dp, 15.dp)
 
-                    val currentIndex by rememberUpdatedState(index)
-                    var dragDeltaY by remember(item.id) { mutableFloatStateOf(0f) }
+                        val currentIndex by rememberUpdatedState(index)
+                        var dragDeltaY by remember(item.id) { mutableFloatStateOf(0f) }
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .onSizeChanged { rowHeightPx = it.height.toFloat() }
-                            .background(rowBackground)
-                            .hoverable(interactionSource = interactionSource)
-                            .onFocusChanged { state ->
-                                val active = state.hasFocus
-                                rowFocused = active
-                                if (active) {
-                                    focusedIndex = index
-                                }
-                            }
-                            .navigationClickable(enabled = item.enabled) {
-                                when (mode) {
-                                    ListOrderMode.MULTI, ListOrderMode.ORDER -> toggleOrderItem(index)
-                                    ListOrderMode.LIST, ListOrderMode.MENU, ListOrderMode.THEME -> onSelect(index, item)
-                                }
-                            }
-                            .focusRequester(requester)
-                            .navigationFocusable(enabled = item.enabled)
-                            .padding(
-                                start = tokens.u * 2f,
-                                end = tokens.u * 2f,
-                                top = verticalPad,
-                                bottom = verticalPad
-                            ),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        val iconSlotModifier = Modifier.width(tokens.u * 4f)
-                        when (mode) {
-                            ListOrderMode.LIST, ListOrderMode.THEME -> {
-                                Box(modifier = iconSlotModifier, contentAlignment = Alignment.CenterStart) {
-                                    if (item.icon != null) {
-                                        Text(
-                                            text = item.icon,
-                                            fontFamily = LocalIconFont.current,
-                                            color = Color.White.copy(alpha = contentAlpha),
-                                            fontSize = fsSp(tokens.fs17)
-                                        )
-                                    } else {
-                                        Text(
-                                            text = if (item.selected) IconGlyphs.RadioChecked else IconGlyphs.RadioUnchecked,
-                                            fontFamily = LocalIconFont.current,
-                                            color = if (item.selected) colors.accent1 else Color(0xFF666666),
-                                            fontSize = fsSp(tokens.fs17)
-                                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onSizeChanged { rowHeightPx = it.height.toFloat() }
+                                .clip(rowShape)
+                                .background(rowBackground, rowShape)
+                                .then(
+                                    if (rowFocused) Modifier.border(1.5.dp, colors.accent1, rowShape)
+                                    else Modifier
+                                )
+                                .hoverable(interactionSource = interactionSource, enabled = item.enabled)
+                                .onFocusChanged { state ->
+                                    val active = state.hasFocus
+                                    rowFocused = active
+                                    if (active) {
+                                        focusedIndex = index
                                     }
                                 }
-                            }
-                            ListOrderMode.MENU, ListOrderMode.MULTI -> {
-                                Box(modifier = iconSlotModifier, contentAlignment = Alignment.CenterStart) {
-                                    when {
-                                        item.avatarDrawable != null -> Image(
-                                            painter = platformImagePainter(item.avatarDrawable),
-                                            contentDescription = item.title,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.size(tokens.u * 3f).clip(CircleShape)
-                                        )
-                                        !item.avatarUrl.isNullOrBlank() -> {
-                                            val platformContext = LocalPlatformContext.current
-                                            val density = LocalDensity.current
-                                            val avatarSize = tokens.u * 3f
-                                            val avatarPx = with(density) { avatarSize.roundToPx().coerceAtLeast(1) }
-                                            val avatarRequest = remember(platformContext, item.avatarUrl, avatarPx) {
-                                                ImageRequest.Builder(platformContext)
-                                                    .data(item.avatarUrl)
-                                                    .size(avatarPx, avatarPx)
-                                                    .precision(Precision.INEXACT)
-                                                    .build()
-                                            }
-                                            AsyncImage(
-                                                model = avatarRequest,
-                                                contentDescription = item.title,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.size(avatarSize).clip(CircleShape)
+                                .navigationClickable(enabled = item.enabled) {
+                                    when (mode) {
+                                        ListOrderMode.MULTI, ListOrderMode.ORDER -> toggleOrderItem(index)
+                                        ListOrderMode.LIST, ListOrderMode.MENU, ListOrderMode.THEME -> onSelect(index, item)
+                                    }
+                                }
+                                .focusRequester(requester)
+                                .navigationFocusable(enabled = item.enabled)
+                                .padding(
+                                    start = tokens.u * 1.4f,
+                                    end = tokens.u * 1.4f,
+                                    top = verticalPad,
+                                    bottom = verticalPad
+                                ),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val iconSlotModifier = Modifier.width(iconSlotWidth)
+                            when (mode) {
+                                ListOrderMode.LIST, ListOrderMode.THEME -> {
+                                    Box(modifier = iconSlotModifier, contentAlignment = Alignment.CenterStart) {
+                                        if (item.icon != null) {
+                                            ModalIconBadge(
+                                                icon = item.icon,
+                                                size = badgeSize,
+                                                iconSize = fsSp(tokens.fs14),
+                                                backgroundColor = badgeBg,
+                                                iconColor = ModalIconTint.copy(alpha = contentAlpha)
+                                            )
+                                        } else {
+                                            Text(
+                                                text = if (item.selected) IconGlyphs.RadioChecked else IconGlyphs.RadioUnchecked,
+                                                fontFamily = LocalIconFont.current,
+                                                color = (if (item.selected) colors.accent1 else Color(0xFF8E8E93)).copy(alpha = contentAlpha),
+                                                fontSize = fsSp(tokens.fs17)
                                             )
                                         }
-                                        else -> Text(
-                                            text = item.icon ?: IconGlyphs.ArrowRight,
+                                    }
+                                }
+                                ListOrderMode.MENU, ListOrderMode.MULTI -> {
+                                    Box(modifier = iconSlotModifier, contentAlignment = Alignment.CenterStart) {
+                                        when {
+                                            item.avatarDrawable != null -> Image(
+                                                painter = platformImagePainter(item.avatarDrawable),
+                                                contentDescription = item.title,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.size(tokens.u * 3f).clip(CircleShape)
+                                            )
+                                            !item.avatarUrl.isNullOrBlank() -> {
+                                                val platformContext = LocalPlatformContext.current
+                                                val density = LocalDensity.current
+                                                val avatarSize = tokens.u * 3f
+                                                val avatarPx = with(density) { avatarSize.roundToPx().coerceAtLeast(1) }
+                                                val avatarRequest = remember(platformContext, item.avatarUrl, avatarPx) {
+                                                    ImageRequest.Builder(platformContext)
+                                                        .data(item.avatarUrl)
+                                                        .size(avatarPx, avatarPx)
+                                                        .precision(Precision.INEXACT)
+                                                        .build()
+                                                }
+                                                AsyncImage(
+                                                    model = avatarRequest,
+                                                    contentDescription = item.title,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.size(avatarSize).clip(CircleShape)
+                                                )
+                                            }
+                                            else -> ModalIconBadge(
+                                                icon = item.icon ?: IconGlyphs.ArrowRight,
+                                                size = badgeSize,
+                                                iconSize = fsSp(tokens.fs14),
+                                                backgroundColor = badgeBg,
+                                                iconColor = ModalIconTint.copy(alpha = contentAlpha)
+                                            )
+                                        }
+                                    }
+                                }
+                                ListOrderMode.ORDER -> {
+                                    Box(
+                                        modifier = iconSlotModifier.pointerInput(item.id) {
+                                            detectVerticalDragGestures(
+                                                onDragStart = {
+                                                    dragDeltaY = 0f
+                                                    draggingId = item.id
+                                                },
+                                                onDragEnd = {
+                                                    dragDeltaY = 0f
+                                                    draggingId = null
+                                                },
+                                                onDragCancel = {
+                                                    dragDeltaY = 0f
+                                                    draggingId = null
+                                                },
+                                                onVerticalDrag = { change, dragAmount ->
+                                                    change.consume()
+                                                    val step = (rowHeightPx * 0.7f).coerceAtLeast(32f)
+                                                    dragDeltaY += dragAmount
+                                                    while (dragDeltaY > step) {
+                                                        dragDeltaY -= step
+                                                        moveOrderItem(currentIndex, 1)
+                                                    }
+                                                    while (dragDeltaY < -step) {
+                                                        dragDeltaY += step
+                                                        moveOrderItem(currentIndex, -1)
+                                                    }
+                                                }
+                                            )
+                                        },
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        Text(
+                                            text = IconGlyphs.DragIndicator,
                                             fontFamily = LocalIconFont.current,
-                                            color = Color.White.copy(alpha = contentAlpha),
-                                            fontSize = fsSp(tokens.fs17)
+                                            color = if (draggingId == item.id) colors.accent1 else Color.White.copy(alpha = contentAlpha),
+                                            fontSize = fsSp(tokens.fs17),
+                                            lineHeight = fsSp(tokens.fs17) * 1.15f
                                         )
                                     }
                                 }
                             }
-                            ListOrderMode.ORDER -> {
-                                Box(
-                                    modifier = iconSlotModifier.pointerInput(item.id) {
-                                        detectVerticalDragGestures(
-                                            onDragStart = {
-                                                dragDeltaY = 0f
-                                                draggingId = item.id
-                                            },
-                                            onDragEnd = {
-                                                dragDeltaY = 0f
-                                                draggingId = null
-                                            },
-                                            onDragCancel = {
-                                                dragDeltaY = 0f
-                                                draggingId = null
-                                            },
-                                            onVerticalDrag = { change, dragAmount ->
-                                                change.consume()
-                                                val step = (rowHeightPx * 0.7f).coerceAtLeast(32f)
-                                                dragDeltaY += dragAmount
-                                                while (dragDeltaY > step) {
-                                                    dragDeltaY -= step
-                                                    moveOrderItem(currentIndex, 1)
-                                                }
-                                                while (dragDeltaY < -step) {
-                                                    dragDeltaY += step
-                                                    moveOrderItem(currentIndex, -1)
-                                                }
-                                            }
-                                        )
-                                    },
-                                    contentAlignment = Alignment.CenterStart
+
+                            if (item.inlineValue && !item.value.isNullOrBlank()) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = IconGlyphs.DragIndicator,
-                                        fontFamily = LocalIconFont.current,
-                                        color = if (draggingId == item.id) colors.accent1 else Color.White.copy(alpha = contentAlpha),
-                                        fontSize = fsSp(tokens.fs17),
-                                        lineHeight = fsSp(tokens.fs17) * 1.15f
+                                        text = item.title,
+                                        color = Color.White.copy(alpha = contentAlpha),
+                                        fontSize = fsSp(tokens.fs15),
+                                        lineHeight = fsSp(tokens.fs15) * 1.15f,
+                                        modifier = Modifier
+                                            .width(minOf(tokens.u * 15f, dialogWidth * 0.40f))
+                                            .padding(end = tokens.u * 0.6f)
                                     )
-                                }
-                            }
-                        }
-
-                        if (item.inlineValue && !item.value.isNullOrBlank()) {
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = item.title,
-                                    color = Color.White.copy(alpha = contentAlpha),
-                                    fontSize = fsSp(tokens.fs15),
-                                    lineHeight = fsSp(tokens.fs15) * 1.15f,
-                                    modifier = Modifier
-                                        .width(minOf(tokens.u * 15f, dialogWidth * 0.40f))
-                                        .padding(end = tokens.u * 0.6f)
-                                )
-                                Text(
-                                    text = item.value,
-                                    color = colors.accent1.copy(alpha = contentAlpha),
-                                    fontSize = fsSp(tokens.fs14),
-                                    lineHeight = fsSp(tokens.fs14) * 1.15f,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        } else {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = item.title,
-                                    color = Color.White.copy(alpha = contentAlpha),
-                                    fontSize = fsSp(tokens.fs15),
-                                    lineHeight = fsSp(tokens.fs15) * 1.15f
-                                )
-                                if (!item.value.isNullOrBlank()) {
                                     Text(
                                         text = item.value,
                                         color = colors.accent1.copy(alpha = contentAlpha),
-                                        fontSize = fsSp(tokens.fs12),
-                                        lineHeight = fsSp(tokens.fs12) * 1.2f
+                                        fontSize = fsSp(tokens.fs14),
+                                        lineHeight = fsSp(tokens.fs14) * 1.15f,
+                                        modifier = Modifier.weight(1f)
                                     )
                                 }
-                            }
-                        }
-
-                        if (!item.rightBadge.isNullOrBlank()) {
-                            Spacer(Modifier.width(tokens.u * 0.8f))
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.3f)
-                            ) {
-                                if (!item.rightBadgeIcon.isNullOrBlank()) {
+                            } else {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = item.rightBadgeIcon,
-                                        fontFamily = LocalIconFont.current,
+                                        text = item.title,
+                                        color = Color.White.copy(alpha = contentAlpha),
+                                        fontSize = fsSp(tokens.fs15),
+                                        lineHeight = fsSp(tokens.fs15) * 1.15f
+                                    )
+                                    if (!item.value.isNullOrBlank()) {
+                                        Text(
+                                            text = item.value,
+                                            color = colors.accent1.copy(alpha = contentAlpha),
+                                            fontSize = fsSp(tokens.fs12),
+                                            lineHeight = fsSp(tokens.fs12) * 1.2f
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (!item.rightBadge.isNullOrBlank()) {
+                                Spacer(Modifier.width(tokens.u * 0.8f))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.3f)
+                                ) {
+                                    if (!item.rightBadgeIcon.isNullOrBlank()) {
+                                        Text(
+                                            text = item.rightBadgeIcon,
+                                            fontFamily = LocalIconFont.current,
+                                            color = colors.accent1,
+                                            fontSize = fsSp(tokens.fs10),
+                                            lineHeight = fsSp(tokens.fs10) * 1.2f
+                                        )
+                                    }
+                                    Text(
+                                        text = item.rightBadge,
                                         color = colors.accent1,
                                         fontSize = fsSp(tokens.fs10),
                                         lineHeight = fsSp(tokens.fs10) * 1.2f
                                     )
                                 }
-                                Text(
-                                    text = item.rightBadge,
-                                    color = colors.accent1,
-                                    fontSize = fsSp(tokens.fs10),
-                                    lineHeight = fsSp(tokens.fs10) * 1.2f
-                                )
                             }
-                        }
 
-                        if (mode == ListOrderMode.THEME && item.swatches.isNotEmpty()) {
-                            Spacer(Modifier.width(tokens.u * 0.8f))
-                            Row {
-                                item.swatches.forEach { swatch ->
-                                    Box(modifier = Modifier.size(tokens.fs14).background(swatch))
+                            if (mode == ListOrderMode.THEME && item.swatches.isNotEmpty()) {
+                                Spacer(Modifier.width(tokens.u * 0.8f))
+                                Row(horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.35f)) {
+                                    item.swatches.forEach { swatch ->
+                                        Box(
+                                            modifier = Modifier
+                                                .size(tokens.fs13)
+                                                .clip(CircleShape)
+                                                .background(swatch)
+                                        )
+                                    }
                                 }
                             }
-                        }
 
-                        if (mode == ListOrderMode.MULTI) {
-                            Spacer(Modifier.width(tokens.u * 0.8f))
-                            Text(
-                                text = if (item.selected) IconGlyphs.Check else IconGlyphs.Clear,
-                                fontFamily = LocalIconFont.current,
-                                color = if (item.selected) colors.accent1 else Color(0xFF666666),
-                                fontSize = fsSp(tokens.fs17),
-                                lineHeight = fsSp(tokens.fs17) * 1.15f
-                            )
-                        }
+                            if (mode == ListOrderMode.MULTI) {
+                                Spacer(Modifier.width(tokens.u * 0.8f))
+                                Text(
+                                    text = if (item.selected) IconGlyphs.Check else IconGlyphs.Clear,
+                                    fontFamily = LocalIconFont.current,
+                                    color = (if (item.selected) colors.accent1 else Color(0xFF8E8E93)).copy(alpha = contentAlpha),
+                                    fontSize = fsSp(tokens.fs17),
+                                    lineHeight = fsSp(tokens.fs17) * 1.15f
+                                )
+                            }
 
-                        if (mode == ListOrderMode.ORDER) {
-                            Spacer(Modifier.width(tokens.u * 0.8f))
-                            AnimeTvSwitch(
-                                checked = item.selected,
-                                enabled = item.enabled && !item.disabledByOther
-                            )
+                            if (mode == ListOrderMode.ORDER) {
+                                Spacer(Modifier.width(tokens.u * 0.8f))
+                                AnimeTvSwitch(
+                                    checked = item.selected,
+                                    enabled = item.enabled && !item.disabledByOther
+                                )
+                            }
                         }
                     }
                 }
             }
 
             if (!footerTip.isNullOrBlank()) {
-                HorizontalDivider(thickness = (tokens.u * 0.1f).coerceAtLeast(1.dp), color = Color(0xFF282828))
                 Text(
                     text = footerTip,
-                    color = Color(0xFF888888),
+                    color = Color(0xFF9E9EA6),
                     fontSize = fsSp(tokens.fs8),
                     lineHeight = fsSp(tokens.fs8) * 1.25f,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Color(0xFF1E1E1E))
-                        .padding(tokens.u * 0.6f)
+                        .padding(
+                            start = tokens.u * 1.2f,
+                            end = tokens.u * 1.2f,
+                            top = tokens.u * 0.2f,
+                            bottom = tokens.u * 1.0f
+                        )
                 )
             }
         }
@@ -844,17 +925,21 @@ fun ConfirmDialog(
         val baseWidth = if (tokens.portrait) tokens.vh * 36f else tokens.vw * 40f
         val dialogWidth = baseWidth.coerceAtMost(tokens.screenWidth * 0.90f)
         val btnWidth = dialogWidth * (if (tokens.portrait) 0.40f else 0.45f)
+        val dialogRadius = modalDialogRadius(tokens)
+        val cardShape = RoundedCornerShape(modalCardRadius(tokens))
+        val hasTitle = !title.isNullOrBlank()
 
         Column(
             modifier = Modifier
                 .modalWindowSurface(
                     width = dialogWidth,
-                    cornerRadius = tokens.u * 0.5f,
+                    cornerRadius = dialogRadius,
                     animProgress = animProgress,
                     minScale = 0.8f,
-                    backgroundColor = Color(0xFF222222),
+                    backgroundColor = ModalWindowBg,
                     shadowEnabled = !shadowsDisabled,
-                    shadowElevation = tokens.u * 0.6f
+                    shadowElevation = tokens.u * 0.6f,
+                    borderColor = ModalBorderColor
                 )
                 .onPreviewKeyEvent { event ->
                     if (event.type == KeyEventType.KeyDown && (event.key == Key.Back || event.key == Key.Escape)) {
@@ -872,16 +957,27 @@ fun ConfirmDialog(
             val parsedMessage = remember(message, headingSize) {
                 parseDialogMarkup(message, headingSize = headingSize)
             }
-            Text(
-                text = parsedMessage,
-                color = Color(0xFFAAAAAA),
-                fontSize = fsSp(tokens.fs15),
-                lineHeight = fsSp(tokens.fs15) * 1.4f,
-                textAlign = if (title.isNullOrBlank()) TextAlign.Center else TextAlign.Start,
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = tokens.u * 1.5f, end = tokens.u * 1.5f, top = tokens.u * 1.5f)
-            )
+                    .padding(
+                        start = tokens.u * 1.0f,
+                        end = tokens.u * 1.0f,
+                        top = if (hasTitle) 0.dp else tokens.u * 1.0f
+                    )
+                    .clip(cardShape)
+                    .background(ModalCardBg)
+                    .padding(horizontal = tokens.u * 1.4f, vertical = tokens.u * 1.3f)
+            ) {
+                Text(
+                    text = parsedMessage,
+                    color = Color(0xFFD1D1D6),
+                    fontSize = fsSp(tokens.fs15),
+                    lineHeight = fsSp(tokens.fs15) * 1.4f,
+                    textAlign = if (hasTitle) TextAlign.Start else TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
 
             Row(
                 modifier = Modifier
@@ -951,6 +1047,8 @@ fun AppUpdateDialog(
     AnimeTvModalScrim(onDismiss = onDismiss) { animProgress, tokens, colors ->
         val baseWidth = if (tokens.portrait) tokens.vh * 40f else tokens.vw * 48f
         val dialogWidth = baseWidth.coerceAtMost(tokens.screenWidth * 0.90f)
+        val dialogRadius = modalDialogRadius(tokens)
+        val cardShape = RoundedCornerShape(modalCardRadius(tokens))
         val density = LocalDensity.current
         val scrollStepPx = with(density) { (tokens.fs14 * 4f).toPx() }
 
@@ -958,12 +1056,13 @@ fun AppUpdateDialog(
             modifier = Modifier
                 .modalWindowSurface(
                     width = dialogWidth,
-                    cornerRadius = tokens.u * 0.5f,
+                    cornerRadius = dialogRadius,
                     animProgress = animProgress,
                     minScale = 0.8f,
-                    backgroundColor = Color(0xFF222222),
+                    backgroundColor = ModalWindowBg,
                     shadowEnabled = !shadowsDisabled,
-                    shadowElevation = tokens.u * 0.6f
+                    shadowElevation = tokens.u * 0.6f,
+                    borderColor = ModalBorderColor
                 )
                 .onPreviewKeyEvent { event ->
                     if (event.type == KeyEventType.KeyDown && (event.key == Key.Back || event.key == Key.Escape)) {
@@ -981,11 +1080,13 @@ fun AppUpdateDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(horizontal = tokens.u * 1.0f)
                     .heightIn(max = tokens.vh * 42f)
-                    .border(
-                        width = (tokens.u * 0.1f).coerceAtLeast(1.dp),
-                        color = if (changelogFocused) colors.primary1 else Color.Transparent,
-                        shape = RoundedCornerShape(tokens.u * 0.3f)
+                    .clip(cardShape)
+                    .background(ModalCardBg)
+                    .then(
+                        if (changelogFocused) Modifier.border(1.5.dp, colors.accent1, cardShape)
+                        else Modifier
                     )
                     .onFocusChanged { changelogFocused = it.hasFocus }
                     .focusProperties { canFocus = changelogScroll.maxValue > 0 }
@@ -1011,7 +1112,7 @@ fun AppUpdateDialog(
                         }
                     }
                     .verticalScroll(changelogScroll)
-                    .padding(start = tokens.u * 1.5f, end = tokens.u * 1.5f, top = tokens.u * 1.5f),
+                    .padding(horizontal = tokens.u * 1.4f, vertical = tokens.u * 1.3f),
                 verticalArrangement = Arrangement.spacedBy(tokens.u * 0.6f)
             ) {
                 Text(
@@ -1030,7 +1131,7 @@ fun AppUpdateDialog(
                 )
                 Text(
                     text = update.changelog,
-                    color = Color(0xFFCCCCCC),
+                    color = Color(0xFFD1D1D6),
                     fontSize = fsSp(tokens.fs14),
                     lineHeight = fsSp(tokens.fs14) * 1.4f
                 )
@@ -1123,17 +1224,21 @@ fun TextPromptDialog(
     AnimeTvModalScrim(onDismiss = onDismiss) { animProgress, tokens, colors ->
         val baseWidth = if (tokens.portrait) tokens.vh * 36f else tokens.vw * 40f
         val dialogWidth = baseWidth.coerceAtMost(tokens.screenWidth * 0.90f)
+        val dialogRadius = modalDialogRadius(tokens)
+        val cardShape = RoundedCornerShape(modalCardRadius(tokens))
+        val inputShape = RoundedCornerShape((tokens.u * 1.2f).coerceIn(10.dp, 16.dp))
 
         Column(
             modifier = Modifier
                 .modalWindowSurface(
                     width = dialogWidth,
-                    cornerRadius = tokens.u * 0.5f,
+                    cornerRadius = dialogRadius,
                     animProgress = animProgress,
                     minScale = 0.8f,
-                    backgroundColor = Color(0xFF222222),
+                    backgroundColor = ModalWindowBg,
                     shadowEnabled = !shadowsDisabled,
-                    shadowElevation = tokens.u * 0.6f
+                    shadowElevation = tokens.u * 0.6f,
+                    borderColor = ModalBorderColor
                 )
                 .onPreviewKeyEvent { event ->
                     if (event.type == KeyEventType.KeyDown && (event.key == Key.Back || event.key == Key.Escape)) {
@@ -1145,85 +1250,92 @@ fun TextPromptDialog(
         ) {
             ModalHeaderBar(title = title)
 
-            if (placeholder.isNotBlank()) {
-                val headingSize = fsSp(tokens.fs20)
-                val parsedPlaceholder = remember(placeholder, headingSize) {
-                    parseDialogMarkup(placeholder, headingSize = headingSize)
-                }
-                Text(
-                    text = parsedPlaceholder,
-                    color = Color(0xFFAAAAAA),
-                    fontSize = fsSp(tokens.fs15),
-                    lineHeight = fsSp(tokens.fs15) * 1.4f,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = tokens.u * 1.5f, end = tokens.u * 1.5f, top = tokens.u * 1.5f)
-                )
-            }
-
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = tokens.u * 1f, vertical = tokens.u * 1f)
-                    .clip(RoundedCornerShape(tokens.u * 0.4f))
-                    .background(Color(0xFF111111))
-                    .border(
-                        width = (tokens.u * 0.12f).coerceAtLeast(1.dp),
-                        color = if (inputFocused) Color.White else Color.Transparent,
-                        shape = RoundedCornerShape(tokens.u * 0.4f)
-                    )
-                    .padding(tokens.u * 0.6f),
-                contentAlignment = Alignment.Center
+                    .padding(horizontal = tokens.u * 1.0f)
+                    .clip(cardShape)
+                    .background(ModalCardBg)
+                    .padding(horizontal = tokens.u * 1.2f, vertical = tokens.u * 1.2f),
+                verticalArrangement = Arrangement.spacedBy(tokens.u * 0.9f)
             ) {
-                BasicTextField(
-                    value = value,
-                    onValueChange = { raw ->
-                        val sanitized = if (isPin) raw.filter { it.isDigit() } else raw
-                        value = sanitized.take(maxLength)
-                    },
-                    singleLine = true,
-                    textStyle = TextStyle(
-                        color = Color.White,
+                if (placeholder.isNotBlank()) {
+                    val headingSize = fsSp(tokens.fs20)
+                    val parsedPlaceholder = remember(placeholder, headingSize) {
+                        parseDialogMarkup(placeholder, headingSize = headingSize)
+                    }
+                    Text(
+                        text = parsedPlaceholder,
+                        color = Color(0xFFD1D1D6),
                         fontSize = fsSp(tokens.fs15),
-                        lineHeight = fsSp(tokens.fs15) * 1.2f,
-                        textAlign = TextAlign.Center
-                    ),
-                    cursorBrush = SolidColor(colors.accent1),
-                    visualTransformation = if (isPin) PasswordVisualTransformation() else VisualTransformation.None,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = if (isPin) KeyboardType.NumberPassword else KeyboardType.Text,
-                        imeAction = ImeAction.Done
-                    ),
-                    keyboardActions = KeyboardActions(onDone = { onConfirm(value) }),
+                        lineHeight = fsSp(tokens.fs15) * 1.4f,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .onFocusChanged { inputFocused = it.hasFocus }
-                        .focusRequester(inputRequester)
-                        .onPreviewKeyEvent { event ->
-                            if (event.type == KeyEventType.KeyDown) {
-                                when (event.key) {
-                                    Key.Enter, Key.NumPadEnter -> {
-                                        playClickSound()
-                                        onConfirm(value)
-                                        true
+                        .clip(inputShape)
+                        .background(Color(0xFF101012))
+                        .border(
+                            width = if (inputFocused) 1.5.dp else 1.dp,
+                            color = if (inputFocused) colors.accent1 else ModalBorderColor,
+                            shape = inputShape
+                        )
+                        .padding(horizontal = tokens.u * 1.0f, vertical = tokens.u * 0.8f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    BasicTextField(
+                        value = value,
+                        onValueChange = { raw ->
+                            val sanitized = if (isPin) raw.filter { it.isDigit() } else raw
+                            value = sanitized.take(maxLength)
+                        },
+                        singleLine = true,
+                        textStyle = TextStyle(
+                            color = Color.White,
+                            fontSize = fsSp(tokens.fs15),
+                            lineHeight = fsSp(tokens.fs15) * 1.2f,
+                            textAlign = TextAlign.Center
+                        ),
+                        cursorBrush = SolidColor(colors.accent1),
+                        visualTransformation = if (isPin) PasswordVisualTransformation() else VisualTransformation.None,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = if (isPin) KeyboardType.NumberPassword else KeyboardType.Text,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(onDone = { onConfirm(value) }),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { inputFocused = it.hasFocus }
+                            .focusRequester(inputRequester)
+                            .onPreviewKeyEvent { event ->
+                                if (event.type == KeyEventType.KeyDown) {
+                                    when (event.key) {
+                                        Key.Enter, Key.NumPadEnter -> {
+                                            playClickSound()
+                                            onConfirm(value)
+                                            true
+                                        }
+                                        Key.DirectionCenter -> {
+                                            playClickSound()
+                                            keyboardController?.show()
+                                            true
+                                        }
+                                        else -> false
                                     }
-                                    Key.DirectionCenter -> {
-                                        playClickSound()
-                                        keyboardController?.show()
-                                        true
-                                    }
-                                    else -> false
-                                }
-                            } else false
-                        }
-                )
+                                } else false
+                            }
+                    )
+                }
             }
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(IntrinsicSize.Min)
-                    .padding(start = tokens.u * 1f, end = tokens.u * 1f, bottom = tokens.u * 1f),
+                    .padding(tokens.u * 1f),
                 horizontalArrangement = Arrangement.spacedBy(tokens.u * 1f, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1261,20 +1373,24 @@ private fun DialogActionButton(
     val bgColor = when {
         focused -> colors.primary1
         hovered -> colors.primary2
-        else -> Color(0xFF111111)
+        else -> ModalButtonBg
     }
 
     Box(
         modifier = modifier
             .then(if (width != null) Modifier.width(width) else Modifier)
-            .clip(RoundedCornerShape(tokens.u * 0.6f))
+            .clip(CircleShape)
             .background(bgColor)
+            .then(
+                if (focused) Modifier.border(1.5.dp, colors.accent1, CircleShape)
+                else Modifier
+            )
             .hoverable(interactionSource = interactionSource)
             .onFocusChanged { focused = it.hasFocus }
             .navigationClickable(onClick = onClick)
             .focusRequester(focusRequester)
             .navigationFocusable()
-            .padding(horizontal = tokens.u * 0.6f, vertical = tokens.u * 0.65f),
+            .padding(horizontal = tokens.u * 1.2f, vertical = tokens.u * 0.7f),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -1282,6 +1398,7 @@ private fun DialogActionButton(
             color = Color.White,
             fontSize = fsSp(tokens.fs15),
             lineHeight = fsSp(tokens.fs15) * 1.15f,
+            fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Medium,
             textAlign = TextAlign.Center,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
@@ -1311,7 +1428,7 @@ fun AboutPopupDialog(
     }
 
     AnimeTvModalScrim(onDismiss = onDismiss) { animProgress, tokens, colors ->
-        val cardShape = RoundedCornerShape(tokens.u * 1f)
+        val cardShape = RoundedCornerShape((tokens.u * 1.6f).coerceIn(14.dp, 22.dp))
         Column(
             modifier = Modifier
                 .widthIn(min = tokens.u * 15f)
@@ -1455,6 +1572,10 @@ fun ImgPickerDialog(
     AnimeTvModalScrim(onDismiss = onDismiss) { animProgress, tokens, colors ->
         val baseWidth = if (tokens.portrait) tokens.vw * 84f else tokens.vw * 43f
         val dialogWidth = baseWidth.coerceAtMost(tokens.screenWidth * 0.94f)
+        val dialogRadius = modalDialogRadius(tokens)
+        val cardShape = RoundedCornerShape(modalCardRadius(tokens))
+        val gridShape = RoundedCornerShape((tokens.u * 1.3f).coerceIn(10.dp, 16.dp))
+        val tileShape = RoundedCornerShape(tokens.u * 0.6f)
         val gridMaxHeight = if (tokens.portrait) tokens.vw * 64f else tokens.vw * 33f
         val platformContext = LocalPlatformContext.current
         val density = LocalDensity.current
@@ -1466,12 +1587,13 @@ fun ImgPickerDialog(
             modifier = Modifier
                 .modalWindowSurface(
                     width = dialogWidth,
-                    cornerRadius = tokens.u * 0.5f,
+                    cornerRadius = dialogRadius,
                     animProgress = animProgress,
                     minScale = 0.8f,
-                    backgroundColor = Color(0xFF222222),
+                    backgroundColor = ModalWindowBg,
                     shadowEnabled = !shadowsDisabled,
-                    shadowElevation = tokens.u * 0.6f
+                    shadowElevation = tokens.u * 0.6f,
+                    borderColor = ModalBorderColor
                 )
                 .onPreviewKeyEvent { event ->
                     if (event.type == KeyEventType.KeyDown && (event.key == Key.Back || event.key == Key.Escape)) {
@@ -1483,59 +1605,65 @@ fun ImgPickerDialog(
         ) {
             ModalHeaderBar(title = title)
 
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(4),
-                state = gridState,
-                contentPadding = PaddingValues(tokens.vw * 0.25f),
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = gridMaxHeight)
-                    .background(Color.Black)
+                    .padding(start = tokens.u * 1.0f, end = tokens.u * 1.0f, bottom = tokens.u * 1.0f)
+                    .clip(cardShape)
+                    .background(ModalCardBg)
+                    .padding(6.dp)
             ) {
-                itemsIndexed(items, key = { index, item -> "${item.id}:$index" }) { index, item ->
-                    val requester = remember { FocusRequester() }
-                    var focused by remember { mutableStateOf(false) }
-                    val interactionSource = remember { MutableInteractionSource() }
-                    val hovered by interactionSource.collectIsHoveredAsState()
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(4),
+                    state = gridState,
+                    contentPadding = PaddingValues(tokens.u * 0.6f),
+                    horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.5f),
+                    verticalArrangement = Arrangement.spacedBy(tokens.u * 0.5f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = gridMaxHeight)
+                        .clip(gridShape)
+                        .background(Color(0xFF141416))
+                ) {
+                    itemsIndexed(items, key = { index, item -> "${item.id}:$index" }) { index, item ->
+                        val requester = remember { FocusRequester() }
+                        var focused by remember { mutableStateOf(false) }
+                        val interactionSource = remember { MutableInteractionSource() }
+                        val hovered by interactionSource.collectIsHoveredAsState()
 
-                    LaunchedEffect(pendingFocusIndex) {
-                        if (pendingFocusIndex == index) {
-                            yield()
-                            runCatching { requester.requestFocus() }
-                            pendingFocusIndex = null
-                        }
-                    }
-
-                    val outerBorderColor = when {
-                        focused -> Color.White
-                        hovered -> colors.primary3
-                        else -> Color.Transparent
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .aspectRatio(1f)
-                            .border(tokens.vw * 0.4f, outerBorderColor)
-                            .hoverable(interactionSource = interactionSource)
-                            .onFocusChanged {
-                                val active = it.hasFocus
-                                focused = active
-                                if (active) {
-                                    focusedItemId = item.id
-                                    focusedItemIndex = index
-                                }
+                        LaunchedEffect(pendingFocusIndex) {
+                            if (pendingFocusIndex == index) {
+                                yield()
+                                runCatching { requester.requestFocus() }
+                                pendingFocusIndex = null
                             }
-                            .navigationClickable { onSelect(item) }
-                            .focusRequester(requester)
-                            .navigationFocusable()
-                    ) {
+                        }
+
+                        val outerBorderColor = when {
+                            focused -> Color.White
+                            hovered -> colors.primary3
+                            else -> Color.Transparent
+                        }
+                        val focusBorderWidth = (tokens.u * 0.25f).coerceIn(2.dp, 3.dp)
+                        val selectedBorderWidth = (tokens.u * 0.2f).coerceIn(1.5.dp, 2.5.dp)
+                        val innerShape = RoundedCornerShape((tokens.u * 0.6f - focusBorderWidth).coerceAtLeast(2.dp))
+
                         Box(
                             modifier = Modifier
-                                .fillMaxSize()
-                                .then(
-                                    if (item.selected) Modifier.border(tokens.vw * 0.2f, colors.accent1)
-                                    else Modifier
-                                )
+                                .aspectRatio(1f)
+                                .clip(tileShape)
+                                .hoverable(interactionSource = interactionSource)
+                                .onFocusChanged {
+                                    val active = it.hasFocus
+                                    focused = active
+                                    if (active) {
+                                        focusedItemId = item.id
+                                        focusedItemIndex = index
+                                    }
+                                }
+                                .navigationClickable { onSelect(item) }
+                                .focusRequester(requester)
+                                .navigationFocusable()
                         ) {
                             when {
                                 item.drawableName != null -> Image(
@@ -1560,13 +1688,13 @@ fun ImgPickerDialog(
                                     )
                                 }
                                 else -> Box(
-                                    modifier = Modifier.fillMaxSize().background(Color(0xFF222222)),
+                                    modifier = Modifier.fillMaxSize().background(Color(0xFF26262C)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = item.icon ?: IconGlyphs.Block,
                                         fontFamily = LocalIconFont.current,
-                                        color = Color(0xFF888888),
+                                        color = Color(0xFF9E9EA6),
                                         fontSize = fsSp(tokens.vw * 5f)
                                     )
                                 }
@@ -1586,6 +1714,30 @@ fun ImgPickerDialog(
                                         .fillMaxWidth()
                                         .background(Color.Black.copy(alpha = 0.4f))
                                         .padding(tokens.vw * 0.2f)
+                                )
+                            }
+
+                            if (item.selected) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .then(
+                                            if (focused || hovered) {
+                                                Modifier
+                                                    .padding(focusBorderWidth)
+                                                    .border(selectedBorderWidth, colors.accent1, innerShape)
+                                            } else {
+                                                Modifier.border(selectedBorderWidth, colors.accent1, tileShape)
+                                            }
+                                        )
+                                )
+                            }
+
+                            if (outerBorderColor != Color.Transparent) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .border(focusBorderWidth, outerBorderColor, tileShape)
                                 )
                             }
                         }
