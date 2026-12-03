@@ -1,4 +1,7 @@
 # Changelogs
+- **1.0.4**
+  - Added Episode Navigator popup (hold episode bar) for fast episode jumping and search
+  - Fixed stale player seek, OSD, and mouse wheel callbacks across episode transitions
 - **1.0.3**
   - Redesigned Home hero section and AniList More Info UI
   - Restyled Settings and dialogs with clean card-grouped UI
