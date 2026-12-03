@@ -159,6 +159,10 @@ internal fun EpisodeNavigatorDialog(
     }
     val currentFilteredEpisodes by rememberUpdatedState(filteredEpisodes)
 
+    val currentEpisodes by rememberUpdatedState(episodes)
+    val currentBaseIndex by rememberUpdatedState(if (currentEpisodeIndex >= 0) currentEpisodeIndex else 0)
+    val currentGoInput by rememberUpdatedState(goInput)
+
     val initialScrollIndex = remember {
         currentEpisode?.let { cur -> episodes.indexOfFirst { it.id == cur.id } }
             ?.takeIf { it >= 0 }
@@ -204,15 +208,17 @@ internal fun EpisodeNavigatorDialog(
     }
 
     fun jumpByOffset(delta: Int) {
-        if (episodes.isEmpty()) return
-        val baseIndex = if (currentEpisodeIndex >= 0) currentEpisodeIndex else 0
-        val targetIndex = (baseIndex + delta).coerceIn(0, episodes.lastIndex)
-        jumpToEpisode(episodes[targetIndex])
+        val epList = currentEpisodes
+        if (epList.isEmpty()) return
+        val baseIndex = currentBaseIndex.coerceIn(0, epList.lastIndex)
+        val targetIndex = (baseIndex + delta).coerceIn(0, epList.lastIndex)
+        jumpToEpisode(epList[targetIndex])
     }
 
     fun submitGoToEpisode() {
-        val targetIndex = resolveGoTargetIndex(episodes, goInput) ?: return
-        jumpToEpisode(episodes[targetIndex])
+        val epList = currentEpisodes
+        val targetIndex = resolveGoTargetIndex(epList, currentGoInput) ?: return
+        jumpToEpisode(epList[targetIndex])
     }
 
     LaunchedEffect(pendingScrollTarget) {
@@ -296,7 +302,7 @@ internal fun EpisodeNavigatorDialog(
             }
             pendingScrollTarget = PendingScrollTarget(
                 filteredIndex = targetIdx,
-                animate = true,
+                animate = !shouldFocusList,
                 forceScroll = true,
                 focusItem = shouldFocusList,
                 nonce = ++pendingScrollNonce
@@ -353,10 +359,22 @@ internal fun EpisodeNavigatorDialog(
                 hasEpisodes = hasEpisodes,
                 goInput = goInput,
                 onGoInputChange = { goInput = sanitizeEpisodeNumberInput(it) },
-                onJumpBy = ::jumpByOffset,
-                onJumpStart = { episodes.firstOrNull()?.let { jumpToEpisode(it) } },
-                onJumpEnd = { episodes.lastOrNull()?.let { jumpToEpisode(it) } },
-                onSubmitGo = ::submitGoToEpisode,
+                onJumpBy = { delta ->
+                    keyboardController?.hide()
+                    jumpByOffset(delta)
+                },
+                onJumpStart = {
+                    keyboardController?.hide()
+                    currentEpisodes.firstOrNull()?.let { jumpToEpisode(it) }
+                },
+                onJumpEnd = {
+                    keyboardController?.hide()
+                    currentEpisodes.lastOrNull()?.let { jumpToEpisode(it) }
+                },
+                onSubmitGo = {
+                    keyboardController?.hide()
+                    submitGoToEpisode()
+                },
                 isTouch = isTouch,
                 compact = compact,
                 fieldHeight = fieldHeight,
