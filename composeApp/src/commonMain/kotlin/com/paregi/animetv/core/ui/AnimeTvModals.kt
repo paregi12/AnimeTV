@@ -140,8 +140,8 @@ internal val ModalButtonBg = Color(0xFF26262C)
 internal val ModalIconBadgeBg = Color(0xFFE5E5EA)
 internal val ModalIconTint = Color(0xFF1C1C1E)
 
-private fun modalDialogRadius(tokens: AnimeTvTokens): Dp = (tokens.u * 2.2f).coerceIn(18.dp, 26.dp)
-private fun modalCardRadius(tokens: AnimeTvTokens): Dp = (tokens.u * 1.8f).coerceIn(14.dp, 22.dp)
+internal fun modalDialogRadius(tokens: AnimeTvTokens): Dp = (tokens.u * 2.2f).coerceIn(18.dp, 26.dp)
+internal fun modalCardRadius(tokens: AnimeTvTokens): Dp = (tokens.u * 1.8f).coerceIn(14.dp, 22.dp)
 
 enum class ListOrderMode { LIST, MENU, MULTI, THEME, ORDER }
 
@@ -174,7 +174,7 @@ data class ImgPickerItem(
 )
 
 @Composable
-private fun AnimeTvModalScrim(
+internal fun AnimeTvModalScrim(
     onDismiss: () -> Unit,
     content: @Composable (animProgress: State<Float>, tokens: AnimeTvTokens, colors: AnimeTvThemeColors) -> Unit
 ) {
@@ -213,7 +213,7 @@ private fun AnimeTvModalScrim(
     }
 }
 
-private fun Modifier.modalWindowSurface(
+internal fun Modifier.modalWindowSurface(
     width: Dp,
     cornerRadius: Dp,
     animProgress: State<Float>,
@@ -276,7 +276,7 @@ private fun ModalIconBadge(
 }
 
 @Composable
-private fun ModalHeaderBar(
+internal fun ModalHeaderBar(
     title: String,
     titleIcon: String? = null
 ) {
@@ -1357,7 +1357,7 @@ fun TextPromptDialog(
 }
 
 @Composable
-private fun DialogActionButton(
+internal fun DialogActionButton(
     label: String,
     width: Dp? = null,
     focusRequester: FocusRequester,

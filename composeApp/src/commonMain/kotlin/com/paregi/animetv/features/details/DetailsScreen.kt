@@ -30,10 +30,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -97,7 +99,10 @@ import com.paregi.animetv.domain.isAdultAgeRating
 import com.paregi.animetv.domain.normalizeAgeRating
 import com.paregi.animetv.navigationClickable
 import com.paregi.animetv.navigationFocusable
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -235,13 +240,17 @@ internal fun DetailsScreen(
     val playClickSound = LocalNavigationSound.current
     var showAniListInfo by remember(anime.id) { mutableStateOf(directAniListInfoOnly) }
     var selectedTrailerId by remember(anime.id) { mutableStateOf<String?>(null) }
+    var episodeNavigatorOpen by remember(anime.id) { mutableStateOf(false) }
+    var wasEpisodeNavigatorOpen by remember(anime.id) { mutableStateOf(false) }
     val loadingFocusRequester = remember(anime.id) { FocusRequester() }
     val initialDetailsFocusRequester = remember(anime.id) { FocusRequester() }
     val aniListInfoFocusRequester = remember(anime.id) { FocusRequester() }
+    val episodeStepperFocusRequester = remember(anime.id) { FocusRequester() }
     var hasPanelFocus by remember(anime.id) { mutableStateOf(false) }
 
     fun handleBack() {
         when {
+            episodeNavigatorOpen -> episodeNavigatorOpen = false
             showAniListInfo && selectedTrailerId != null -> selectedTrailerId = null
             showAniListInfo && !directAniListInfoOnly -> showAniListInfo = false
             else -> onDismiss()
@@ -254,14 +263,23 @@ internal fun DetailsScreen(
         }
     }
 
+    LaunchedEffect(showAniListInfo, episodes.isEmpty()) {
+        if (showAniListInfo || episodes.isEmpty()) {
+            episodeNavigatorOpen = false
+        }
+    }
+
     LaunchedEffect(isTouch, showAniListInfo, isLoading) {
         if (isTouch) return@LaunchedEffect
         val requester = when {
             showAniListInfo -> aniListInfoFocusRequester
             isLoading -> loadingFocusRequester
-            else -> initialDetailsFocusRequester
+            !episodeNavigatorOpen && !wasEpisodeNavigatorOpen -> initialDetailsFocusRequester
+            else -> null
         }
-        runCatching { requester.requestFocus() }
+        if (requester != null) {
+            runCatching { requester.requestFocus() }
+        }
     }
 
     LaunchedEffect(
@@ -277,12 +295,29 @@ internal fun DetailsScreen(
     }
 
     LaunchedEffect(isTouch, showAniListInfo, isLoading, firstPlayableEpisode?.id, resumeEpisode?.id) {
-        if (!isTouch && !showAniListInfo && !isLoading && !hasPanelFocus) {
+        if (!isTouch && !showAniListInfo && !isLoading && !episodeNavigatorOpen && !wasEpisodeNavigatorOpen && !hasPanelFocus) {
             runCatching { initialDetailsFocusRequester.requestFocus() }
         }
     }
 
-    PlatformBackHandler(enabled = showAniListInfo) {
+    LaunchedEffect(episodeNavigatorOpen, isTouch, showAniListInfo, isLoading) {
+        if (episodeNavigatorOpen) {
+            wasEpisodeNavigatorOpen = true
+        } else if (wasEpisodeNavigatorOpen) {
+            wasEpisodeNavigatorOpen = false
+            if (!isTouch && !showAniListInfo && !isLoading) {
+                yield()
+                val requester = if (episodes.isNotEmpty()) {
+                    episodeStepperFocusRequester
+                } else {
+                    initialDetailsFocusRequester
+                }
+                runCatching { requester.requestFocus() }
+            }
+        }
+    }
+
+    PlatformBackHandler(enabled = showAniListInfo || episodeNavigatorOpen) {
         handleBack()
     }
 
@@ -448,11 +483,13 @@ internal fun DetailsScreen(
                         isTouch = isTouch,
                         onStepEpisode = { episodePickerId = it.id },
                         onPlay = onEpisodeSelected,
+                        onOpenNavigator = { if (episodes.isNotEmpty()) episodeNavigatorOpen = true },
                         onWatchlistChange = onWatchlistChange,
                         onHistoryChange = onHistoryChange,
                         initialFocusRequester = initialDetailsFocusRequester.takeIf {
                             !isTouch && firstPlayableEpisode != null
-                        }
+                        },
+                        stepperFocusRequester = episodeStepperFocusRequester
                     )
                     FloatingMoreInfoButton(
                         portrait = true,
@@ -524,11 +561,13 @@ internal fun DetailsScreen(
                         isTouch = isTouch,
                         onStepEpisode = { episodePickerId = it.id },
                         onPlay = onEpisodeSelected,
+                        onOpenNavigator = { if (episodes.isNotEmpty()) episodeNavigatorOpen = true },
                         onWatchlistChange = onWatchlistChange,
                         onHistoryChange = onHistoryChange,
                         initialFocusRequester = initialDetailsFocusRequester.takeIf {
                             !isTouch && firstPlayableEpisode != null
-                        }
+                        },
+                        stepperFocusRequester = episodeStepperFocusRequester
                     )
                     FloatingMoreInfoButton(
                         portrait = false,
@@ -543,6 +582,23 @@ internal fun DetailsScreen(
                 }
             }
         }
+    }
+
+    if (episodeNavigatorOpen && episodes.isNotEmpty() && !showAniListInfo) {
+        EpisodeNavigatorDialog(
+            animeTitle = displayAnimeTitle(detailAnime, LocalJapaneseTitles.current),
+            posterUrl = detailAnime.posterUrl,
+            episodes = episodes,
+            selectedEpisodeId = episodePickerEpisode?.id,
+            episodeTotal = episodeTotal,
+            onSelectEpisode = { episodePickerId = it.id },
+            onPlayEpisode = { ep ->
+                episodePickerId = ep.id
+                episodeNavigatorOpen = false
+                onEpisodeSelected(ep, null)
+            },
+            onDismiss = { episodeNavigatorOpen = false }
+        )
     }
 }
 
@@ -701,9 +757,11 @@ private fun DetailPlaybackActions(
     isTouch: Boolean,
     onStepEpisode: (Episode) -> Unit,
     onPlay: (Episode, Long?) -> Unit,
+    onOpenNavigator: () -> Unit,
     onWatchlistChange: (Boolean) -> Unit,
     onHistoryChange: (Boolean) -> Unit,
-    initialFocusRequester: FocusRequester?
+    initialFocusRequester: FocusRequester?,
+    stepperFocusRequester: FocusRequester
 ) {
     val tokens = LocalAnimeTvTokens.current
     val rowSpacing = tokens.u * 0.45f
@@ -760,8 +818,10 @@ private fun DetailPlaybackActions(
             episodeTotal = episodeTotal,
             isPortrait = isPortrait,
             isTouch = isTouch,
+            stepperFocusRequester = stepperFocusRequester,
             onStepEpisode = onStepEpisode,
-            onPlay = { ep -> onPlay(ep, null) }
+            onPlay = { ep -> onPlay(ep, null) },
+            onOpenNavigator = onOpenNavigator
         )
 
         Row(
@@ -894,12 +954,15 @@ private fun DetailEpisodeStepper(
     episodeTotal: Int,
     isPortrait: Boolean,
     isTouch: Boolean,
+    stepperFocusRequester: FocusRequester,
     onStepEpisode: (Episode) -> Unit,
-    onPlay: (Episode) -> Unit
+    onPlay: (Episode) -> Unit,
+    onOpenNavigator: () -> Unit
 ) {
     val tokens = LocalAnimeTvTokens.current
     val colors = LocalAnimeTvColors.current
     val playClickSound = LocalNavigationSound.current
+    val coroutineScope = rememberCoroutineScope()
     val activeEpisode = episode?.takeIf { episodes.isNotEmpty() }
     val enabled = activeEpisode != null
     val activeIndex = episodeIndex.takeIf { it in episodes.indices }
@@ -908,13 +971,33 @@ private fun DetailEpisodeStepper(
     val canStepPrev = activeIndex > 0
     val canStepNext = activeIndex in 0 until episodes.lastIndex
     var focused by remember { mutableStateOf(false) }
+    var centerHoldJob by remember { mutableStateOf<Job?>(null) }
+    var centerHoldTriggered by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
     val hovered by interactionSource.collectIsHoveredAsState()
 
     val currentEpisodes = rememberUpdatedState(episodes)
     val currentActiveIndex = rememberUpdatedState(activeIndex)
+    val currentActiveEpisode = rememberUpdatedState(activeEpisode)
     val currentPlayClickSound = rememberUpdatedState(playClickSound)
     val currentOnStepEpisode = rememberUpdatedState(onStepEpisode)
+    val currentOnPlay = rememberUpdatedState(onPlay)
+    val currentOnOpenNavigator = rememberUpdatedState(onOpenNavigator)
+    fun cancelCenterHold() {
+        centerHoldJob?.cancel()
+        centerHoldJob = null
+        centerHoldTriggered = false
+    }
+    LaunchedEffect(enabled) {
+        if (!enabled) {
+            cancelCenterHold()
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            cancelCenterHold()
+        }
+    }
     val stepEpisodeBy: (Int) -> Unit = { delta ->
         val epList = currentEpisodes.value
         val idx = currentActiveIndex.value
@@ -945,29 +1028,64 @@ private fun DetailEpisodeStepper(
             .background(bgColor)
             .hoverable(interactionSource = interactionSource, enabled = enabled)
             .onPreviewKeyEvent { event ->
-                if (!enabled || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                if (!enabled) return@onPreviewKeyEvent false
                 when (event.key) {
-                    Key.DirectionLeft -> {
-                        stepEpisodeBy(-1)
-                        true
+                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> when (event.type) {
+                        KeyEventType.KeyDown -> {
+                            if (centerHoldJob == null && !centerHoldTriggered) {
+                                centerHoldJob = coroutineScope.launch {
+                                    delay(450L)
+                                    centerHoldTriggered = true
+                                    currentPlayClickSound.value()
+                                    currentOnOpenNavigator.value()
+                                }
+                            }
+                            true
+                        }
+                        KeyEventType.KeyUp -> {
+                            val hadPress = centerHoldJob != null || centerHoldTriggered
+                            val wasTriggered = centerHoldTriggered
+                            cancelCenterHold()
+                            if (hadPress && !wasTriggered) {
+                                currentPlayClickSound.value()
+                                currentActiveEpisode.value?.let(currentOnPlay.value)
+                            }
+                            true
+                        }
+                        else -> false
                     }
-                    Key.DirectionRight -> {
-                        stepEpisodeBy(1)
-                        true
+                    else -> {
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (event.key) {
+                            Key.DirectionLeft -> {
+                                stepEpisodeBy(-1)
+                                true
+                            }
+                            Key.DirectionRight -> {
+                                stepEpisodeBy(1)
+                                true
+                            }
+                            Key.PageUp, Key.ChannelUp -> {
+                                stepEpisodeBy(-10)
+                                true
+                            }
+                            Key.PageDown, Key.ChannelDown -> {
+                                stepEpisodeBy(10)
+                                true
+                            }
+                            else -> false
+                        }
                     }
-                    Key.PageUp, Key.ChannelUp -> {
-                        stepEpisodeBy(-10)
-                        true
-                    }
-                    Key.PageDown, Key.ChannelDown -> {
-                        stepEpisodeBy(10)
-                        true
-                    }
-                    else -> false
                 }
             }
-            .onFocusChanged { focused = it.hasFocus }
+            .onFocusChanged {
+                focused = it.hasFocus
+                if (!it.hasFocus) {
+                    cancelCenterHold()
+                }
+            }
             .navigationClickable(enabled = enabled) { activeEpisode?.let(onPlay) }
+            .focusRequester(stepperFocusRequester)
             .navigationFocusable(enabled = enabled)
             .padding(horizontal = tokens.u * 0.5f),
         verticalAlignment = Alignment.CenterVertically,
@@ -984,18 +1102,41 @@ private fun DetailEpisodeStepper(
             onStepBy = stepEpisodeBy
         )
 
-        Text(
-            text = if (activeEpisode != null) {
-                "Episode ${activeEpisode.number} / ${episodeTotal.takeIf { it > 0 }?.toString() ?: "?"}"
-            } else "-",
-            color = if (enabled) Color.White else Color(0xFF666666),
-            fontSize = fsSp(tokens.fs12),
-            lineHeight = fsSp(tokens.fs12) * 1.2f,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .then(
+                    if (enabled) {
+                        Modifier.pointerInput(enabled, activeEpisode?.id) {
+                            detectTapGestures(
+                                onTap = {
+                                    currentPlayClickSound.value()
+                                    currentActiveEpisode.value?.let(currentOnPlay.value)
+                                },
+                                onLongPress = {
+                                    currentPlayClickSound.value()
+                                    currentOnOpenNavigator.value()
+                                }
+                            )
+                        }
+                    } else Modifier
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = if (activeEpisode != null) {
+                    "Episode ${activeEpisode.number} / ${episodeTotal.takeIf { it > 0 }?.toString() ?: "?"}"
+                } else "-",
+                color = if (enabled) Color.White else Color(0xFF666666),
+                fontSize = fsSp(tokens.fs12),
+                lineHeight = fsSp(tokens.fs12) * 1.2f,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
 
         DetailEpisodeStepIcon(
             glyph = IconGlyphs.Add,
