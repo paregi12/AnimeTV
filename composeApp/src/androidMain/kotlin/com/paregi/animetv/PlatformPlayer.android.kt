@@ -108,6 +108,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -606,8 +607,11 @@ actual fun PlatformPlayer(
             }
     }
 
+    val playerDisposed = remember(player) { AtomicBoolean(false) }
+
     DisposableEffect(player) {
         onDispose {
+            playerDisposed.set(true)
             seekDebounceJob?.cancel()
             seekDebounceJob = null
             player.release()
@@ -640,6 +644,7 @@ actual fun PlatformPlayer(
     fun currentDuration(): Long = player.duration.coerceAtLeast(0)
 
     fun seekToImmediate(targetMs: Long) {
+        if (playerDisposed.get()) return
         seekDebounceJob?.cancel()
         seekDebounceJob = null
         val duration = currentDuration()
@@ -649,6 +654,7 @@ actual fun PlatformPlayer(
     }
 
     fun seekToDebounced(targetMs: Long) {
+        if (playerDisposed.get()) return
         val duration = currentDuration()
         val target = targetMs.coerceAtLeast(0).let { if (duration > 0) it.coerceAtMost(duration) else it }
         positionMs = target
@@ -657,6 +663,7 @@ actual fun PlatformPlayer(
             val currentJob = coroutineContext[Job]
             try {
                 delay(500L)
+                if (playerDisposed.get()) return@launch
                 player.seekTo(target)
             } finally {
                 if (seekDebounceJob === currentJob) {
@@ -667,6 +674,7 @@ actual fun PlatformPlayer(
     }
 
     fun setPlaying(shouldPlay: Boolean) {
+        if (playerDisposed.get()) return
         player.playWhenReady = shouldPlay
     }
 
@@ -1051,10 +1059,10 @@ actual fun PlatformPlayer(
         isTracked = isTracked,
         osdHudState = osdState,
         seekIndicatorSide = seekIndicatorSide,
-        onShowOsdHud = ::showOsdHud,
+        onShowOsdHud = { state -> showOsdHud(state) },
         onShowSeekIndicator = { seekIndicatorSide = it },
-        onDebouncedSeek = ::seekToDebounced,
-        onImmediateSeek = ::seekToImmediate,
+        onDebouncedSeek = { targetMs -> seekToDebounced(targetMs) },
+        onImmediateSeek = { targetMs -> seekToImmediate(targetMs) },
         onTogglePlay = { _ ->
             if (ended) {
                 seekToImmediate(0L)

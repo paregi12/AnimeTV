@@ -69,6 +69,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -210,6 +211,11 @@ private fun ProvideTightPlaybackTextStyle(content: @Composable () -> Unit) {
         content = content
     )
 }
+
+// Referential equality prevents updated local function references (whose equals ignores captures) from being dropped.
+@Composable
+private fun <T> rememberReferentialUpdatedState(newValue: T): State<T> =
+    remember { mutableStateOf(newValue, referentialEqualityPolicy()) }.apply { value = newValue }
 
 @Composable
 internal fun PlaybackScreen(
@@ -824,9 +830,9 @@ internal fun PlaybackOsdContent(
     val platformContext = LocalPlatformContext.current
     val imageCdn = LocalImageCdn.current
     val coroutineScope = rememberCoroutineScope()
-    val readPositionMs by rememberUpdatedState(positionMsProvider)
-    val readDurationMs by rememberUpdatedState(durationMsProvider)
-    val readBufferedPositionMs by rememberUpdatedState(bufferedPositionMsProvider)
+    val readPositionMs by rememberReferentialUpdatedState(positionMsProvider)
+    val readDurationMs by rememberReferentialUpdatedState(durationMsProvider)
+    val readBufferedPositionMs by rememberReferentialUpdatedState(bufferedPositionMsProvider)
 
     val hasError = !errorMessage.isNullOrBlank()
     val menuZones = remember(episodes.isNotEmpty(), seasons.isNotEmpty(), related.isNotEmpty(), recommendations.isNotEmpty()) {
@@ -955,11 +961,13 @@ internal fun PlaybackOsdContent(
         }
     }
 
+    val currentImmediateSeek by rememberReferentialUpdatedState(onImmediateSeek)
+
     LaunchedEffect(activeSkip, osdVisible, autoSkipIntro) {
         val range = activeSkip ?: return@LaunchedEffect
         if (!osdVisible && autoSkipIntro) {
             delay(1_800L)
-            onImmediateSeek(((range.endSeconds + 1.0) * 1000.0).toLong())
+            currentImmediateSeek(((range.endSeconds + 1.0) * 1000.0).toLong())
         }
     }
 
@@ -979,12 +987,14 @@ internal fun PlaybackOsdContent(
     val currentSeekSeconds by rememberUpdatedState(seekSeconds)
     val currentOsdVisible by rememberUpdatedState(osdVisible)
     val currentSettingsOverlayOpen by rememberUpdatedState(settingsOverlayOpen)
-    val currentMoveZone by rememberUpdatedState(::moveZone)
-    val currentAdjustBrightness by rememberUpdatedState(onAdjustBrightness)
-    val currentAdjustVolume by rememberUpdatedState(onAdjustVolume)
-    val currentShowSeekIndicator by rememberUpdatedState(onShowSeekIndicator)
-    val currentShowOsdHud by rememberUpdatedState(onShowOsdHud)
-    val currentDebouncedSeek by rememberUpdatedState(onDebouncedSeek)
+    val currentMoveZone by rememberReferentialUpdatedState { delta: Int, preventCloseOnTop: Boolean ->
+        moveZone(delta, preventCloseOnTop)
+    }
+    val currentAdjustBrightness by rememberReferentialUpdatedState(onAdjustBrightness)
+    val currentAdjustVolume by rememberReferentialUpdatedState(onAdjustVolume)
+    val currentShowSeekIndicator by rememberReferentialUpdatedState(onShowSeekIndicator)
+    val currentShowOsdHud by rememberReferentialUpdatedState(onShowOsdHud)
+    val currentDebouncedSeek by rememberReferentialUpdatedState(onDebouncedSeek)
     val currentReadOsdVisible by rememberUpdatedState { osdVisible }
     val currentOpenOsdZone by rememberUpdatedState { zone: PlaybackMenuZone ->
         activeZone = zone
@@ -1018,7 +1028,9 @@ internal fun PlaybackOsdContent(
             )
         }
     }
-    val currentPerformDeltaSeek by rememberUpdatedState(::performDeltaSeek)
+    val currentPerformDeltaSeek by rememberReferentialUpdatedState { direction: Int ->
+        performDeltaSeek(direction)
+    }
 
     var lastTapTime by remember { mutableStateOf(0L) }
     var lastTapSide by remember { mutableIntStateOf(0) }
@@ -1149,13 +1161,13 @@ internal fun PlaybackOsdContent(
                     }
                     Key.DirectionLeft -> {
                         if (!currentOsdVisible && !hasError) {
-                            performDeltaSeek(-1)
+                            currentPerformDeltaSeek(-1)
                             true
                         } else false
                     }
                     Key.DirectionRight -> {
                         if (!currentOsdVisible && !hasError) {
-                            performDeltaSeek(1)
+                            currentPerformDeltaSeek(1)
                             true
                         } else false
                     }
@@ -1164,7 +1176,7 @@ internal fun PlaybackOsdContent(
                             val skip = activeSkip
                             if (skip != null && !currentSkipPillTimedOut) {
                                 playClickSound()
-                                onImmediateSeek(((skip.endSeconds + 1.0) * 1000.0).toLong())
+                                currentImmediateSeek(((skip.endSeconds + 1.0) * 1000.0).toLong())
                             } else if (!hasError) {
                                 playClickSound()
                                 if (!isPlaying) {
@@ -1533,7 +1545,7 @@ internal fun PlaybackOsdContent(
             genresFocusRequester = genresFocusRequester,
             settingsFocusRequester = settingsFocusRequester,
             onMoveZone = { d -> moveZone(d) },
-            onBumpInteraction = ::bumpInteraction,
+            onBumpInteraction = { bumpInteraction() },
             onToggleWatchlist = onToggleWatchlist,
             onTrackingClick = onTrackingClick,
             onSearchGenre = onSearchGenre,
@@ -1590,10 +1602,10 @@ internal fun PlaybackOsdContent(
                 bumpInteraction()
             },
             onMoveZone = { d -> moveZone(d) },
-            onSeekDelta = ::performDeltaSeek,
+            onSeekDelta = { direction -> currentPerformDeltaSeek(direction) },
             onSeekTarget = { target ->
                 gestureSeekMs = target
-                onDebouncedSeek(target)
+                currentDebouncedSeek(target)
                 bumpInteraction()
             },
             onTogglePlay = {
@@ -1753,7 +1765,7 @@ internal fun PlaybackOsdContent(
                     shadowsDisabled = shadowsDisabled,
                     textShadowDisabled = textShadowDisabled,
                     onSkip = {
-                        onImmediateSeek(((skipToRender.endSeconds + 1.0) * 1000.0).toLong())
+                        currentImmediateSeek(((skipToRender.endSeconds + 1.0) * 1000.0).toLong())
                     }
                 )
             }
@@ -2880,15 +2892,15 @@ private fun PlaybackTracksSection(
     val trackTextShadow = remember(textShadowDisabled) {
         if (!textShadowDisabled) Shadow(Color.Black, Offset(1f, 1f), 4f) else null
     }
-    val readPositionMs by rememberUpdatedState(positionMsProvider)
-    val readDurationMs by rememberUpdatedState(durationMsProvider)
-    val readBufferedPositionMs by rememberUpdatedState(bufferedPositionMsProvider)
+    val readPositionMs by rememberReferentialUpdatedState(positionMsProvider)
+    val readDurationMs by rememberReferentialUpdatedState(durationMsProvider)
+    val readBufferedPositionMs by rememberReferentialUpdatedState(bufferedPositionMsProvider)
     val hasDuration by remember { derivedStateOf { readDurationMs() > 0L } }
     val isSpinning = !hasError && isLoading && !hasDuration
     val spinAngleState = rememberLoadingSpinAngle(spinning = isSpinning && tokens.tim10s > 0)
 
-    val currentOnActivate by rememberUpdatedState(onActivate)
-    val currentOnSeekTarget by rememberUpdatedState(onSeekTarget)
+    val currentOnActivate by rememberReferentialUpdatedState(onActivate)
+    val currentOnSeekTarget by rememberReferentialUpdatedState(onSeekTarget)
 
     Box(
         modifier = modifier
