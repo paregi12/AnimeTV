@@ -1754,10 +1754,14 @@ fun AnimeTvApp(
                                 }
                                 val scrollThreshold = tokens.u * 5f
                                 val currentScrollThreshold by rememberUpdatedState(scrollThreshold)
-                                val currentSaveMyListLayout by rememberUpdatedState(::saveMyListLayout)
-                                val currentCheckForAppUpdates by rememberUpdatedState(::checkForAppUpdates)
-                                val currentRequestHeaderFocus by rememberUpdatedState(::requestHeaderFocus)
-                                val currentLoadMoreHomeSection by rememberUpdatedState(::loadMoreHomeSection)
+                                val currentSaveMyListLayout by rememberUpdatedState { layout: MyListLayout ->
+                                    saveMyListLayout(layout)
+                                }
+                                val currentCheckForAppUpdates by rememberUpdatedState { checkForAppUpdates() }
+                                val currentRequestHeaderFocus by rememberUpdatedState { requestHeaderFocus() }
+                                val currentLoadMoreHomeSection by rememberUpdatedState { sectionId: String ->
+                                    loadMoreHomeSection(sectionId)
+                                }
                                 val onMyListLayoutChangeRemembered = remember {
                                     { layout: MyListLayout -> currentSaveMyListLayout(layout) }
                                 }

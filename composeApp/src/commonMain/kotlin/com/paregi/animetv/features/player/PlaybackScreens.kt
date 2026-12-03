@@ -995,14 +995,15 @@ internal fun PlaybackOsdContent(
     val currentShowSeekIndicator by rememberReferentialUpdatedState(onShowSeekIndicator)
     val currentShowOsdHud by rememberReferentialUpdatedState(onShowOsdHud)
     val currentDebouncedSeek by rememberReferentialUpdatedState(onDebouncedSeek)
-    val currentReadOsdVisible by rememberUpdatedState { osdVisible }
-    val currentOpenOsdZone by rememberUpdatedState { zone: PlaybackMenuZone ->
+    val currentReadOsdVisible by rememberReferentialUpdatedState { osdVisible }
+    val currentOpenOsdZone by rememberReferentialUpdatedState { zone: PlaybackMenuZone ->
         activeZone = zone
         osdVisible = true
     }
-    val currentDismissOsd by rememberUpdatedState {
+    val currentDismissOsd by rememberReferentialUpdatedState {
         if (!hasError) osdVisible = false
     }
+    val currentBumpInteraction by rememberReferentialUpdatedState { bumpInteraction() }
     val gestureClock = remember { TimeSource.Monotonic.markNow() }
     var gestureSeekMs by remember(selectedEpisodeId) { mutableStateOf<Long?>(null) }
     LaunchedEffect(gestureSeekMs) {
@@ -1230,9 +1231,8 @@ internal fun PlaybackOsdContent(
                             wheelAccum = 0f
                             if (!currentOsdVisible && !hasError) {
                                 playClickSound()
-                                activeZone = PlaybackMenuZone.SETTINGS
-                                osdVisible = true
-                                bumpInteraction()
+                                currentOpenOsdZone(PlaybackMenuZone.SETTINGS)
+                                currentBumpInteraction()
                             } else if (currentOsdVisible) {
                                 currentMoveZone(-1, true)
                             }
@@ -1240,9 +1240,8 @@ internal fun PlaybackOsdContent(
                             wheelAccum = 0f
                             if (!currentOsdVisible && !hasError) {
                                 playClickSound()
-                                activeZone = PlaybackMenuZone.TRACKS
-                                osdVisible = true
-                                bumpInteraction()
+                                currentOpenOsdZone(PlaybackMenuZone.TRACKS)
+                                currentBumpInteraction()
                             } else if (currentOsdVisible) {
                                 currentMoveZone(1, true)
                             }
@@ -1372,7 +1371,7 @@ internal fun PlaybackOsdContent(
                                         verticalCarry = 0f
                                         nextZoneThreshold = zoneStepPx
                                         playClickSound()
-                                        bumpInteraction()
+                                        currentBumpInteraction()
                                         currentOpenOsdZone(
                                             if (openingTracks) PlaybackMenuZone.TRACKS else PlaybackMenuZone.SETTINGS
                                         )
@@ -1424,7 +1423,7 @@ internal fun PlaybackOsdContent(
                                 pendingTapJob = null
                                 lastTapTime = 0L
                                 lastTapSide = 0
-                                bumpInteraction()
+                                currentBumpInteraction()
                                 currentOpenOsdZone(PlaybackMenuZone.TRACKS)
                             } else {
                                 val isDouble = (downTime - lastTapTime < 280L) && (lastTapSide == tapSide)
@@ -1443,7 +1442,7 @@ internal fun PlaybackOsdContent(
                                     pendingTapJob?.cancel()
                                     pendingTapJob = coroutineScope.launch {
                                         delay(300L)
-                                        bumpInteraction()
+                                        currentBumpInteraction()
                                         currentOpenOsdZone(PlaybackMenuZone.TRACKS)
                                         lastTapTime = 0L
                                         lastTapSide = 0
@@ -2598,7 +2597,7 @@ private fun PlaybackActionsLayer(
     val listFocusEnabled = osdVisible && activeZone >= PlaybackMenuZone.TRACKS
 
     val currentActiveZone by rememberUpdatedState(activeZone)
-    val currentOnActivateZone by rememberUpdatedState(onActivateZone)
+    val currentOnActivateZone by rememberReferentialUpdatedState(onActivateZone)
 
     Box(
         modifier = Modifier

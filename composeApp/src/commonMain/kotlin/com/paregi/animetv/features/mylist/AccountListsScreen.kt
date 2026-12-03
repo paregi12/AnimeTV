@@ -335,7 +335,9 @@ private fun UnifiedMyListScreen(
     PlatformHighRefreshWhile {
         isActiveSection && (listState.isScrollInProgress || shelfStates.values.any { it.isScrollInProgress })
     }
-    val currentRequestNextPage by rememberUpdatedState(::requestNextPage)
+    val currentRequestNextPage by rememberUpdatedState { provider: AccountProvider, status: String ->
+        requestNextPage(provider, status)
+    }
     val onSelectMalStatus = remember { { status: String -> malTabStatus = status } }
     val onSelectAniListStatus = remember { { status: String -> aniListTabStatus = status } }
     val onNearEndMalTab = remember(malTabStatus) { { currentRequestNextPage(AccountProvider.MAL, malTabStatus) } }
