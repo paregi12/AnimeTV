@@ -1,14 +1,14 @@
 {
   "domain": "gotaku.to",
-  "update": "1.0.3",
-  "appnum": 10003,
-  "appver": "1.0.3",
+  "update": "1.0.4",
+  "appnum": 10004,
+  "appver": "1.0.4",
   "appsize": "34MB",
-  "appurl": "https://github.com/paregi12/AnimeTV/releases/download/kmp-v1.0.3/animetv.apk",
-  "appnote": "- Redesigned Home hero section and AniList More Info UI\n- Restyled Settings and dialogs with clean card-grouped UI\n- Added Transparent Tabs option in Settings (off by default)\n- Fixed next-episode playback and added hold +/-10 episode jump\n- Improved scrolling, navigation, and app smoothness",
-  "pcnum": 10003,
-  "pcver": "1.0.3",
+  "appurl": "https://github.com/paregi12/AnimeTV/releases/download/kmp-v1.0.4/animetv.apk",
+  "appnote": "- Added Episode Navigator popup (hold episode bar) for fast episode jumping and search\n- Fixed stale player seek, OSD, and mouse wheel callbacks across episode transitions",
+  "pcnum": 10004,
+  "pcver": "1.0.4",
   "pcsize": "34MB",
-  "pcurl": "https://github.com/paregi12/AnimeTV/releases/download/kmp-v1.0.3/animetv.apk",
-  "pcnote": "AnimeTV KMP 1.0.3 update"
+  "pcurl": "https://github.com/paregi12/AnimeTV/releases/download/kmp-v1.0.4/animetv.apk",
+  "pcnote": "AnimeTV KMP 1.0.4 update"
 }
