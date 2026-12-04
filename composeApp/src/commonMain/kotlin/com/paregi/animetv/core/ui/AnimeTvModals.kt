@@ -357,6 +357,7 @@ fun ListOrderDialog(
 
     LaunchedEffect(workingItems) {
         if (workingItems.none { it.enabled }) {
+            focusedItemId = null
             pendingFocusIndex = null
             yield()
             runCatching { emptyListFocusRequester.requestFocus() }
@@ -376,6 +377,16 @@ fun ListOrderDialog(
                     focusedItemId = workingItems[fallback].id
                     pendingFocusIndex = fallback
                 }
+            }
+        } else if (activeId == null) {
+            val target = startIndex.coerceIn(0, workingItems.lastIndex).let { candidate ->
+                if (workingItems[candidate].enabled) candidate
+                else workingItems.indexOfFirst { it.enabled }.let { if (it >= 0) it else candidate }
+            }
+            if (workingItems[target].enabled) {
+                focusedIndex = target
+                focusedItemId = workingItems[target].id
+                pendingFocusIndex = target
             }
         }
     }

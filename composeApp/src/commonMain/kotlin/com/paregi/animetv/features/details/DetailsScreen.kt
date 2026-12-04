@@ -282,6 +282,7 @@ internal fun DetailsScreen(
             else -> null
         }
         if (requester != null) {
+            yield()
             runCatching { requester.requestFocus() }
         }
     }

@@ -134,6 +134,8 @@ internal fun HomeScreen(
     val listState = rememberLazyListState()
     val shelfStates = remember { mutableStateMapOf<String, LazyListState>() }
     val coroutineScope = rememberCoroutineScope()
+    var hasContentFocus by remember { mutableStateOf(false) }
+    var pendingHeaderDownFocus by remember { mutableStateOf(false) }
 
     PlatformHighRefreshWhile {
         isActiveSection && (listState.isScrollInProgress || shelfStates.values.any { it.isScrollInProgress })
@@ -219,12 +221,47 @@ internal fun HomeScreen(
     LaunchedEffect(headerDownRequestNonce) {
         if (headerDownRequestNonce > 0 && isActiveSection) {
             if (featuredCount > 0) {
+                pendingHeaderDownFocus = false
                 if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
                     listState.animateScrollToItem(0)
                     withFrameNanos {}
                 }
                 runCatching { heroFocusRequester.requestFocus() }
             } else if (firstFocusableShelfLazyIndex >= 0) {
+                pendingHeaderDownFocus = false
+                if (listState.firstVisibleItemIndex > firstFocusableShelfLazyIndex) {
+                    listState.animateScrollToItem(firstFocusableShelfLazyIndex)
+                    withFrameNanos {}
+                }
+                if (!runCatching { firstShelfFocusRequester.requestFocus() }.getOrDefault(false)) {
+                    listState.animateScrollToItem(firstFocusableShelfLazyIndex)
+                    withFrameNanos {}
+                    runCatching { firstShelfFocusRequester.requestFocus() }
+                }
+            } else if (loading) {
+                pendingHeaderDownFocus = true
+            }
+        }
+    }
+
+    LaunchedEffect(pendingHeaderDownFocus, featuredCount, firstFocusableShelfLazyIndex, loading, isActiveSection) {
+        if (!isActiveSection) {
+            pendingHeaderDownFocus = false
+            return@LaunchedEffect
+        }
+        if (!pendingHeaderDownFocus) return@LaunchedEffect
+        if (featuredCount > 0) {
+            pendingHeaderDownFocus = false
+            if (!hasContentFocus) {
+                if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+                    listState.animateScrollToItem(0)
+                    withFrameNanos {}
+                }
+                runCatching { heroFocusRequester.requestFocus() }
+            }
+        } else if (firstFocusableShelfLazyIndex >= 0) {
+            pendingHeaderDownFocus = false
+            if (!hasContentFocus) {
                 if (listState.firstVisibleItemIndex > firstFocusableShelfLazyIndex) {
                     listState.animateScrollToItem(firstFocusableShelfLazyIndex)
                     withFrameNanos {}
@@ -235,6 +272,8 @@ internal fun HomeScreen(
                     runCatching { firstShelfFocusRequester.requestFocus() }
                 }
             }
+        } else if (!loading) {
+            pendingHeaderDownFocus = false
         }
     }
     val effectiveLargeUi = largeUi && !portrait
@@ -343,7 +382,9 @@ internal fun HomeScreen(
 
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .onFocusChanged { hasContentFocus = it.hasFocus },
             contentPadding = PaddingValues(top = topPad),
             verticalArrangement = Arrangement.spacedBy(shelfSpacing)
         ) {

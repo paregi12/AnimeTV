@@ -21,6 +21,7 @@ import android.text.style.StyleSpan
 import android.text.style.UnderlineSpan
 import android.view.View
 import android.view.ViewGroup
+import android.view.Window
 import android.view.WindowManager
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -343,27 +344,35 @@ actual fun PlatformSubtitlePreviewOverlay(
             )
         ) {
             val view = LocalView.current
+            remember(view) {
+                (view.parent as? DialogWindowProvider)?.window?.let(::configureSubtitlePreviewWindow)
+                true
+            }
             SideEffect {
                 val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
-                window.setFlags(
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-                )
-                window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                window.setLayout(
-                    WindowManager.LayoutParams.MATCH_PARENT,
-                    WindowManager.LayoutParams.MATCH_PARENT
-                )
-                window.setDimAmount(0f)
-                window.setBackgroundDrawableResource(android.R.color.transparent)
+                configureSubtitlePreviewWindow(window)
             }
-            Box(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().focusProperties { canFocus = false }) {
                 content()
             }
         }
     }
+}
+
+private fun configureSubtitlePreviewWindow(window: Window) {
+    window.setFlags(
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+    )
+    window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+    window.setLayout(
+        WindowManager.LayoutParams.MATCH_PARENT,
+        WindowManager.LayoutParams.MATCH_PARENT
+    )
+    window.setDimAmount(0f)
+    window.setBackgroundDrawableResource(android.R.color.transparent)
 }
 
 @Composable
@@ -1388,7 +1397,7 @@ private fun findMatchingVideoGroup(
 private val ISO3_TO_ISO2: Map<String, String> by lazy {
     buildMap {
         for (iso2 in Locale.getISOLanguages()) {
-            runCatching { Locale(iso2).isO3Language.lowercase() }
+            runCatching { Locale.forLanguageTag(iso2).isO3Language.lowercase() }
                 .getOrNull()
                 ?.takeIf { it.isNotEmpty() }
                 ?.let { put(it, iso2) }

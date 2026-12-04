@@ -132,7 +132,8 @@ internal fun SearchScreen(
     onAnimeSelected: (Anime) -> Unit,
     largeUi: Boolean = false,
     pendingFilterRequest: Pair<Int, String>? = null,
-    onPendingFilterConsumed: () -> Unit = {}
+    onPendingFilterConsumed: () -> Unit = {},
+    isActiveOverlay: Boolean = true
 ) {
     val tokens = LocalAnimeTvTokens.current
     val colors = LocalAnimeTvColors.current
@@ -201,13 +202,29 @@ internal fun SearchScreen(
         page = 1
     }
 
-    LaunchedEffect(isTouch, tvLayout) {
-        if (!isTouch && pendingFilterRequest == null) {
-            runCatching { remoteKeyboardRequester.requestFocus() }
-            if (query.isNotBlank() || selectedFilterKeys.isNotEmpty()) {
-                if (results.isEmpty()) {
-                    searchSubmitNonce += 1
+    val allowedResults = remember(results, profileRating) {
+        results.filter { it.allowedForRating(profileRating) }
+    }
+
+    LaunchedEffect(isActiveOverlay, isTouch, tvLayout) {
+        if (isActiveOverlay && !isTouch && pendingFilterRequest == null) {
+            if (!hasAnySearchFocus) {
+                yield()
+                withFrameNanos {}
+                if (!hasAnySearchFocus) {
+                    if (allowedResults.isNotEmpty() && (query.isNotBlank() || selectedFilterKeys.isNotEmpty())) {
+                        if (!runCatching { resultsRowRequester.requestFocus() }.getOrDefault(false)) {
+                            runCatching { remoteKeyboardRequester.requestFocus() }
+                        }
+                    } else {
+                        runCatching { remoteKeyboardRequester.requestFocus() }
+                    }
                 }
+            }
+            if ((query.isNotBlank() || selectedFilterKeys.isNotEmpty()) &&
+                results.isEmpty() && !loading && !searchPending && searchSettledNonce == 0 && errorMessage == null
+            ) {
+                searchSubmitNonce += 1
                 pendingFocusResults = true
             }
         }
@@ -383,10 +400,6 @@ internal fun SearchScreen(
         } finally {
             loading = false
         }
-    }
-
-    val allowedResults = remember(results, profileRating) {
-        results.filter { it.allowedForRating(profileRating) }
     }
 
     LaunchedEffect(pendingFocusResults, searchSettledNonce, isTouch, loading, searchPending, remoteTypingActive) {
@@ -1295,16 +1308,28 @@ private fun SearchQueryField(
                             onEscape()
                             true
                         }
-                        Key.DirectionDown -> focusManager.moveFocus(FocusDirection.Down)
-                        Key.DirectionUp -> focusManager.moveFocus(FocusDirection.Up)
+                        Key.DirectionDown -> {
+                            val moved = focusManager.moveFocus(FocusDirection.Down)
+                            if (moved) keyboardController?.hide()
+                            moved
+                        }
+                        Key.DirectionUp -> {
+                            val moved = focusManager.moveFocus(FocusDirection.Up)
+                            if (moved) keyboardController?.hide()
+                            moved
+                        }
                         Key.DirectionLeft -> {
                             if (activeValue.selection.collapsed && activeValue.selection.start == 0) {
-                                focusManager.moveFocus(FocusDirection.Left)
+                                val moved = focusManager.moveFocus(FocusDirection.Left)
+                                if (moved) keyboardController?.hide()
+                                moved
                             } else false
                         }
                         Key.DirectionRight -> {
                             if (activeValue.selection.collapsed && activeValue.selection.end == activeValue.text.length) {
-                                focusManager.moveFocus(FocusDirection.Right)
+                                val moved = focusManager.moveFocus(FocusDirection.Right)
+                                if (moved) keyboardController?.hide()
+                                moved
                             } else false
                         }
                         else -> false

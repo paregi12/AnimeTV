@@ -1384,6 +1384,7 @@ internal fun SidebarDialog(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .focusProperties { canFocus = visible }
             .drawBehind {
                 drawRect(brush = scrimBrush, alpha = animProgressState.value)
             }

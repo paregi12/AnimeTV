@@ -53,6 +53,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -76,6 +77,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -983,7 +985,7 @@ internal fun PlaybackOsdContent(
             bumpInteraction()
             return true
         }
-        return false
+        return true
     }
 
     val autoSkippedRanges = remember(selectedEpisodeId, skipRanges) { mutableSetOf<SkipRange>() }
@@ -1132,15 +1134,13 @@ internal fun PlaybackOsdContent(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .onFocusChanged { hasPlayerFocus = it.isFocused }
-            .focusRequester(rootFocusRequester)
             .onPreviewKeyEvent { event ->
                 if (currentSettingsOverlayOpen || event.type != KeyEventType.KeyDown) {
                     return@onPreviewKeyEvent false
                 }
                 bumpInteraction()
                 when (event.key) {
-                    Key.Spacebar, Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause -> {
+                    Key.Spacebar, Key.MediaPlayPause -> {
                         if (!hasError) {
                             if (!isPlaying) {
                                 onTogglePlay(false)
@@ -1154,20 +1154,59 @@ internal fun PlaybackOsdContent(
                         }
                         true
                     }
+                    Key.MediaPlay -> {
+                        if (!hasError) {
+                            if (!isPlaying) {
+                                onTogglePlay(false)
+                            } else if (!currentOsdVisible) {
+                                activeZone = PlaybackMenuZone.TRACKS
+                                osdVisible = true
+                            }
+                        }
+                        true
+                    }
+                    Key.MediaPause -> {
+                        if (!hasError) {
+                            if (isPlaying) {
+                                onTogglePlay(false)
+                            }
+                            if (!currentOsdVisible) {
+                                activeZone = PlaybackMenuZone.TRACKS
+                                osdVisible = true
+                            }
+                        }
+                        true
+                    }
+                    Key.Menu -> {
+                        if (!hasError) {
+                            playClickSound()
+                            if (currentOsdVisible) {
+                                osdVisible = false
+                            } else {
+                                activeZone = PlaybackMenuZone.SETTINGS
+                                osdVisible = true
+                            }
+                        }
+                        true
+                    }
                     Key.MediaNext, Key.MediaPrevious, Key.PageUp, Key.PageDown, Key.ChannelUp, Key.ChannelDown -> {
                         val isNextKey = event.key == Key.MediaNext
                         val isPrevKey = event.key == Key.MediaPrevious
                         val isPgUpKey = event.key == Key.PageUp || event.key == Key.ChannelUp
                         val isPgDownKey = event.key == Key.PageDown || event.key == Key.ChannelDown
                         if (!currentOsdVisible || currentActiveZone == PlaybackMenuZone.TRACKS) {
-                            if (episodes.isNotEmpty()) {
-                                activeZone = PlaybackMenuZone.EPISODES
-                                osdVisible = true
-                            }
-                            if (isNextKey || isPgUpKey) {
-                                if (hasNext) onNextEpisode()
-                            } else if (isPrevKey || isPgDownKey) {
-                                if (hasPrevious) onPreviousEpisode()
+                            if ((isNextKey || isPgUpKey) && hasNext) {
+                                if (episodes.isNotEmpty()) {
+                                    activeZone = PlaybackMenuZone.EPISODES
+                                    osdVisible = true
+                                }
+                                onNextEpisode()
+                            } else if ((isPrevKey || isPgDownKey) && hasPrevious) {
+                                if (episodes.isNotEmpty()) {
+                                    activeZone = PlaybackMenuZone.EPISODES
+                                    osdVisible = true
+                                }
+                                onPreviousEpisode()
                             }
                             true
                         } else if (currentActiveZone == PlaybackMenuZone.EPISODES) {
@@ -1214,10 +1253,6 @@ internal fun PlaybackOsdContent(
                             playClickSound()
                             osdVisible = false
                             true
-                        } else if (event.key == Key.Escape) {
-                            playClickSound()
-                            onBack()
-                            true
                         } else {
                             false
                         }
@@ -1234,7 +1269,7 @@ internal fun PlaybackOsdContent(
                             true
                         } else false
                     }
-                    Key.DirectionCenter, Key.Enter -> {
+                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
                         if (!currentOsdVisible) {
                             val skip = activeSkip
                             if (skip != null && !currentSkipPillTimedOut) {
@@ -1272,8 +1307,6 @@ internal fun PlaybackOsdContent(
                     else -> false
                 }
             }
-            .focusProperties { canFocus = !settingsOverlayOpen }
-            .focusable()
             .pointerInput(hasError) {
                 var wheelAccum = 0f
                 var wheelExpireMs = 0L
@@ -1521,6 +1554,16 @@ internal fun PlaybackOsdContent(
     ) {
         val screenHeightPx = with(density) { maxHeight.toPx() }.roundToInt().coerceAtLeast(1)
         val screenWidthPx = with(density) { maxWidth.toPx() }.roundToInt().coerceAtLeast(1)
+
+        // Keep root focus target non-parent so osdVisible cleanly blocks escape back to root.
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .onFocusChanged { hasPlayerFocus = it.isFocused }
+                .focusRequester(rootFocusRequester)
+                .focusProperties { canFocus = !settingsOverlayOpen && !osdVisible }
+                .focusable()
+        )
 
         // Video player surface sits at the bottom of the stack.
         videoContent()
@@ -1987,6 +2030,28 @@ internal fun PlaybackOsdContent(
     }
 }
 
+@Composable
+private fun RestoreOffscreenRowFocus(
+    focusActive: Boolean,
+    shelfJumpPending: Boolean,
+    itemCount: Int,
+    selectedIdx: Int,
+    listState: LazyListState,
+    focusRequester: FocusRequester
+) {
+    LaunchedEffect(focusActive) {
+        if (focusActive && !shelfJumpPending && selectedIdx in 0 until itemCount) {
+            val isTargetVisible = listState.layoutInfo.visibleItemsInfo.any { it.index == selectedIdx }
+            if (!isTargetVisible) {
+                listState.scrollToItem(selectedIdx)
+                yield()
+                withFrameNanos {}
+                runCatching { focusRequester.requestFocus() }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class, ExperimentalComposeUiApi::class)
 @Composable
 private fun PlaybackMetaLayer(
@@ -2185,6 +2250,14 @@ private fun PlaybackMetaLayer(
                         onShelfJumpHandled()
                     }
                 }
+                RestoreOffscreenRowFocus(
+                    focusActive = genresFocusActive,
+                    shelfJumpPending = shelfJumpTarget?.first == PlaybackMenuZone.GENRES,
+                    itemCount = genreItems.size,
+                    selectedIdx = safeGenresSel,
+                    listState = genresState,
+                    focusRequester = genresFocusRequester
+                )
                 LazyRow(
                     state = genresState,
                     userScrollEnabled = visible && !overlayBlocking,
@@ -2417,6 +2490,14 @@ private fun PlaybackMetaLayer(
                 onShelfJumpHandled()
             }
         }
+        RestoreOffscreenRowFocus(
+            focusActive = settingsFocusActive,
+            shelfJumpPending = shelfJumpTarget?.first == PlaybackMenuZone.SETTINGS,
+            itemCount = settingsChips.size,
+            selectedIdx = safeSettingsSel,
+            listState = settingsState,
+            focusRequester = settingsFocusRequester
+        )
         LazyRow(
             state = settingsState,
             userScrollEnabled = visible && !overlayBlocking,
@@ -3227,7 +3308,7 @@ private fun PlaybackTracksSection(
                                 if (!hasError) onSeekDelta(1)
                                 true
                             }
-                            Key.DirectionCenter, Key.Enter -> {
+                            Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
                                 if (!hasError) onTogglePlay()
                                 true
                             }
@@ -3355,6 +3436,7 @@ private fun PlaybackEpisodesSection(
             lastFocusedTileIdx = target
             listState.scrollToItem(target)
             yield()
+            withFrameNanos {}
             runCatching { focusRequester.requestFocus() }
             onEpisodePageFocusHandled()
         }

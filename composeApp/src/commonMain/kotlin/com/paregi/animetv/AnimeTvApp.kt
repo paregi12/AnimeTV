@@ -1929,7 +1929,32 @@ fun AnimeTvApp(
                     )
 
                     CompositionLocalProvider(LocalAnimeTvTokens provides tokens) {
-                        Box(Modifier.fillMaxSize()) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .onKeyEvent { event ->
+                                    if (event.type == KeyEventType.KeyDown &&
+                                        event.key == Key.Escape &&
+                                        activeProfile != null &&
+                                        !profileChooserOpen &&
+                                        !profileOptionsOpen &&
+                                        pendingAppUpdate == null &&
+                                        benchmarkSourceIndex == null &&
+                                        navActionMenuSection == null &&
+                                        !homeLayoutDialogOpen &&
+                                        !myListLayoutDialogOpen &&
+                                        trackingPrompt == null &&
+                                        !playerTrackingDialogOpen &&
+                                        removeTrackingConfirm == null &&
+                                        !closePlaybackConfirmation &&
+                                        !exitConfirmation &&
+                                        clearHistoryStage == 0
+                                    ) {
+                                        handleApplicationBack()
+                                        true
+                                    } else false
+                                }
+                        ) {
                             if (activeProfile == null) {
                                 if (profileLoading) {
                                     ProfileLoadingScreen()
@@ -2220,16 +2245,6 @@ fun AnimeTvApp(
                                         modifier = Modifier
                                             .weight(1f)
                                             .fillMaxWidth()
-                                            .onKeyEvent { event ->
-                                                if (activeEpisode != null &&
-                                                    !playbackOverlayBlocking &&
-                                                    event.type == KeyEventType.KeyDown &&
-                                                    event.key == Key.Escape
-                                                ) {
-                                                    handleApplicationBack()
-                                                    true
-                                                } else false
-                                            }
                                     ) {
                                         if (activeEpisode != null) {
                                             val choice = playbackChoice
@@ -2619,7 +2634,7 @@ fun AnimeTvApp(
                                                     animeFormat = playerFormat,
                                                     animeQuality = playerQuality,
                                                     animeRating = playerRating,
-                                                    settingsOverlayOpen = settingsOpen || playerPreviewAnime != null
+                                                    settingsOverlayOpen = playbackOverlayBlocking
                                                 )
                                             } else if (playbackError == null) {
                                                 val loadingFocusRequester = remember { FocusRequester() }
@@ -2735,7 +2750,7 @@ fun AnimeTvApp(
                                                     recommendations = visibleAnimeDetails?.recommendations.orEmpty(),
                                                     inWatchlist = inWatchlistNow,
                                                     isTracked = isTrackedNow,
-                                                    settingsOverlayOpen = settingsOpen || playerPreviewAnime != null,
+                                                    settingsOverlayOpen = playbackOverlayBlocking,
                                                     onPrevious = {
                                                         playbackStartOverride = null
                                                         previousEpisode?.let(::startPlayback)
@@ -2973,7 +2988,8 @@ fun AnimeTvApp(
                                                         onAnimeSelected = { openAnime(it, null) },
                                                         largeUi = appSettings.largeUi,
                                                         pendingFilterRequest = pendingSearchFilter,
-                                                        onPendingFilterConsumed = { pendingSearchFilter = null }
+                                                        onPendingFilterConsumed = { pendingSearchFilter = null },
+                                                        isActiveOverlay = !modalBlockingBackground && section == Section.Search
                                                     )
                                                 }
                                             }
@@ -2999,6 +3015,9 @@ fun AnimeTvApp(
                                                             easing = tokens.easing
                                                         )
                                                     ),
+                                            modifier = Modifier.focusProperties {
+                                                canFocus = activeAnime != null && activeEpisode == null
+                                            },
                                             label = "details-transition"
                                         ) {
                                             val detailAnime = activeAnime ?: retainedDetailAnime
@@ -3574,6 +3593,14 @@ fun AnimeTvApp(
                                         modifier = Modifier
                                             .width(settingsPanelWidth)
                                             .fillMaxHeight()
+                                            .focusProperties {
+                                                canFocus = settingsOpen &&
+                                                    pendingAppUpdate == null &&
+                                                    !profileChooserOpen &&
+                                                    !profileOptionsOpen &&
+                                                    benchmarkSourceIndex == null &&
+                                                    !exitConfirmation
+                                            }
                                             .then(
                                                 if (!shadowsDisabled) {
                                                     Modifier.shadow(tokens.vw * 0.56f, clip = false)

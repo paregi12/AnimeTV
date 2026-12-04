@@ -26,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -673,6 +674,9 @@ actual fun PlatformTrailer(
     }
 
     key(youtubeId, webView) {
-        AndroidView(factory = { webView }, modifier = modifier)
+        AndroidView(
+            factory = { webView },
+            modifier = modifier.focusProperties { canFocus = false }
+        )
     }
 }

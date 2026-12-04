@@ -40,6 +40,7 @@ internal fun SourceMirrorBenchmarkDialog(
         mutableStateOf<Map<String, DomainBenchmarkResult>>(emptyMap())
     }
     var warningDomain by remember { mutableStateOf<String?>(null) }
+    var lastSelectedMirrorDomain by remember(sourceIndex, candidates) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(sourceIndex, candidates) {
         benchmarkResults = emptyMap()
@@ -86,8 +87,12 @@ internal fun SourceMirrorBenchmarkDialog(
     }
 
     val activeDomain = SourceCatalog.activeDomain(sourceIndex, settings.sourceDomains[sourceIndex])
+    val highlightDomain = lastSelectedMirrorDomain ?: activeDomain
     val activeIndex = remember(candidates, activeDomain) {
         candidates.indexOfFirst { it.equals(activeDomain, ignoreCase = true) }.coerceAtLeast(0)
+    }
+    val initialHighlightIndex = remember(candidates, highlightDomain) {
+        candidates.indexOfFirst { it.equals(highlightDomain, ignoreCase = true) }.coerceAtLeast(0)
     }
     val fastestDomain = remember(candidates, benchmarkResults) {
         candidates
@@ -124,13 +129,14 @@ internal fun SourceMirrorBenchmarkDialog(
         title = if (benchmarking) "Select Source Domain (Benchmarking...)" else "Select Source Domain",
         items = items,
         mode = ListOrderMode.LIST,
-        initialSelectedIndex = activeIndex,
+        initialSelectedIndex = initialHighlightIndex,
         onDismiss = onDismiss,
         onSelect = { _, item ->
             val result = benchmarkResults[item.id]
             if (result == null) {
                 toast("Still testing ${item.title}...")
             } else if (!result.success) {
+                lastSelectedMirrorDomain = item.id
                 warningDomain = item.id
             } else {
                 onSelectDomain(item.id)

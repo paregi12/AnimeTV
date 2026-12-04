@@ -24,6 +24,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
@@ -127,6 +128,8 @@ internal fun ScheduleScreen(
 
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
+    var hasContentFocus by remember { mutableStateOf(false) }
+    var pendingHeaderDownFocus by remember { mutableStateOf(false) }
 
     PlatformHighRefreshWhile {
         isActiveSection && (
@@ -169,16 +172,45 @@ internal fun ScheduleScreen(
     }
 
     LaunchedEffect(headerDownRequestNonce) {
-        if (headerDownRequestNonce > 0 && isActiveSection && firstFocusableLazyIndex >= 0 && !(loading && entries.isEmpty())) {
-            if (listState.firstVisibleItemIndex > firstFocusableLazyIndex) {
-                listState.animateScrollToItem(firstFocusableLazyIndex)
-                withFrameNanos {}
+        if (headerDownRequestNonce > 0 && isActiveSection) {
+            if (firstFocusableLazyIndex >= 0 && !(loading && entries.isEmpty())) {
+                pendingHeaderDownFocus = false
+                if (listState.firstVisibleItemIndex > firstFocusableLazyIndex) {
+                    listState.animateScrollToItem(firstFocusableLazyIndex)
+                    withFrameNanos {}
+                }
+                if (!runCatching { firstShelfFocusRequester.requestFocus() }.getOrDefault(false)) {
+                    listState.animateScrollToItem(firstFocusableLazyIndex)
+                    withFrameNanos {}
+                    runCatching { firstShelfFocusRequester.requestFocus() }
+                }
+            } else if (loading) {
+                pendingHeaderDownFocus = true
             }
-            if (!runCatching { firstShelfFocusRequester.requestFocus() }.getOrDefault(false)) {
-                listState.animateScrollToItem(firstFocusableLazyIndex)
-                withFrameNanos {}
-                runCatching { firstShelfFocusRequester.requestFocus() }
+        }
+    }
+
+    LaunchedEffect(pendingHeaderDownFocus, firstFocusableLazyIndex, loading, entries.isEmpty(), isActiveSection) {
+        if (!isActiveSection) {
+            pendingHeaderDownFocus = false
+            return@LaunchedEffect
+        }
+        if (!pendingHeaderDownFocus) return@LaunchedEffect
+        if (firstFocusableLazyIndex >= 0 && !(loading && entries.isEmpty())) {
+            pendingHeaderDownFocus = false
+            if (!hasContentFocus) {
+                if (listState.firstVisibleItemIndex > firstFocusableLazyIndex) {
+                    listState.animateScrollToItem(firstFocusableLazyIndex)
+                    withFrameNanos {}
+                }
+                if (!runCatching { firstShelfFocusRequester.requestFocus() }.getOrDefault(false)) {
+                    listState.animateScrollToItem(firstFocusableLazyIndex)
+                    withFrameNanos {}
+                    runCatching { firstShelfFocusRequester.requestFocus() }
+                }
             }
+        } else if (!loading) {
+            pendingHeaderDownFocus = false
         }
     }
 
@@ -220,7 +252,9 @@ internal fun ScheduleScreen(
         } else {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onFocusChanged { hasContentFocus = it.hasFocus },
                 contentPadding = PaddingValues(top = topPad, bottom = bottomPad),
                 verticalArrangement = Arrangement.spacedBy(tokens.u * 1f)
             ) {
