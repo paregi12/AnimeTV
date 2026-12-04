@@ -51,7 +51,6 @@ import com.paregi.animetv.core.theme.LocalIconFont
 import com.paregi.animetv.core.theme.fsSp
 import com.paregi.animetv.core.ui.AnimeTvSwitch
 import com.paregi.animetv.navigationClickable
-import com.paregi.animetv.navigationFocusable
 
 internal data class SettingToggle(
     val label: String,
@@ -386,7 +385,6 @@ private fun SettingsRowFrame(
             .hoverable(interactionSource = interactionSource, enabled = enabled)
             .onFocusChanged { focused = it.hasFocus }
             .navigationClickable(enabled = enabled, onClick = onClick)
-            .navigationFocusable(enabled = enabled)
             .padding(horizontal = horizontalPad, vertical = verticalPad),
         verticalAlignment = Alignment.CenterVertically
     ) {

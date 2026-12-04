@@ -18,14 +18,22 @@ import java.util.Locale
 /** ReAnime/FlixCloud HLS manifest and obfuscated segment adaptation for the local player proxy. */
 internal class ReAnimeHlsProxy(
     private val networkStack: AndroidNetworkStack,
-    private val port: () -> Int,
-    private val mask: () -> ByteArray,
+    private val endpoint: () -> Pair<Int, String>,
+    private val maskForId: (String?) -> ByteArray,
     private val trackConnection: (Closeable) -> Unit = {},
     private val untrackConnection: (Closeable) -> Unit = {}
 ) {
-    fun servePlaylist(out: OutputStream, url: String, wPayload: String, root: Boolean) {
+    fun servePlaylist(
+        out: OutputStream,
+        url: String,
+        wPayload: String,
+        root: Boolean,
+        maskId: String? = null,
+        headOnly: Boolean = false,
+        onHeadersSent: () -> Unit = {}
+    ) {
         val master = root || isMasterPlaylist(url)
-        val fetchUrl = if (master && !url.contains("enc-dec.app", ignoreCase = true)) {
+        val fetchUrl = if (master && !isEncDecHost(url)) {
             val encodedUrl = URLEncoder.encode(url, "UTF-8").replace("+", "%20")
             val encodedPayload = URLEncoder.encode(wPayload, "UTF-8").replace("+", "%20")
             "https://enc-dec.app/api/parse-flixcloud?url=" + encodedUrl + "&w_payload=" + encodedPayload
@@ -40,21 +48,27 @@ internal class ReAnimeHlsProxy(
                 val status = connection.responseCode
                 if (status !in 200..299) {
                     Log.w(TAG, "Playlist upstream HTTP $status: $fetchUrl")
-                    return response(out, status, "Upstream Error", "text/plain", ByteArray(0))
+                    onHeadersSent()
+                    return response(out, status, "Upstream Error", "text/plain", ByteArray(0), headOnly)
                 }
                 val body = connection.inputStream?.use { readStreamBounded(it, MAX_PLAYLIST_BYTES) }
-                    ?: return response(out, 502, "Bad Gateway", "text/plain", ByteArray(0))
+                    ?: run {
+                        onHeadersSent()
+                        return response(out, 502, "Bad Gateway", "text/plain", ByteArray(0), headOnly)
+                    }
                 text = body.toString(StandardCharsets.UTF_8)
             } catch (e: SocketTimeoutException) {
                 attempt++
                 if (attempt >= MAX_PLAYLIST_ATTEMPTS) {
                     Log.w(TAG, "Manifest timeout after $attempt attempts", e)
+                    onHeadersSent()
                     return response(
                         out,
                         503,
                         "Service Unavailable",
                         "text/plain",
-                        (e.message ?: "Upstream timeout").toByteArray(StandardCharsets.UTF_8)
+                        (e.message ?: "Upstream timeout").toByteArray(StandardCharsets.UTF_8),
+                        headOnly
                     )
                 }
                 Log.w(TAG, "Manifest timeout, retrying... (Attempt $attempt/$MAX_PLAYLIST_ATTEMPTS)")
@@ -66,16 +80,28 @@ internal class ReAnimeHlsProxy(
             }
         }
 
-        val parentUrl = if (url.contains("enc-dec.app", ignoreCase = true)) {
+        if (!text.removePrefix("\uFEFF").trimStart().startsWith("#EXTM3U")) {
+            Log.w(TAG, "Playlist upstream was not an M3U8 manifest: $fetchUrl")
+            onHeadersSent()
+            return response(out, 502, "Bad Gateway", "text/plain", ByteArray(0), headOnly)
+        }
+        val parentUrl = if (isEncDecHost(url)) {
             Uri.parse(url).getQueryParameter("url") ?: url
         } else url
-        val rewritten = rewriteReAnimeManifest(text, parentUrl, wPayload).toByteArray(StandardCharsets.UTF_8)
-        response(out, 200, "OK", "application/vnd.apple.mpegurl", rewritten)
+        val rewritten = rewriteReAnimeManifest(text, parentUrl, wPayload, maskId)
+            .toByteArray(StandardCharsets.UTF_8)
+        onHeadersSent()
+        response(out, 200, "OK", "application/vnd.apple.mpegurl", rewritten, headOnly)
     }
 
     fun isManifestRequest(url: String): Boolean = isPlaylistUrl(url)
 
-    private fun rewriteReAnimeManifest(text: String, parentUrl: String, wPayload: String): String {
+    private fun rewriteReAnimeManifest(
+        text: String,
+        parentUrl: String,
+        wPayload: String,
+        maskId: String?
+    ): String {
         val parent = URL(parentUrl)
         val master = text.contains("#EXT-X-STREAM-INF")
         return text.lineSequence().joinToString("\n", postfix = "\n") { line ->
@@ -84,7 +110,7 @@ internal class ReAnimeHlsProxy(
                 trimmed.isEmpty() -> line
                 !trimmed.startsWith("#") -> {
                     val resolved = ensureReAnimeToken(URL(parent, trimmed).toString(), parentUrl)
-                    reAnimeProxyUrl(resolved, wPayload, master || isPlaylistUrl(resolved))
+                    reAnimeProxyUrl(resolved, wPayload, master || isPlaylistUrl(resolved), maskId = maskId)
                 }
                 else -> {
                     val cleanedLine = if (trimmed.startsWith("#EXT-X-STREAM-INF")) fixBandwidth(line) else line
@@ -100,7 +126,7 @@ internal class ReAnimeHlsProxy(
                             } else {
                                 val resolved = ensureReAnimeToken(URL(parent, rawUri).toString(), parentUrl)
                                 val playlist = !isKeyLine && (forcePlaylist || isPlaylistUrl(resolved))
-                                "URI=\"" + reAnimeProxyUrl(resolved, wPayload, playlist, plain = isKeyLine) + "\""
+                                "URI=\"" + reAnimeProxyUrl(resolved, wPayload, playlist, plain = isKeyLine, maskId = maskId) + "\""
                             }
                         }
                     } else {
@@ -113,9 +139,9 @@ internal class ReAnimeHlsProxy(
 
     private fun fixBandwidth(line: String): String {
         val peak = BANDWIDTH_REGEX.find(line)?.groupValues?.get(1)?.toLongOrNull() ?: return line
-        if (peak >= 100_000L) return line
+        if (peak >= 10_000L) return line
         val avg = AVERAGE_BANDWIDTH_REGEX.find(line)?.groupValues?.get(1)?.toLongOrNull()
-        val fixed = if (avg != null && avg > 100_000L) avg else peak * 1000L
+        val fixed = if (avg != null && avg > 10_000L) avg else peak * 1000L
         return BANDWIDTH_REGEX.replaceFirst(line, "BANDWIDTH=$fixed")
     }
 
@@ -123,28 +149,35 @@ internal class ReAnimeHlsProxy(
         url: String,
         wPayload: String,
         playlist: Boolean,
-        plain: Boolean = false
+        plain: Boolean = false,
+        maskId: String? = null
     ): String {
+        val (activePort, activeToken) = endpoint()
         val query = StringBuilder("url=").append(URLEncoder.encode(url, "UTF-8"))
             .append("&re=1")
         if (playlist) query.append("&m3u8=1")
         if (plain) query.append("&plain=1")
         if (wPayload.isNotBlank()) query.append("&wp=").append(URLEncoder.encode(wPayload, "UTF-8"))
+        if (!maskId.isNullOrBlank()) query.append("&mk=").append(maskId)
+        query.append("&st=").append(activeToken)
         val path = if (playlist) "/proxy/playlist.m3u8?" else "/proxy?"
-        return "http://127.0.0.1:" + port() + path + query
+        return "http://127.0.0.1:" + activePort + path + query
+    }
+
+    private fun isEncDecHost(url: String): Boolean {
+        val host = runCatching { URL(url).host.lowercase(Locale.ROOT) }.getOrNull() ?: return false
+        return host == "enc-dec.app" || host.endsWith(".enc-dec.app")
     }
 
     private fun isMasterPlaylist(url: String): Boolean {
-        val lower = url.lowercase(Locale.ROOT)
-        return !lower.contains("enc-dec.app") &&
-            lower.contains(".m3u8") &&
-            (lower.contains("master.m3u8") ||
-                (lower.contains("flixcloud.cc") && !lower.contains("audio.m3u8") && !lower.contains("video.m3u8")))
+        if (isEncDecHost(url)) return false
+        val path = runCatching { URL(url).path.lowercase(Locale.ROOT) }.getOrNull() ?: return false
+        return path.endsWith(".m3u8") && path.substringAfterLast('/') == "master.m3u8"
     }
 
     private fun isPlaylistUrl(url: String, depth: Int = 0): Boolean {
         val path = runCatching { URL(url).path.lowercase(Locale.ROOT) }.getOrDefault(url.lowercase(Locale.ROOT))
-        if (path.endsWith(".m3u8") || path.contains("playlist") || isMasterPlaylist(url)) return true
+        if (path.endsWith(".m3u8")) return true
         // Proxy-wrapped manifests (e.g. enc-dec.app/api/parse-flixcloud?url=...) carry the real playlist path in ?url=.
         if (depth < 2) {
             val nested = runCatching { Uri.parse(url).getQueryParameter("url") }.getOrNull()
@@ -174,7 +207,10 @@ internal class ReAnimeHlsProxy(
         rangeStart: Long,
         rangeEnd: Long?,
         sendRange: Boolean,
-        plain: Boolean = false
+        plain: Boolean = false,
+        maskId: String? = null,
+        headOnly: Boolean = false,
+        onHeadersSent: () -> Unit = {}
     ) {
         var headersWritten = false
         var connection: AndroidNetworkResponse? = null
@@ -182,14 +218,35 @@ internal class ReAnimeHlsProxy(
             val upstreamRange = if (plain) rangeStart else 0L
             val upstreamEnd = if (plain) rangeEnd else null
             val sendUpstreamRange = plain && sendRange && (upstreamRange > 0L || upstreamEnd != null)
-            connection = upstreamReAnime(url, upstreamRange, upstreamEnd, sendUpstreamRange).also(trackConnection)
+            val method = if (headOnly && plain) "HEAD" else "GET"
+            connection = upstreamReAnime(url, upstreamRange, upstreamEnd, sendUpstreamRange, method).also(trackConnection)
             val status = connection.responseCode
             if (status !in 200..299) {
                 Log.w(TAG, "Segment upstream HTTP $status: $url")
-                return response(out, status, "Upstream Error", "text/plain", ByteArray(0))
+                onHeadersSent()
+                headersWritten = true
+                return response(out, status, "Upstream Error", "text/plain", ByteArray(0), headOnly)
             }
-            val input = connection.inputStream
-                ?: return response(out, 502, "Bad Gateway", "text/plain", ByteArray(0))
+            if (headOnly && plain) {
+                val length = connection.getHeaderFieldLong("Content-Length", -1)
+                val headers = buildHeaders(
+                    partial = status == 206 && sendUpstreamRange,
+                    contentType = connection.getHeaderField("Content-Type") ?: "application/octet-stream",
+                    contentLength = length,
+                    contentRange = connection.getHeaderField("Content-Range"),
+                    acceptRanges = true
+                )
+                onHeadersSent()
+                headersWritten = true
+                out.write(headers.toByteArray(StandardCharsets.UTF_8))
+                out.flush()
+                return
+            }
+            val input = connection.inputStream ?: run {
+                onHeadersSent()
+                headersWritten = true
+                return response(out, 502, "Bad Gateway", "text/plain", ByteArray(0), headOnly)
+            }
             val stream = BufferedInputStream(input)
             var headerBytes = 0
             if (!plain) {
@@ -200,67 +257,144 @@ internal class ReAnimeHlsProxy(
                 if (read > 0) headerBytes = detectReAnimeHeader(probe.copyOf(read))
             }
             val contentLength = connection.getHeaderFieldLong("Content-Length", -1)
-            val outLength = if (contentLength >= 0) (contentLength - headerBytes).coerceAtLeast(0) else -1L
-            val headers = StringBuilder("HTTP/1.1 ")
-                .append(if (status == 206 && sendUpstreamRange) "206 Partial Content" else "200 OK").append("\r\n")
-                .append("Content-Type: ").append(
-                    if (headerBytes > 0) "video/mp2t"
-                    else connection.getHeaderField("Content-Type") ?: "application/octet-stream"
-                ).append("\r\n")
-                .append("Connection: close\r\n")
-            if (plain) headers.append("Accept-Ranges: bytes\r\n")
-            if (outLength >= 0) headers.append("Content-Length: ").append(outLength).append("\r\n")
-            if (plain) {
-                connection.getHeaderField("Content-Range")?.let { headers.append("Content-Range: ").append(it).append("\r\n") }
+            val totalPlainLength = if (contentLength >= 0) (contentLength - headerBytes).coerceAtLeast(0L) else -1L
+            val contentType = if (headerBytes > 0) {
+                "video/mp2t"
+            } else {
+                connection.getHeaderField("Content-Type") ?: "application/octet-stream"
             }
-            headers.append("Access-Control-Allow-Origin: *\r\n\r\n")
-            out.write(headers.toString().toByteArray(StandardCharsets.UTF_8))
-            headersWritten = true
-            var skipped = 0
-            while (skipped < headerBytes) {
-                val count = stream.skip((headerBytes - skipped).toLong()).toInt()
-                if (count <= 0) { if (stream.read() < 0) break else skipped++ } else skipped += count
-            }
-            val mask = mask()
-            val maskLen = mask.size
-            val buffer = ByteArray(8192)
-            var maskIdx = 0
-            while (true) {
-                val count = stream.read(buffer)
-                if (count < 0) break
-                if (!plain && headerBytes > 0 && maskLen > 0) {
-                    var i = 0
-                    while (i < count) {
-                        buffer[i] = (buffer[i].toInt() xor mask[maskIdx].toInt()).toByte()
-                        i++
-                        maskIdx++
-                        if (maskIdx == maskLen) maskIdx = 0
-                    }
+
+            if (!plain && sendRange && (rangeStart > 0L || rangeEnd != null)) {
+                if (totalPlainLength >= 0L && rangeStart >= totalPlainLength) {
+                    onHeadersSent()
+                    headersWritten = true
+                    val header = "HTTP/1.1 416 Range Not Satisfiable\r\n" +
+                        "Content-Range: bytes */$totalPlainLength\r\n" +
+                        "Connection: close\r\nContent-Length: 0\r\n\r\n"
+                    out.write(header.toByteArray(StandardCharsets.UTF_8))
+                    out.flush()
+                    return
                 }
-                out.write(buffer, 0, count)
+                val resolvedEnd = when {
+                    totalPlainLength >= 0L -> minOf(rangeEnd ?: (totalPlainLength - 1L), totalPlainLength - 1L)
+                    else -> rangeEnd
+                }
+                val canServePartial = resolvedEnd != null && resolvedEnd >= rangeStart
+                if (canServePartial) {
+                    val outLength = resolvedEnd!! - rangeStart + 1L
+                    val contentRange = if (totalPlainLength >= 0L) {
+                        "bytes $rangeStart-$resolvedEnd/$totalPlainLength"
+                    } else {
+                        "bytes $rangeStart-$resolvedEnd/*"
+                    }
+                    val headers = buildHeaders(
+                        partial = true,
+                        contentType = contentType,
+                        contentLength = outLength,
+                        contentRange = contentRange,
+                        acceptRanges = true
+                    )
+                    onHeadersSent()
+                    headersWritten = true
+                    out.write(headers.toByteArray(StandardCharsets.UTF_8))
+                    if (headOnly) {
+                        out.flush()
+                        return
+                    }
+                    streamMasked(stream, out, headerBytes + rangeStart, outLength, maskForId(maskId), rangeStart, applyMask = headerBytes > 0)
+                    out.flush()
+                    return
+                }
             }
+
+            val headers = buildHeaders(
+                partial = status == 206 && sendUpstreamRange,
+                contentType = contentType,
+                contentLength = totalPlainLength,
+                contentRange = if (plain) connection.getHeaderField("Content-Range") else null,
+                acceptRanges = plain || totalPlainLength >= 0L
+            )
+            onHeadersSent()
+            headersWritten = true
+            out.write(headers.toByteArray(StandardCharsets.UTF_8))
+            if (headOnly) {
+                out.flush()
+                return
+            }
+            streamMasked(
+                stream = stream,
+                out = out,
+                skipBytes = headerBytes.toLong(),
+                maxOutputBytes = null,
+                mask = maskForId(maskId),
+                maskOffset = 0L,
+                applyMask = !plain && headerBytes > 0
+            )
             out.flush()
         } catch (e: SocketTimeoutException) {
             Log.w(TAG, "Segment upstream timeout", e)
             if (!headersWritten) {
+                onHeadersSent()
                 response(
                     out,
                     503,
                     "Service Unavailable",
                     "text/plain",
-                    (e.message ?: "Upstream timeout").toByteArray(StandardCharsets.UTF_8)
+                    (e.message ?: "Upstream timeout").toByteArray(StandardCharsets.UTF_8),
+                    headOnly
                 )
             }
         } catch (e: IOException) {
             if (!headersWritten) {
                 Log.w(TAG, "Segment stream failed", e)
-                runCatching { response(out, 502, "Bad Gateway", "text/plain", ByteArray(0)) }
+                onHeadersSent()
+                runCatching { response(out, 502, "Bad Gateway", "text/plain", ByteArray(0), headOnly) }
             }
         } finally {
             connection?.let {
                 untrackConnection(it)
                 it.close()
             }
+        }
+    }
+
+    private fun streamMasked(
+        stream: BufferedInputStream,
+        out: OutputStream,
+        skipBytes: Long,
+        maxOutputBytes: Long?,
+        mask: ByteArray,
+        maskOffset: Long,
+        applyMask: Boolean
+    ) {
+        var skipped = 0L
+        while (skipped < skipBytes) {
+            val count = stream.skip(skipBytes - skipped)
+            if (count <= 0L) {
+                if (stream.read() < 0) break else skipped++
+            } else {
+                skipped += count
+            }
+        }
+        val maskLen = mask.size
+        val buffer = ByteArray(8192)
+        var maskIdx = if (maskLen > 0) (maskOffset % maskLen).toInt() else 0
+        var remaining = maxOutputBytes ?: Long.MAX_VALUE
+        while (remaining > 0L) {
+            val toRead = minOf(buffer.size.toLong(), remaining).toInt()
+            val count = stream.read(buffer, 0, toRead)
+            if (count < 0) break
+            if (applyMask && maskLen > 0) {
+                var i = 0
+                while (i < count) {
+                    buffer[i] = (buffer[i].toInt() xor mask[maskIdx].toInt()).toByte()
+                    i++
+                    maskIdx++
+                    if (maskIdx == maskLen) maskIdx = 0
+                }
+            }
+            out.write(buffer, 0, count)
+            if (maxOutputBytes != null) remaining -= count
         }
     }
 
@@ -280,12 +414,13 @@ internal class ReAnimeHlsProxy(
         url: String,
         rangeStart: Long = 0,
         rangeEnd: Long? = null,
-        sendRange: Boolean = rangeStart > 0L
+        sendRange: Boolean = rangeStart > 0L,
+        method: String = "GET"
     ): AndroidNetworkResponse {
         val headers = buildMap {
             put("Accept", "*/*")
             put("User-Agent", USER_AGENT)
-            if (url.contains("enc-dec.app", ignoreCase = true)) {
+            if (isEncDecHost(url)) {
                 put("Origin", "https://enc-dec.app")
                 put("Referer", "https://enc-dec.app/")
             } else {
@@ -301,7 +436,8 @@ internal class ReAnimeHlsProxy(
             }
         }
         return networkStack.execute(
-            url,
+            url = url,
+            method = method,
             headers = headers,
             connectTimeoutMs = 15_000,
             readTimeoutMs = 30_000,
@@ -309,11 +445,38 @@ internal class ReAnimeHlsProxy(
         )
     }
 
-    private fun response(out: OutputStream, status: Int, label: String, type: String, body: ByteArray) {
-        val header = "HTTP/1.1 " + status + " " + label + "\r\nContent-Type: " + type +
-            "\r\nConnection: close\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: " + body.size + "\r\n\r\n"
+    private fun sanitizeHeaderValue(value: String): String =
+        value.replace("\r", "").replace("\n", "").trim()
+
+    private fun buildHeaders(
+        partial: Boolean,
+        contentType: String,
+        contentLength: Long,
+        contentRange: String?,
+        acceptRanges: Boolean
+    ): String {
+        val headers = StringBuilder("HTTP/1.1 ")
+            .append(if (partial) "206 Partial Content" else "200 OK").append("\r\n")
+            .append("Content-Type: ").append(sanitizeHeaderValue(contentType)).append("\r\n")
+            .append("Connection: close\r\n")
+        if (acceptRanges) headers.append("Accept-Ranges: bytes\r\n")
+        if (contentLength >= 0) headers.append("Content-Length: ").append(contentLength).append("\r\n")
+        contentRange?.let { headers.append("Content-Range: ").append(sanitizeHeaderValue(it)).append("\r\n") }
+        return headers.append("\r\n").toString()
+    }
+
+    private fun response(
+        out: OutputStream,
+        status: Int,
+        label: String,
+        type: String,
+        body: ByteArray,
+        headOnly: Boolean = false
+    ) {
+        val header = "HTTP/1.1 " + status + " " + label + "\r\nContent-Type: " + sanitizeHeaderValue(type) +
+            "\r\nConnection: close\r\nContent-Length: " + body.size + "\r\n\r\n"
         out.write(header.toByteArray(StandardCharsets.UTF_8))
-        out.write(body)
+        if (!headOnly && body.isNotEmpty()) out.write(body)
         out.flush()
     }
 

@@ -14,6 +14,9 @@ import java.io.File
 import java.io.InputStreamReader
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 class AndroidDebugLogRepository private constructor(context: Context) : DebugLogRepository {
     private val appContext = context.applicationContext
@@ -22,17 +25,26 @@ class AndroidDebugLogRepository private constructor(context: Context) : DebugLog
     private val processExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "ParegiDebugLog").apply { isDaemon = true }
     }
+    private val activeHosts = AtomicInteger(0)
+    private val hostGeneration = AtomicLong(0L)
     private var logcatProcess: java.lang.Process? = null
 
     fun onHostStarted() {
+        activeHosts.incrementAndGet()
+        hostGeneration.incrementAndGet()
         processExecutor.execute {
-            if (isEnabled()) startLoggingInternal()
+            if (activeHosts.get() > 0 && isEnabled()) startLoggingInternal()
         }
     }
 
     fun onHostFinished() {
+        val remaining = activeHosts.updateAndGet { count -> (count - 1).coerceAtLeast(0) }
+        val gen = hostGeneration.get()
+        if (remaining > 0) return
         processExecutor.execute {
-            stopLoggingInternal()
+            if (activeHosts.get() <= 0 && hostGeneration.get() == gen) {
+                stopLoggingInternal()
+            }
         }
     }
 
@@ -83,10 +95,24 @@ class AndroidDebugLogRepository private constructor(context: Context) : DebugLog
         runCatching {
             logFile().parentFile?.mkdirs()
             val pid = AndroidProcess.myPid()
-            logcatProcess = ProcessBuilder(
+            val process = ProcessBuilder(
                 "logcat", "-b", "main", "-b", "crash", "-v", "time",
                 "--pid=$pid", "-f", logFile().absolutePath, "-r", "2048", "-n", "2"
             ).redirectErrorStream(true).start()
+            logcatProcess = process
+            Thread({
+                runCatching {
+                    process.inputStream.use { input ->
+                        val buffer = ByteArray(1024)
+                        while (input.read(buffer) >= 0) {
+                            // Drain combined stdout/stderr so pipe backpressure cannot stall exit.
+                        }
+                    }
+                }
+            }, "ParegiDebugLogDrain").apply {
+                isDaemon = true
+                start()
+            }
             Log.i(TAG, "Started app diagnostic capture: ${logFile().absolutePath}")
         }.onFailure { error ->
             logcatProcess = null
@@ -97,15 +123,23 @@ class AndroidDebugLogRepository private constructor(context: Context) : DebugLog
     private fun stopLoggingInternal() {
         val process = logcatProcess ?: return
         logcatProcess = null
+        runCatching { process.outputStream.close() }
         runCatching {
             process.destroy()
-            process.waitFor()
+            if (!process.waitFor(2, TimeUnit.SECONDS)) {
+                process.destroyForcibly()
+                process.waitFor(1, TimeUnit.SECONDS)
+            }
         }
+        runCatching { process.inputStream.close() }
+        runCatching { process.errorStream.close() }
         Log.i(TAG, "Stopped app diagnostic capture")
     }
 
     private fun readSavedLogs(maxLines: Int): String {
         val lines = ArrayDeque<String>(minOf(maxLines, 4096))
+        val rotatedOldest = File(logFile().absolutePath + ".2")
+        if (rotatedOldest.exists()) appendFilteredLines(rotatedOldest, lines, maxLines)
         val rotated = File(logFile().absolutePath + ".1")
         if (rotated.exists()) appendFilteredLines(rotated, lines, maxLines)
         appendFilteredLines(logFile(), lines, maxLines)

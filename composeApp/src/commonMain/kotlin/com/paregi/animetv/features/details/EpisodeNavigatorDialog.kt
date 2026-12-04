@@ -260,8 +260,9 @@ internal fun EpisodeNavigatorDialog(
         }
         if (req.focusItem) {
             pendingFocusTarget = PendingFocusTarget(index = targetIdx, nonce = ++focusNonce)
+        } else {
+            keepListFocusAcrossScroll = false
         }
-        keepListFocusAcrossScroll = false
         pendingScrollTarget = null
     }
 
@@ -412,7 +413,10 @@ internal fun EpisodeNavigatorDialog(
                 currentEpisodeId = currentEpisode?.id,
                 listState = listState,
                 pendingFocusTarget = pendingFocusTarget,
-                onFocusTargetHandled = { pendingFocusTarget = null },
+                onFocusTargetHandled = {
+                    pendingFocusTarget = null
+                    keepListFocusAcrossScroll = false
+                },
                 onFallbackFocus = { runCatching { closeFocusRequester.requestFocus() } },
                 onListFocusChange = { listHasFocus = it },
                 onPlayEpisode = { ep ->
@@ -672,9 +676,8 @@ private fun NavigatorClosePill(
             )
             .hoverable(interactionSource = interactionSource)
             .onFocusChanged { focused = it.hasFocus }
-            .navigationClickable(onClick = onClick)
             .focusRequester(focusRequester)
-            .navigationFocusable()
+            .navigationClickable(onClick = onClick)
             .padding(horizontal = tokens.u * 0.9f, vertical = tokens.u * 0.42f),
         horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.35f),
         verticalAlignment = Alignment.CenterVertically
@@ -935,7 +938,6 @@ private fun NavigatorActionButton(
             .hoverable(interactionSource = interactionSource, enabled = enabled)
             .onFocusChanged { focused = it.hasFocus }
             .navigationClickable(enabled = enabled, onClick = onClick)
-            .navigationFocusable(enabled = enabled)
             .padding(horizontal = tokens.u * 0.55f, vertical = tokens.u * 0.55f),
         contentAlignment = Alignment.Center
     ) {
@@ -1119,7 +1121,7 @@ private fun NavigatorTextField(
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(fieldRequester)
-                    .focusProperties { canFocus = isTouch || editing }
+                    .focusProperties { canFocus = isTouch || editing || pendingReturnFocus }
                     .onFocusChanged { state ->
                         val wasFocused = fieldFocused
                         fieldFocused = state.hasFocus
@@ -1177,9 +1179,9 @@ private fun NavigatorTextField(
                 modifier = Modifier
                     .matchParentSize()
                     .focusRequester(boxRequester)
-                    .focusProperties { canFocus = !isTouch && !editing }
+                    .focusProperties { canFocus = !isTouch && (!editing || !fieldFocused) }
                     .onFocusChanged { boxFocused = it.isFocused }
-                    .navigationFocusable(enabled = !isTouch && !editing)
+                    .navigationFocusable(enabled = !isTouch && (!editing || !fieldFocused))
                     .then(
                         if (!isTouch && !editing) {
                             Modifier
@@ -1228,7 +1230,6 @@ private fun NavigatorTextField(
                         if (!isTouch) pendingReturnFocus = true
                         onClear()
                     }
-                    .navigationFocusable()
                     .padding(tokens.u * 0.35f),
                 contentAlignment = Alignment.Center
             ) {
@@ -1339,9 +1340,8 @@ private fun NavigatorEpisodeList(
                     )
                     .hoverable(interactionSource = interactionSource)
                     .onFocusChanged { rowFocused = it.hasFocus }
-                    .navigationClickable { onPlayEpisode(ep) }
                     .focusRequester(requester)
-                    .navigationFocusable()
+                    .navigationClickable { onPlayEpisode(ep) }
                     .padding(
                         horizontal = tokens.u * 1.2f,
                         vertical = verticalPad

@@ -111,7 +111,6 @@ import com.paregi.animetv.domain.UserProfile
 import com.paregi.animetv.features.profile.ProfileAvatar
 import com.paregi.animetv.features.profile.parentalRatingShortNames
 import com.paregi.animetv.navigationClickable
-import com.paregi.animetv.navigationFocusable
 import com.paregi.animetv.platformClockLabel
 import com.paregi.animetv.smoothFrames
 import kotlin.math.abs
@@ -776,8 +775,7 @@ private fun TvHeader(
                         onOpenSidebar()
                     }
                 }
-                .navigationClickable(onClick = onOpenSidebar)
-                .navigationFocusable(),
+                .navigationClickable(onClick = onOpenSidebar),
             contentAlignment = Alignment.CenterStart
         ) {
             if (showMenuIcon) {
@@ -1096,9 +1094,8 @@ private fun TvHeaderItem(
                     }
                 }
             }
-            .navigationClickable(onClick = onClick)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-            .navigationFocusable()
+            .navigationClickable(onClick = onClick)
             .padding(
                 horizontal = if (transparentTabs) tokens.vw * 1.15f else tokens.vw * 1f,
                 vertical = if (transparentTabs) tokens.vw * 0.25f else tokens.vw * 0.2f
@@ -1249,9 +1246,8 @@ private fun TvHeaderIconItem(
                         }
                     }
                 }
-                .navigationClickable(onClick = onClick)
                 .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-                .navigationFocusable(),
+                .navigationClickable(onClick = onClick),
             contentAlignment = Alignment.Center
         ) {
             Text(
@@ -1321,17 +1317,22 @@ internal fun SidebarDialog(
     }
     if (!drawerVisible) return
 
-    var activeIndex by remember(visible) { mutableIntStateOf(0) }
+    val isTouch = tokens.isTouch
+    var activeIndex by remember(visible, isTouch) { mutableIntStateOf(if (isTouch) -1 else 0) }
     val profileRequester = remember { FocusRequester() }
     val sourceRequesters = remember(SourceCatalog.sources.size) {
         SourceCatalog.sources.map { FocusRequester() }
     }
 
-    LaunchedEffect(visible) {
+    LaunchedEffect(visible, isTouch) {
         if (visible) {
-            activeIndex = 0
-            yield()
-            runCatching { profileRequester.requestFocus() }
+            if (isTouch) {
+                activeIndex = -1
+            } else {
+                activeIndex = 0
+                yield()
+                runCatching { profileRequester.requestFocus() }
+            }
         }
     }
 
@@ -1450,10 +1451,7 @@ internal fun SidebarDialog(
                 )
                 .pointerInput(visible) {
                     if (visible) {
-                        detectTapGestures {
-                            onDisarmExit()
-                            onDismiss()
-                        }
+                        detectTapGestures {}
                     }
                 }
                 .pointerInput(visible) {
@@ -1473,7 +1471,7 @@ internal fun SidebarDialog(
             val profileHovered by profileInteraction.collectIsHoveredAsState()
             val profilePressed by profileInteraction.collectIsPressedAsState()
             var profileFocused by remember { mutableStateOf(false) }
-            val profileActive = activeIndex == 0 || profileFocused
+            val profileActive = (!isTouch && activeIndex == 0) || profileFocused
 
             val profileBg = when {
                 profileActive -> Color.White
@@ -1504,13 +1502,12 @@ internal fun SidebarDialog(
                         profileFocused = active
                         if (active) activeIndex = 0
                     }
+                    .focusRequester(profileRequester)
                     .navigationClickable(enabled = visible) {
                         activeIndex = 0
                         onDisarmExit()
                         onOpenProfileMenu()
                     }
-                    .focusRequester(profileRequester)
-                    .navigationFocusable(enabled = visible)
                     .padding(tokens.u * 1f),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1572,7 +1569,7 @@ internal fun SidebarDialog(
                     val hovered by interactionSource.collectIsHoveredAsState()
                     val pressed by interactionSource.collectIsPressedAsState()
                     var rowFocused by remember { mutableStateOf(false) }
-                    val isRowActive = activeIndex == itemIdx || rowFocused
+                    val isRowActive = (!isTouch && activeIndex == itemIdx) || rowFocused
 
                     val rowBg = when {
                         isRowActive -> Color.White
@@ -1604,19 +1601,16 @@ internal fun SidebarDialog(
                                     onDisarmExit()
                                 }
                             }
+                            .focusRequester(sourceRequesters[idx])
                             .navigationClickable(enabled = visible) {
                                 onDisarmExit()
-                                if (activeIndex != itemIdx) {
-                                    activeIndex = itemIdx
-                                    runCatching { sourceRequesters[idx].requestFocus() }
-                                } else if (isCurrentSource) {
+                                activeIndex = itemIdx
+                                if (isCurrentSource) {
                                     onConfigureSource(source.index)
                                 } else {
                                     onSourceSelected(source.index)
                                 }
                             }
-                            .focusRequester(sourceRequesters[idx])
-                            .navigationFocusable(enabled = visible)
                             .padding(itemPad),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1632,19 +1626,11 @@ internal fun SidebarDialog(
                                 .padding(end = tokens.u * 0.5f)
                                 .size(tokens.fs14 + tokens.u * 1f)
                                 .clip(RoundedCornerShape(tokens.u * 5f))
-                                .background(iconBadgeBg)
-                                .then(
-                                    if (visible && isRowActive) {
-                                        Modifier.navigationClickable {
-                                            onDisarmExit()
-                                            onConfigureSource(source.index)
-                                        }
-                                    } else Modifier
-                                ),
+                                .background(iconBadgeBg),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = if (isRowActive) IconGlyphs.Settings else IconGlyphs.Cloud,
+                                text = if (isRowActive || isCurrentSource) IconGlyphs.Settings else IconGlyphs.Cloud,
                                 fontFamily = LocalIconFont.current,
                                 color = iconFg,
                                 fontSize = fsSp(tokens.fs14),
@@ -1661,10 +1647,10 @@ internal fun SidebarDialog(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            if (isRowActive) {
+                            if (isRowActive || isCurrentSource) {
                                 Text(
                                     text = "@$activeDomain",
-                                    color = colors.primary1,
+                                    color = if (isRowActive) colors.primary1 else colors.accent1,
                                     fontSize = fsSp(tokens.fs7),
                                     lineHeight = fsSp(tokens.fs7) * 1.2f,
                                     maxLines = 1,

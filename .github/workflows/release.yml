@@ -13,6 +13,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build_release:
     runs-on: ubuntu-latest
@@ -25,26 +29,31 @@ jobs:
 
       - name: Calculate Release Version
         id: versioning
+        env:
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+          CUSTOM_VERSION: ${{ inputs.custom_version }}
         run: |
-          git fetch --tags --force || true
-          COMMIT_MSG="${{ github.event.head_commit.message }}"
-          EXPLICIT_VER=$(echo "$COMMIT_MSG" | grep -ioP "push[- ]build[:\s]+\K(kmp-)?v?[0-9]+(\.[0-9]+)+" | head -n 1 || true)
+          git fetch --tags --force
+          EXPLICIT_VER=$(printf '%s\n' "$COMMIT_MSG" | grep -ioP "push[- ]build[:\s]+\K(kmp-)?v?[0-9]+\.[0-9]+\.[0-9]+(?![0-9.])" | head -n 1 || true)
 
-          if [ -n "${{ inputs.custom_version }}" ]; then
-            RAW_VER="${{ inputs.custom_version }}"
+          if [ -n "$CUSTOM_VERSION" ]; then
+            RAW_VER="$CUSTOM_VERSION"
           elif [ -n "$EXPLICIT_VER" ]; then
             RAW_VER="$EXPLICIT_VER"
             echo "Found explicit version in commit message: $RAW_VER"
           else
-            LATEST_TAG=$(git tag -l "kmp-v*" --sort=-v:refname | head -n 1)
+            LATEST_TAG=$(git tag -l "kmp-v*" --sort=-v:refname | grep -E '^kmp-v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
             if [ -z "$LATEST_TAG" ]; then
               RAW_VER="1.0.0"
             else
               VER="${LATEST_TAG#kmp-v}"
-              IFS='.' read -r MAJOR MINOR PATCH <<< "$VER"
-              MAJOR=${MAJOR:-1}
-              MINOR=${MINOR:-0}
-              PATCH=${PATCH:-0}
+              if [[ ! "$VER" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+                echo "Error: Invalid latest tag version '$LATEST_TAG'" >&2
+                exit 1
+              fi
+              MAJOR=$((10#${BASH_REMATCH[1]}))
+              MINOR=$((10#${BASH_REMATCH[2]}))
+              PATCH=$((10#${BASH_REMATCH[3]}))
 
               PATCH=$((PATCH + 1))
               if [ "$PATCH" -ge 10 ]; then
@@ -62,6 +71,14 @@ jobs:
           CLEAN_VER="${RAW_VER#kmp-}"
           CLEAN_VER="${CLEAN_VER#v}"
           CLEAN_VER="${CLEAN_VER#V}"
+          if [[ ! "$CLEAN_VER" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            echo "Error: Invalid release version '$RAW_VER' (expected MAJOR.MINOR.PATCH)" >&2
+            exit 1
+          fi
+          MAJ=$((10#${BASH_REMATCH[1]}))
+          MIN=$((10#${BASH_REMATCH[2]}))
+          PAT=$((10#${BASH_REMATCH[3]}))
+          CLEAN_VER="${MAJ}.${MIN}.${PAT}"
           VER_TAG="v${CLEAN_VER}"
           NEW_TAG="kmp-${VER_TAG}"
 
@@ -70,8 +87,7 @@ jobs:
           echo "VER_TAG=$VER_TAG" >> $GITHUB_ENV
           echo "CLEAN_VER=$CLEAN_VER" >> $GITHUB_ENV
           echo "APP_VERSION_NAME=$CLEAN_VER" >> $GITHUB_ENV
-          IFS='.' read -r MAJ MIN PAT <<< "$CLEAN_VER"
-          VCODE=$(( (${MAJ:-1} * 10000) + (${MIN:-0} * 100) + ${PAT:-0} ))
+          VCODE=$(( (MAJ * 10000) + (MIN * 100) + PAT ))
           echo "APP_VERSION_CODE=$VCODE" >> $GITHUB_ENV
 
       - name: Setup Java 21
@@ -165,5 +181,8 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add server.json
-          git commit -m "Update server.json to ${NEW_TAG}" || true
-          git push origin kmp || true
+          if ! git diff --cached --quiet -- server.json; then
+            git commit -m "Update server.json to ${NEW_TAG}"
+            git pull --rebase origin kmp
+            git push origin kmp
+          fi

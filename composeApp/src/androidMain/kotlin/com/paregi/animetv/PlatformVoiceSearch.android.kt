@@ -123,6 +123,7 @@ actual fun PlatformVoiceSearchButton(
     }
 
     fun startRecognition() {
+        closeRecognizer(cancel = true)
         partialResult = ""
         status = "....."
         transientMessage = false
@@ -133,34 +134,40 @@ actual fun PlatformVoiceSearchButton(
             recognizer = speechRecognizer
             speechRecognizer.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
+                    if (recognizer !== speechRecognizer) return
                     status = "Speak Now..."
                 }
 
                 override fun onBeginningOfSpeech() {
+                    if (recognizer !== speechRecognizer) return
                     status = "..."
                 }
 
                 override fun onRmsChanged(rmsdB: Float) {
+                    if (recognizer !== speechRecognizer) return
                     voiceLevelState.floatValue = ((rmsdB - 3f) / 8f).coerceIn(0f, 1f)
                 }
 
                 override fun onBufferReceived(buffer: ByteArray?) = Unit
 
                 override fun onEndOfSpeech() {
+                    if (recognizer !== speechRecognizer) return
                     listening = false
                 }
 
                 override fun onError(error: Int) {
+                    if (recognizer !== speechRecognizer) return
                     closeRecognizer(cancel = false)
                     status = when (error) {
                         SpeechRecognizer.ERROR_NO_MATCH,
                         SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech was recognized"
                         else -> "Voice search ended"
                     }
-                    transientMessage = inlineSearchBar
+                    transientMessage = true
                 }
 
                 override fun onResults(results: Bundle?) {
+                    if (recognizer !== speechRecognizer) return
                     val recognized = results
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull()
@@ -171,11 +178,12 @@ actual fun PlatformVoiceSearchButton(
                         latestOnResult(recognized)
                     } else {
                         status = "No speech was recognized"
-                        transientMessage = inlineSearchBar
+                        transientMessage = true
                     }
                 }
 
                 override fun onPartialResults(partialResults: Bundle?) {
+                    if (recognizer !== speechRecognizer) return
                     partialResults
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull()
@@ -194,7 +202,7 @@ actual fun PlatformVoiceSearchButton(
         } catch (_: Exception) {
             closeRecognizer(cancel = true)
             status = "Voice search is unavailable"
-            transientMessage = inlineSearchBar
+            transientMessage = true
             voiceActive = true
         }
     }
@@ -204,7 +212,7 @@ actual fun PlatformVoiceSearchButton(
     ) { granted ->
         if (granted) startRecognition() else {
             status = "Microphone permission is required"
-            transientMessage = inlineSearchBar
+            transientMessage = true
             voiceActive = true
         }
     }
@@ -266,8 +274,7 @@ actual fun PlatformVoiceSearchButton(
             .background(if (highlighted) Color.White else Color.Transparent)
             .hoverable(interactionSource = interactionSource)
             .onFocusChanged { focused = it.hasFocus }
-            .navigationClickable(onClick = ::handleMicTrigger)
-            .navigationFocusable(),
+            .navigationClickable(onClick = ::handleMicTrigger),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -371,12 +378,11 @@ actual fun PlatformVoiceSearchButton(
                                 else -> false
                             }
                         }
+                        .focusRequester(pillFocusRequester)
                         .navigationClickable {
                             closeRecognizer(cancel = true)
                             voiceActive = false
                         }
-                        .focusRequester(pillFocusRequester)
-                        .navigationFocusable()
                 ) {
                     Text(
                         text = displayText,
@@ -485,12 +491,11 @@ actual fun PlatformVoiceSearchButton(
                         .clip(closeShape)
                         .background(if (closeFocused) colors.primary1 else Color.Transparent)
                         .onFocusChanged { closeFocused = it.hasFocus }
+                        .focusRequester(closeRequester)
                         .navigationClickable {
                             closeRecognizer(cancel = true)
                             voiceActive = false
                         }
-                        .focusRequester(closeRequester)
-                        .navigationFocusable()
                         .padding(horizontal = 16.dp, vertical = 8.dp)
                 )
             }

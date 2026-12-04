@@ -26,9 +26,11 @@ import kotlinx.coroutines.launch
 /** Refreshes Android TV preview channels hourly, matching the original launcher feed cadence. */
 class TvChannelRefreshJobService : JobService() {
     private var runningJob: Job? = null
+    private var runningScope: CoroutineScope? = null
 
     override fun onStartJob(params: JobParameters): Boolean {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        runningScope = scope
         runningJob = scope.launch {
             var completed = false
             try {
@@ -49,7 +51,10 @@ class TvChannelRefreshJobService : JobService() {
                     try {
                         val translationRepository = AndroidTranslationRepository(applicationContext, networkStack)
                         val animeRepository = AndroidAnimeRepository(streamProxy, networkStack, translationRepository)
-                        animeRepository.selectSource(settings.selectedSource)
+                        animeRepository.selectSource(
+                            settings.selectedSource,
+                            settings.sourceDomains[settings.selectedSource].orEmpty()
+                        )
                         val feed = animeRepository.loadAndroidTvHome()
                             .filteredForProfileRating(defaultProfile?.parentalRating ?: 6)
                         AndroidTvIntegrationRepository(applicationContext).updateHomeChannels(feed)
@@ -69,6 +74,7 @@ class TvChannelRefreshJobService : JobService() {
                     Handler(Looper.getMainLooper()).post {
                         jobFinished(params, !completed)
                         runningJob = null
+                        runningScope = null
                         scope.cancel()
                         if (completed) schedule(applicationContext)
                     }
@@ -81,6 +87,8 @@ class TvChannelRefreshJobService : JobService() {
     override fun onStopJob(params: JobParameters): Boolean {
         runningJob?.cancel()
         runningJob = null
+        runningScope?.cancel()
+        runningScope = null
         return true
     }
 

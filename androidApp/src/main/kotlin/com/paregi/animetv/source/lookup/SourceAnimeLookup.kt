@@ -6,6 +6,8 @@ import com.paregi.animetv.source.shared.*
 
 import com.paregi.animetv.domain.Anime
 import com.paregi.animetv.domain.SearchFilters
+import kotlinx.coroutines.CancellationException
+import java.util.Locale
 
 /** Resolves AniList/MAL titles to an exact match from the currently selected playable provider. */
 internal class SourceAnimeLookup(private val catalogApi: AndroidCatalogApi) {
@@ -15,42 +17,63 @@ internal class SourceAnimeLookup(private val catalogApi: AndroidCatalogApi) {
         malId: String? = null,
         aliases: List<String> = emptyList(),
         year: Int? = null,
-        status: String? = null,
+        @Suppress("UNUSED_PARAMETER") status: String? = null,
         source: CatalogSource
     ): String {
-        require(title.isNotBlank()) { "AniList title could not be resolved to a source title" }
+        val candidateInputs = (listOf(title) + aliases)
+            .map(String::trim)
+            .filter(String::isNotEmpty)
+        require(candidateInputs.isNotEmpty()) { "AniList title could not be resolved to a source title" }
+
         val reAnime = source.isReAnime
-        val externalTitles = (listOf(title) + aliases).mapNotNull(::normalizeAnimeTitle).toSet()
-        val searchTitles = (listOf(title) + aliases)
-            .distinctBy(::normalizeAnimeTitle)
+        val externalTitles = candidateInputs
+            .map(::normalizeAnimeTitle)
+            .filter(String::isNotEmpty)
+            .toSet()
+        val searchTitles = candidateInputs
+            .distinctBy { normalizeAnimeTitle(it).ifEmpty { it.lowercase(Locale.ROOT) } }
             .take(5)
-        var firstSearchResult: Anime? = null
+
+        var lastError: Exception? = null
+        var anySearchSucceeded = false
         for (searchTitle in searchTitles) {
-            val candidates = catalogApi.search(
-                SearchFilters(
-                    query = searchTitle,
-                    sort = if (reAnime) "popularity_desc" else "trending_day"
-                ),
-                page = 1,
-                source = source
-            ).results
-            if (firstSearchResult == null) firstSearchResult = candidates.firstOrNull()
+            val candidates = try {
+                catalogApi.search(
+                    SearchFilters(
+                        query = searchTitle,
+                        sort = if (reAnime) "popularity_desc" else "trending_day"
+                    ),
+                    page = 1,
+                    source = source
+                ).results.also { anySearchSucceeded = true }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                lastError = error
+                continue
+            }
+
             candidates.firstOrNull {
                 (aniListId.isNotBlank() && it.aniListId == aniListId) ||
                     (malId != null && it.malId == malId)
             }?.let { return it.id }
 
-            val exactMatches = candidates.filter { candidate ->
-                val matchingNames = listOfNotNull(candidate.title, candidate.originalTitle) + candidate.titleAliases
-                matchingNames.mapNotNull(::normalizeAnimeTitle).any { it in externalTitles }
+            if (externalTitles.isNotEmpty()) {
+                val exactMatches = candidates.filter { candidate ->
+                    val matchingNames = listOfNotNull(candidate.title, candidate.originalTitle) + candidate.titleAliases
+                    matchingNames
+                        .map(::normalizeAnimeTitle)
+                        .filter(String::isNotEmpty)
+                        .any { it in externalTitles }
+                }
+                exactMatches.minByOrNull { candidate ->
+                    val candidateYear = candidate.year
+                    if (year == null || candidateYear == null) Int.MAX_VALUE
+                    else kotlin.math.abs(candidateYear - year)
+                }?.let { return it.id }
             }
-            exactMatches.minByOrNull { candidate ->
-                val candidateYear = candidate.year
-                if (year == null || candidateYear == null) Int.MAX_VALUE
-                else kotlin.math.abs(candidateYear - year)
-            }?.let { return it.id }
         }
-        if (status != "NOT_YET_RELEASED") firstSearchResult?.let { return it.id }
+        if (!anySearchSucceeded && lastError != null) throw lastError
         error("This title is not available from the selected source")
     }
 

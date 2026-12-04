@@ -72,6 +72,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -90,15 +91,18 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -343,11 +347,38 @@ fun ListOrderDialog(
         }
     }
     var focusedIndex by remember { mutableIntStateOf(startIndex) }
+    var focusedItemId by remember { mutableStateOf<String?>(items.getOrNull(startIndex)?.id) }
     var pendingFocusIndex by remember {
         mutableStateOf<Int?>(if (items.any { it.enabled }) startIndex else null)
     }
     var draggingId by remember { mutableStateOf<String?>(null) }
+    val emptyListFocusRequester = remember { FocusRequester() }
     val listState = rememberLazyListState()
+
+    LaunchedEffect(workingItems) {
+        if (workingItems.none { it.enabled }) {
+            pendingFocusIndex = null
+            yield()
+            runCatching { emptyListFocusRequester.requestFocus() }
+            return@LaunchedEffect
+        }
+        val activeId = focusedItemId
+        if (activeId != null && hasDistinctIds) {
+            val matchedIndex = workingItems.indexOfFirst { it.id == activeId && it.enabled }
+            if (matchedIndex >= 0) {
+                focusedIndex = matchedIndex
+            } else {
+                val clamped = focusedIndex.coerceIn(0, workingItems.lastIndex)
+                val fallback = (clamped..workingItems.lastIndex).firstOrNull { workingItems[it].enabled }
+                    ?: (clamped downTo 0).firstOrNull { workingItems[it].enabled }
+                if (fallback != null) {
+                    focusedIndex = fallback
+                    focusedItemId = workingItems[fallback].id
+                    pendingFocusIndex = fallback
+                }
+            }
+        }
+    }
 
     LaunchedEffect(pendingFocusIndex) {
         val target = pendingFocusIndex ?: return@LaunchedEffect
@@ -432,8 +463,11 @@ fun ListOrderDialog(
                     shadowElevation = tokens.u * 0.6f,
                     borderColor = ModalBorderColor
                 )
+                .focusRequester(emptyListFocusRequester)
+                .focusProperties { canFocus = workingItems.none { it.enabled } }
+                .focusable(enabled = workingItems.none { it.enabled })
                 .onPreviewKeyEvent { event ->
-                    if (event.type != KeyEventType.KeyDown || workingItems.isEmpty()) return@onPreviewKeyEvent false
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when (event.key) {
                         Key.Back, Key.Escape -> {
                             playClickSound()
@@ -441,6 +475,7 @@ fun ListOrderDialog(
                             true
                         }
                         Key.DirectionLeft -> {
+                            if (workingItems.isEmpty()) return@onPreviewKeyEvent false
                             if (mode == ListOrderMode.ORDER) {
                                 moveOrderItem(focusedIndex, -1)
                             } else {
@@ -450,6 +485,7 @@ fun ListOrderDialog(
                                     ?: focusedIndex
                                 if (next != focusedIndex) {
                                     focusedIndex = next
+                                    focusedItemId = workingItems[next].id
                                     pendingFocusIndex = next
                                     playClickSound()
                                 }
@@ -457,6 +493,7 @@ fun ListOrderDialog(
                             true
                         }
                         Key.DirectionRight -> {
+                            if (workingItems.isEmpty()) return@onPreviewKeyEvent false
                             if (mode == ListOrderMode.ORDER) {
                                 moveOrderItem(focusedIndex, 1)
                             } else {
@@ -466,6 +503,7 @@ fun ListOrderDialog(
                                     ?: focusedIndex
                                 if (next != focusedIndex) {
                                     focusedIndex = next
+                                    focusedItemId = workingItems[next].id
                                     pendingFocusIndex = next
                                     playClickSound()
                                 }
@@ -579,16 +617,16 @@ fun ListOrderDialog(
                                     rowFocused = active
                                     if (active) {
                                         focusedIndex = index
+                                        focusedItemId = item.id
                                     }
                                 }
+                                .focusRequester(requester)
                                 .navigationClickable(enabled = item.enabled) {
                                     when (mode) {
                                         ListOrderMode.MULTI, ListOrderMode.ORDER -> toggleOrderItem(index)
                                         ListOrderMode.LIST, ListOrderMode.MENU, ListOrderMode.THEME -> onSelect(index, item)
                                     }
                                 }
-                                .focusRequester(requester)
-                                .navigationFocusable(enabled = item.enabled)
                                 .padding(
                                     start = tokens.u * 1.4f,
                                     end = tokens.u * 1.4f,
@@ -1205,28 +1243,62 @@ fun TextPromptDialog(
     val shadowsDisabled = LocalPerformanceEffects.current.getOrElse(2) { true }
     val playClickSound = LocalNavigationSound.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    var boxFocused by remember { mutableStateOf(false) }
     var inputFocused by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+    var pendingReturnFocus by remember { mutableStateOf(false) }
     var value by remember(initialValue, isPin) {
         mutableStateOf(
             if (isPin) initialValue.filter { it.isDigit() }.take(maxLength)
             else initialValue.take(maxLength)
         )
     }
+    var textFieldValue by remember(initialValue, isPin) {
+        mutableStateOf(TextFieldValue(value, TextRange(value.length)))
+    }
+    val activeFieldValue = if (textFieldValue.text == value) {
+        textFieldValue
+    } else {
+        TextFieldValue(value, TextRange(value.length))
+    }
+    val boxRequester = remember { FocusRequester() }
     val inputRequester = remember { FocusRequester() }
     val okRequester = remember { FocusRequester() }
     val cancelRequester = remember { FocusRequester() }
 
-    LaunchedEffect(Unit) {
-        yield()
-        runCatching { inputRequester.requestFocus() }
+    LaunchedEffect(editing) {
+        if (editing) {
+            yield()
+            runCatching { inputRequester.requestFocus() }
+            keyboardController?.show()
+        }
+    }
+
+    LaunchedEffect(pendingReturnFocus) {
+        if (pendingReturnFocus) {
+            yield()
+            runCatching { boxRequester.requestFocus() }
+            pendingReturnFocus = false
+        }
     }
 
     AnimeTvModalScrim(onDismiss = onDismiss) { animProgress, tokens, colors ->
+        val isTouch = tokens.isTouch
+        LaunchedEffect(isTouch) {
+            yield()
+            if (isTouch) {
+                runCatching { inputRequester.requestFocus() }
+            } else {
+                runCatching { boxRequester.requestFocus() }
+            }
+        }
         val baseWidth = if (tokens.portrait) tokens.vh * 36f else tokens.vw * 40f
         val dialogWidth = baseWidth.coerceAtMost(tokens.screenWidth * 0.90f)
         val dialogRadius = modalDialogRadius(tokens)
         val cardShape = RoundedCornerShape(modalCardRadius(tokens))
         val inputShape = RoundedCornerShape((tokens.u * 1.2f).coerceIn(10.dp, 16.dp))
+        val fieldActive = boxFocused || inputFocused
 
         Column(
             modifier = Modifier
@@ -1242,6 +1314,7 @@ fun TextPromptDialog(
                 )
                 .onPreviewKeyEvent { event ->
                     if (event.type == KeyEventType.KeyDown && (event.key == Key.Back || event.key == Key.Escape)) {
+                        keyboardController?.hide()
                         playClickSound()
                         onDismiss()
                         true
@@ -1279,18 +1352,27 @@ fun TextPromptDialog(
                         .clip(inputShape)
                         .background(Color(0xFF101012))
                         .border(
-                            width = if (inputFocused) 1.5.dp else 1.dp,
-                            color = if (inputFocused) colors.accent1 else ModalBorderColor,
+                            width = if (fieldActive) 1.5.dp else 1.dp,
+                            color = if (fieldActive) colors.accent1 else ModalBorderColor,
                             shape = inputShape
                         )
                         .padding(horizontal = tokens.u * 1.0f, vertical = tokens.u * 0.8f),
                     contentAlignment = Alignment.Center
                 ) {
                     BasicTextField(
-                        value = value,
+                        value = activeFieldValue,
                         onValueChange = { raw ->
-                            val sanitized = if (isPin) raw.filter { it.isDigit() } else raw
-                            value = sanitized.take(maxLength)
+                            val filtered = if (isPin) raw.text.filter { it.isDigit() } else raw.text
+                            val clamped = filtered.take(maxLength)
+                            textFieldValue = if (clamped == raw.text) {
+                                raw
+                            } else {
+                                TextFieldValue(
+                                    text = clamped,
+                                    selection = TextRange(raw.selection.end.coerceIn(0, clamped.length))
+                                )
+                            }
+                            value = clamped
                         },
                         singleLine = true,
                         textStyle = TextStyle(
@@ -1305,15 +1387,31 @@ fun TextPromptDialog(
                             keyboardType = if (isPin) KeyboardType.NumberPassword else KeyboardType.Text,
                             imeAction = ImeAction.Done
                         ),
-                        keyboardActions = KeyboardActions(onDone = { onConfirm(value) }),
+                        keyboardActions = KeyboardActions(onDone = {
+                            keyboardController?.hide()
+                            editing = false
+                            onConfirm(value)
+                        }),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .onFocusChanged { inputFocused = it.hasFocus }
                             .focusRequester(inputRequester)
+                            .focusProperties { canFocus = isTouch || editing || pendingReturnFocus }
+                            .onFocusChanged { state ->
+                                val wasFocused = inputFocused
+                                inputFocused = state.hasFocus
+                                if (isTouch && state.hasFocus) {
+                                    keyboardController?.show()
+                                } else if (wasFocused && !state.hasFocus) {
+                                    editing = false
+                                    if (!isTouch) keyboardController?.hide()
+                                }
+                            }
                             .onPreviewKeyEvent { event ->
                                 if (event.type == KeyEventType.KeyDown) {
                                     when (event.key) {
                                         Key.Enter, Key.NumPadEnter -> {
+                                            keyboardController?.hide()
+                                            editing = false
                                             playClickSound()
                                             onConfirm(value)
                                             true
@@ -1323,10 +1421,60 @@ fun TextPromptDialog(
                                             keyboardController?.show()
                                             true
                                         }
+                                        Key.DirectionDown -> {
+                                            keyboardController?.hide()
+                                            editing = false
+                                            if (!runCatching { okRequester.requestFocus() }.getOrDefault(false)) {
+                                                focusManager.moveFocus(FocusDirection.Down)
+                                            }
+                                            true
+                                        }
+                                        Key.DirectionUp -> {
+                                            keyboardController?.hide()
+                                            editing = false
+                                            if (!isTouch) pendingReturnFocus = true
+                                            true
+                                        }
                                         else -> false
                                     }
                                 } else false
                             }
+                    )
+
+                    // Gate TV IME behind OK/tap while avoiding 1-frame focus escape before fieldRequester focuses.
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .focusRequester(boxRequester)
+                            .focusProperties { canFocus = !isTouch && (!editing || !inputFocused) }
+                            .onFocusChanged { boxFocused = it.isFocused }
+                            .navigationFocusable(enabled = !isTouch && (!editing || !inputFocused))
+                            .then(
+                                if (!isTouch && !editing) {
+                                    Modifier
+                                        .onPreviewKeyEvent { event ->
+                                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                            when (event.key) {
+                                                Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                                                    playClickSound()
+                                                    editing = true
+                                                    true
+                                                }
+                                                Key.DirectionDown -> {
+                                                    runCatching { okRequester.requestFocus() }
+                                                    true
+                                                }
+                                                else -> false
+                                            }
+                                        }
+                                        .pointerInput(Unit) {
+                                            detectTapGestures {
+                                                playClickSound()
+                                                editing = true
+                                            }
+                                        }
+                                } else Modifier
+                            )
                     )
                 }
             }
@@ -1387,9 +1535,8 @@ internal fun DialogActionButton(
             )
             .hoverable(interactionSource = interactionSource)
             .onFocusChanged { focused = it.hasFocus }
-            .navigationClickable(onClick = onClick)
             .focusRequester(focusRequester)
-            .navigationFocusable()
+            .navigationClickable(onClick = onClick)
             .padding(horizontal = tokens.u * 1.2f, vertical = tokens.u * 0.7f),
         contentAlignment = Alignment.Center
     ) {
@@ -1462,9 +1609,8 @@ fun AboutPopupDialog(
                     if (onClick != null) {
                         Modifier
                             .onFocusChanged { cardFocused = it.hasFocus }
-                            .navigationClickable(onClick = onClick)
                             .focusRequester(cardFocusRequester)
-                            .navigationFocusable()
+                            .navigationClickable(onClick = onClick)
                     } else {
                         Modifier
                             .pointerInput(Unit) { detectTapGestures {} }
@@ -1540,17 +1686,31 @@ fun ImgPickerDialog(
     val shadowsDisabled = LocalPerformanceEffects.current.getOrElse(2) { true }
     val playClickSound = LocalNavigationSound.current
     var initialFocusApplied by remember { mutableStateOf(false) }
+    var focusedBySelectedMatch by remember { mutableStateOf(false) }
+    var userMovedFocus by remember { mutableStateOf(false) }
     var focusedItemId by remember { mutableStateOf<String?>(null) }
     var focusedItemIndex by remember { mutableIntStateOf(0) }
     var pendingFocusIndex by remember { mutableStateOf<Int?>(null) }
+    val hasDistinctIds = remember(items) {
+        items.map { it.id }.distinct().size == items.size
+    }
     val gridState = rememberLazyGridState()
 
     LaunchedEffect(items) {
         if (items.isEmpty()) return@LaunchedEffect
+        val selectedIndex = items.indexOfFirst { it.selected }
         if (!initialFocusApplied) {
             initialFocusApplied = true
-            val initialIndex = items.indexOfFirst { it.selected }.let { if (it >= 0) it else 0 }
-            pendingFocusIndex = initialIndex
+            if (selectedIndex >= 0) {
+                focusedBySelectedMatch = true
+                pendingFocusIndex = selectedIndex
+            } else {
+                focusedBySelectedMatch = false
+                pendingFocusIndex = 0
+            }
+        } else if (!focusedBySelectedMatch && !userMovedFocus && selectedIndex >= 0) {
+            focusedBySelectedMatch = true
+            pendingFocusIndex = selectedIndex
         } else {
             val currentId = focusedItemId
             if (currentId != null) {
@@ -1625,7 +1785,7 @@ fun ImgPickerDialog(
                         .clip(gridShape)
                         .background(Color(0xFF141416))
                 ) {
-                    itemsIndexed(items, key = { index, item -> "${item.id}:$index" }) { index, item ->
+                    itemsIndexed(items, key = { index, item -> if (hasDistinctIds) item.id else "${item.id}_$index" }) { index, item ->
                         val requester = remember { FocusRequester() }
                         var focused by remember { mutableStateOf(false) }
                         val interactionSource = remember { MutableInteractionSource() }
@@ -1657,13 +1817,15 @@ fun ImgPickerDialog(
                                     val active = it.hasFocus
                                     focused = active
                                     if (active) {
+                                        if (focusedItemId != null && focusedItemId != item.id) {
+                                            userMovedFocus = true
+                                        }
                                         focusedItemId = item.id
                                         focusedItemIndex = index
                                     }
                                 }
-                                .navigationClickable { onSelect(item) }
                                 .focusRequester(requester)
-                                .navigationFocusable()
+                                .navigationClickable { onSelect(item) }
                         ) {
                             when {
                                 item.drawableName != null -> Image(

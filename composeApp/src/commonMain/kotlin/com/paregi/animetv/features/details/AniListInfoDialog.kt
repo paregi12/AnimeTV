@@ -31,6 +31,7 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -69,6 +70,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import coil3.size.Precision
 import com.paregi.animetv.PlatformTrailer
 import com.paregi.animetv.rememberPlatformTrailerController
 import com.paregi.animetv.core.theme.IconGlyphs
@@ -94,7 +98,6 @@ import com.paregi.animetv.domain.AniListReview
 import com.paregi.animetv.domain.AnimeTrackingState
 import com.paregi.animetv.domain.ProviderTrackingState
 import com.paregi.animetv.navigationClickable
-import com.paregi.animetv.navigationFocusable
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalLayoutApi::class)
@@ -126,11 +129,28 @@ internal fun AniListInfoDialog(
 
     var statusProvider by remember { mutableStateOf<AccountProvider?>(null) }
     var pendingRemovalProvider by remember { mutableStateOf<AccountProvider?>(null) }
+    var pendingTrackingToast by remember { mutableStateOf<String?>(null) }
+    var sawTrackingBusy by remember { mutableStateOf(false) }
     var trailerState by remember(selectedTrailerId) { mutableStateOf<String?>(null) }
     val trailerController = rememberPlatformTrailerController()
     val scrollState = rememberScrollState()
     val coroutineScope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val platformContext = LocalPlatformContext.current
+    val imageCdn = LocalImageCdn.current
+
+    LaunchedEffect(trackingBusy, trackingMessage) {
+        if (trackingBusy) {
+            sawTrackingBusy = true
+        } else if (sawTrackingBusy) {
+            sawTrackingBusy = false
+            val msg = pendingTrackingToast
+            pendingTrackingToast = null
+            if (trackingMessage == null && msg != null) {
+                toast(msg)
+            }
+        }
+    }
 
     val titleShadow = if (!textShadowDisabled) Shadow(Color.Black, Offset(0f, 1.5f), 3f) else null
 
@@ -139,6 +159,36 @@ internal fun AniListInfoDialog(
             modifier = modifier
                 .focusProperties { onExit = { cancelFocusChange() } }
                 .focusGroup()
+                .onPreviewKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown ||
+                        info == null ||
+                        statusProvider != null ||
+                        pendingRemovalProvider != null ||
+                        scrollState.maxValue <= 0
+                    ) {
+                        return@onPreviewKeyEvent false
+                    }
+                    val step = with(density) { (tokens.screenHeight * 0.20f).roundToPx().coerceAtLeast(1) }
+                    when (event.key) {
+                        Key.DirectionUp -> {
+                            coroutineScope.launch { scrollState.animateScrollTo((scrollState.value - step).coerceAtLeast(0)) }
+                            true
+                        }
+                        Key.DirectionDown -> {
+                            coroutineScope.launch { scrollState.animateScrollTo((scrollState.value + step).coerceAtMost(scrollState.maxValue)) }
+                            true
+                        }
+                        Key.PageUp -> {
+                            coroutineScope.launch { scrollState.animateScrollTo((scrollState.value - step * 2).coerceAtLeast(0)) }
+                            true
+                        }
+                        Key.PageDown -> {
+                            coroutineScope.launch { scrollState.animateScrollTo((scrollState.value + step * 2).coerceAtMost(scrollState.maxValue)) }
+                            true
+                        }
+                        else -> false
+                    }
+                }
         ) {
             Box(
                 modifier = Modifier
@@ -200,9 +250,8 @@ internal fun AniListInfoDialog(
                                 )
                                 .hoverable(retryInteraction)
                                 .onFocusChanged { retryFocused = it.hasFocus }
-                                .navigationClickable(onClick = onRetry)
                                 .then(initialFocusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
-                                .navigationFocusable()
+                                .navigationClickable(onClick = onRetry)
                                 .padding(horizontal = tokens.u * 1.4f, vertical = tokens.u * 0.5f)
                         )
                     }
@@ -274,8 +323,17 @@ internal fun AniListInfoDialog(
                                         )
                                     }
                                 } else if (bannerUrl != null) {
+                                    val portraitBannerRequest = remember(platformContext, bannerUrl, imageCdn, tokens.screenWidth, tokens.vh) {
+                                        val wPx = with(density) { tokens.screenWidth.roundToPx().coerceIn(1, 1280) }
+                                        val hPx = with(density) { (tokens.vh * 26.8f).roundToPx().coerceIn(1, 720) }
+                                        ImageRequest.Builder(platformContext)
+                                            .data(imageCdnUrl(bannerUrl, imageCdn))
+                                            .size(wPx, hPx)
+                                            .precision(Precision.INEXACT)
+                                            .build()
+                                    }
                                     AsyncImage(
-                                        model = imageCdnUrl(bannerUrl, LocalImageCdn.current),
+                                        model = portraitBannerRequest,
                                         contentDescription = null,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier
@@ -301,8 +359,17 @@ internal fun AniListInfoDialog(
                                         .padding(tokens.vh * 1.5f)
                                 ) {
                                     Box(modifier = Modifier.fillMaxWidth()) {
+                                        val portraitCoverRequest = remember(platformContext, info.coverUrl, imageCdn, tokens.vh) {
+                                            val wPx = with(density) { (tokens.vh * 16f).roundToPx().coerceAtLeast(1) }
+                                            val hPx = with(density) { (tokens.vh * 22f).roundToPx().coerceAtLeast(1) }
+                                            ImageRequest.Builder(platformContext)
+                                                .data(imageCdnUrl(info.coverUrl, imageCdn))
+                                                .size(wPx, hPx)
+                                                .precision(Precision.INEXACT)
+                                                .build()
+                                        }
                                         AsyncImage(
-                                            model = imageCdnUrl(info.coverUrl, LocalImageCdn.current),
+                                            model = portraitCoverRequest,
                                             contentDescription = primaryTitle,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier
@@ -419,8 +486,17 @@ internal fun AniListInfoDialog(
                                     verticalAlignment = Alignment.Top
                                 ) {
                                     Column(modifier = Modifier.width(tokens.vw * 16f)) {
+                                        val coverRequest = remember(platformContext, info.coverUrl, imageCdn, tokens.vw) {
+                                            val wPx = with(density) { (tokens.vw * 16f).roundToPx().coerceAtLeast(1) }
+                                            val hPx = with(density) { (tokens.vw * 22f).roundToPx().coerceAtLeast(1) }
+                                            ImageRequest.Builder(platformContext)
+                                                .data(imageCdnUrl(info.coverUrl, imageCdn))
+                                                .size(wPx, hPx)
+                                                .precision(Precision.INEXACT)
+                                                .build()
+                                        }
                                         AsyncImage(
-                                            model = imageCdnUrl(info.coverUrl, LocalImageCdn.current),
+                                            model = coverRequest,
                                             contentDescription = primaryTitle,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier
@@ -477,8 +553,17 @@ internal fun AniListInfoDialog(
                                             }
                                             Spacer(Modifier.height(tokens.vw * 1f))
                                         } else if (bannerUrl != null) {
+                                            val bannerRequest = remember(platformContext, bannerUrl, imageCdn, mediaWidth, bannerHeight) {
+                                                val wPx = with(density) { mediaWidth.roundToPx().coerceIn(1, 1920) }
+                                                val hPx = with(density) { bannerHeight.roundToPx().coerceIn(1, 1080) }
+                                                ImageRequest.Builder(platformContext)
+                                                    .data(imageCdnUrl(bannerUrl, imageCdn))
+                                                    .size(wPx, hPx)
+                                                    .precision(Precision.INEXACT)
+                                                    .build()
+                                            }
                                             AsyncImage(
-                                                model = imageCdnUrl(bannerUrl, LocalImageCdn.current),
+                                                model = bannerRequest,
                                                 contentDescription = null,
                                                 contentScale = ContentScale.Crop,
                                                 modifier = Modifier
@@ -559,30 +644,7 @@ internal fun AniListInfoDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(tokens.u * 0.6f)
-                        .onPreviewKeyEvent { event ->
-                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                            val step = with(density) { (tokens.screenHeight * 0.20f).roundToPx().coerceAtLeast(1) }
-                            when (event.key) {
-                                Key.DirectionUp -> {
-                                    coroutineScope.launch { scrollState.animateScrollTo((scrollState.value - step).coerceAtLeast(0)) }
-                                    true
-                                }
-                                Key.DirectionDown -> {
-                                    coroutineScope.launch { scrollState.animateScrollTo((scrollState.value + step).coerceAtMost(scrollState.maxValue)) }
-                                    true
-                                }
-                                Key.PageUp -> {
-                                    coroutineScope.launch { scrollState.animateScrollTo((scrollState.value - step * 2).coerceAtLeast(0)) }
-                                    true
-                                }
-                                Key.PageDown -> {
-                                    coroutineScope.launch { scrollState.animateScrollTo((scrollState.value + step * 2).coerceAtMost(scrollState.maxValue)) }
-                                    true
-                                }
-                                else -> false
-                            }
-                        },
+                        .padding(tokens.u * 0.6f),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     info.trailerId?.let { trailerId ->
@@ -703,8 +765,9 @@ internal fun AniListInfoDialog(
                     pendingRemovalProvider = provider
                 } else {
                     val label = statusOptions.firstOrNull { it.first == item.id }?.second ?: item.id
+                    pendingTrackingToast = "Saved to $providerName $label"
+                    sawTrackingBusy = trackingBusy
                     onTrackingStatusChange(provider, item.id)
-                    toast("Saved to $providerName $label")
                 }
             }
         )
@@ -717,8 +780,9 @@ internal fun AniListInfoDialog(
             message = "Are you sure you want to remove it from $providerName?",
             onConfirm = {
                 pendingRemovalProvider = null
+                pendingTrackingToast = "Deleted from $providerName..."
+                sawTrackingBusy = trackingBusy
                 onTrackingStatusChange(provider, null)
-                toast("Deleted from $providerName...")
             },
             onDismiss = { pendingRemovalProvider = null }
         )
@@ -796,7 +860,7 @@ private fun AniListInfoboxRow(info: AniListAnimeInfo, textShadow: Shadow?) {
                     if (index > 0) {
                         Box(
                             modifier = Modifier
-                                .padding(horizontal = tokens.vw * 0.8f)
+                                .padding(horizontal = tokens.u * 0.8f)
                                 .width((tokens.u * 0.1f).coerceAtLeast(1.dp))
                                 .fillMaxHeight()
                                 .background(Color.White.copy(alpha = 0.2f))
@@ -1147,9 +1211,8 @@ private fun AniListToolButton(
             .background(bg)
             .hoverable(interactionSource = interactionSource)
             .onFocusChanged { focused = it.hasFocus }
-            .navigationClickable(onClick = onClick)
             .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
-            .navigationFocusable()
+            .navigationClickable(onClick = onClick)
             .padding(
                 start = if (tokens.portrait) tokens.vh * 0.6f else tokens.vw * 1f,
                 end = if (tokens.portrait) tokens.vh * 0.6f else tokens.vw * 1.5f,

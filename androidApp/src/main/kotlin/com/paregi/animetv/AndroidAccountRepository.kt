@@ -15,10 +15,13 @@ import com.paregi.animetv.domain.ProviderTrackingState
 import com.paregi.animetv.domain.TrackedAnimeEntry
 import com.paregi.animetv.domain.TrackedAnimePage
 import com.paregi.animetv.domain.SourceCatalog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -33,52 +36,59 @@ class AndroidAccountRepository(
     private val preferences = context.applicationContext
         .getSharedPreferences("KMP_ACCOUNTS", Context.MODE_PRIVATE)
     private val http = AndroidAccountHttpClient(networkStack)
-    private val progressAttempts = LruCache<String, Boolean>(256)
+    private val progressAttempts = LruCache<String, Long>(256)
+    private val malRefreshMutex = Mutex()
 
-    override suspend fun readAccounts(): AccountState = withContext(Dispatchers.IO) {
-        AccountState(
-            aniListUsername = readAccount(AccountProvider.ANILIST)?.username,
-            malUsername = readAccount(AccountProvider.MAL)?.username
-        )
+    override suspend fun readAccounts(): AccountState {
+        val prefix = namespace.prefix
+        return withContext(Dispatchers.IO) {
+            AccountState(
+                aniListUsername = readAccount(prefix, AccountProvider.ANILIST)?.username,
+                malUsername = readAccount(prefix, AccountProvider.MAL)?.username
+            )
+        }
     }
 
-    override suspend fun loadProfileAvatars(): Map<String, String> = withContext(Dispatchers.IO) {
-        coroutineScope {
-            val aniListToken = accessToken(AccountProvider.ANILIST)
-            val malToken = accessToken(AccountProvider.MAL)
-            val aniListAvatar = aniListToken?.let { token ->
-                async {
-                    runCatching {
-                        val response = postJson(
-                            "https://graphql.anilist.co",
-                            JSONObject().put("query", "query { Viewer { avatar { large } } }").toString(),
-                            mapOf("Authorization" to "Bearer $token", "Origin" to "https://anilist.co")
-                        )
-                        response.optJSONObject("data")?.optJSONObject("Viewer")
-                            ?.optJSONObject("avatar")?.optString("large")
-                            ?.takeIf { it.startsWith("http") }
-                    }.getOrNull()
-                }
-            }
-            val malAvatar = malToken?.let { token ->
-                async {
-                    runCatching {
-                        JSONObject(
-                            getText(
-                                "https://api.myanimelist.net/v2/users/@me?fields=picture",
-                                mapOf(
-                                    "Authorization" to "Bearer $token",
-                                    "X-MAL-CLIENT-ID" to MAL_CLIENT_ID,
-                                    "Accept" to "application/json"
-                                )
+    override suspend fun loadProfileAvatars(): Map<String, String> {
+        val prefix = namespace.prefix
+        return withContext(Dispatchers.IO) {
+            coroutineScope {
+                val aniListToken = accessToken(prefix, AccountProvider.ANILIST)
+                val malToken = accessToken(prefix, AccountProvider.MAL)
+                val aniListAvatar = aniListToken?.let { token ->
+                    async {
+                        runCatching {
+                            val response = postJson(
+                                "https://graphql.anilist.co",
+                                JSONObject().put("query", "query { Viewer { avatar { large } } }").toString(),
+                                mapOf("Authorization" to "Bearer $token", "Origin" to "https://anilist.co")
                             )
-                        ).optString("picture").takeIf { it.startsWith("http") }
-                    }.getOrNull()
+                            response.optJSONObject("data")?.optJSONObject("Viewer")
+                                ?.optJSONObject("avatar")?.optString("large")
+                                ?.takeIf { it.startsWith("http") }
+                        }.getOrNull()
+                    }
                 }
-            }
-            buildMap {
-                aniListAvatar?.await()?.let { put("-anilist", it) }
-                malAvatar?.await()?.let { put("-mal", it) }
+                val malAvatar = malToken?.let { token ->
+                    async {
+                        runCatching {
+                            JSONObject(
+                                getText(
+                                    "https://api.myanimelist.net/v2/users/@me?fields=picture",
+                                    mapOf(
+                                        "Authorization" to "Bearer $token",
+                                        "X-MAL-CLIENT-ID" to MAL_CLIENT_ID,
+                                        "Accept" to "application/json"
+                                    )
+                                )
+                            ).optString("picture").takeIf { it.startsWith("http") }
+                        }.getOrNull()
+                    }
+                }
+                buildMap {
+                    aniListAvatar?.await()?.let { put("-anilist", it) }
+                    malAvatar?.await()?.let { put("-mal", it) }
+                }
             }
         }
     }
@@ -106,69 +116,79 @@ class AndroidAccountRepository(
     override suspend fun loginMalWithPassword(
         username: String,
         password: String
-    ): ConnectedAccount = withContext(Dispatchers.IO) {
-        val cleanUsername = username.trim()
-        require(cleanUsername.isNotBlank() && password.isNotBlank()) {
-            "Username and password are required"
-        }
-        val body = buildString {
-            append("client_id=").append(formEncode(MAL_CLIENT_ID))
-            append("&grant_type=password")
-            append("&password=").append(formEncode(password))
-            append("&username=").append(formEncode(cleanUsername))
-        }
-        val response = networkStack.execute(
-            url = "https://api.myanimelist.net/v2/auth/token",
-            method = "POST",
-            headers = mapOf(
-                "X-MAL-Client-ID" to MAL_CLIENT_ID,
-                "Content-Type" to "application/x-www-form-urlencoded",
-                "Accept" to "application/json",
-                "User-Agent" to "AnimeTV KMP/6.6.7 (Android)"
-            ),
-            body = body.toByteArray(Charsets.UTF_8)
-        )
-        val responseText = try {
-            val status = response.responseCode
-            val stream = if (status in 200..299) response.inputStream else response.errorStream
-            val text = stream?.use { it.readBoundedBytes(1024 * 1024).toString(Charsets.UTF_8) }.orEmpty()
-            if (status !in 200..299) {
-                val message = runCatching {
-                    JSONObject(text).let { json ->
-                        json.optString("message").ifBlank { json.optString("error") }
-                    }
-                }.getOrNull()?.takeIf { it.isNotBlank() }
-                error(message ?: "MyAnimeList login failed (HTTP $status)")
+    ): ConnectedAccount {
+        val prefix = namespace.prefix
+        return withContext(Dispatchers.IO) {
+            val cleanUsername = username.trim()
+            require(cleanUsername.isNotBlank() && password.isNotBlank()) {
+                "Username and password are required"
             }
-            text
-        } finally {
-            response.close()
+            val body = buildString {
+                append("client_id=").append(formEncode(MAL_CLIENT_ID))
+                append("&grant_type=password")
+                append("&password=").append(formEncode(password))
+                append("&username=").append(formEncode(cleanUsername))
+            }
+            val response = networkStack.execute(
+                url = "https://api.myanimelist.net/v2/auth/token",
+                method = "POST",
+                headers = mapOf(
+                    "X-MAL-Client-ID" to MAL_CLIENT_ID,
+                    "Content-Type" to "application/x-www-form-urlencoded",
+                    "Accept" to "application/json",
+                    "User-Agent" to "AnimeTV KMP/6.6.7 (Android)"
+                ),
+                body = body.toByteArray(Charsets.UTF_8)
+            )
+            val responseText = try {
+                val status = response.responseCode
+                val stream = if (status in 200..299) response.inputStream else response.errorStream
+                val text = stream?.use { it.readBoundedBytes(1024 * 1024).toString(Charsets.UTF_8) }.orEmpty()
+                if (status !in 200..299) {
+                    val message = runCatching {
+                        JSONObject(text).let { json ->
+                            json.optString("message").ifBlank { json.optString("error") }
+                        }
+                    }.getOrNull()?.takeIf { it.isNotBlank() }
+                    error(message ?: "MyAnimeList login failed (HTTP $status)")
+                }
+                text
+            } finally {
+                response.close()
+            }
+            val json = JSONObject(responseText)
+            val token = json.optString("access_token")
+            if (token.isBlank()) {
+                val message = json.optString("message").ifBlank { json.optString("error") }
+                error(message.ifBlank { "MyAnimeList returned no access token" })
+            }
+            val expiresIn = json.optLong("expires_in").takeIf { it > 0 } ?: 2_592_000L
+            val saved = JSONObject()
+                .put("access_token", token)
+                .put("expires_at", System.currentTimeMillis() / 1000 + expiresIn)
+                .put("username", cleanUsername)
+                .put("refresh_token", json.optString("refresh_token").takeIf { it.isNotBlank() })
+            preferences.edit().putString(preferenceKey(prefix, AccountProvider.MAL), saved.toString()).apply()
+            clearAttempts(prefix, AccountProvider.MAL)
+            ConnectedAccount(AccountProvider.MAL, cleanUsername)
         }
-        val json = JSONObject(responseText)
-        val token = json.optString("access_token")
-        if (token.isBlank()) {
-            val message = json.optString("message").ifBlank { json.optString("error") }
-            error(message.ifBlank { "MyAnimeList returned no access token" })
-        }
-        val expiresIn = json.optLong("expires_in").takeIf { it > 0 } ?: 2_592_000L
-        val saved = JSONObject()
-            .put("access_token", token)
-            .put("expires_at", System.currentTimeMillis() / 1000 + expiresIn)
-            .put("username", cleanUsername)
-            .put("refresh_token", json.optString("refresh_token").takeIf { it.isNotBlank() })
-        preferences.edit().putString(preferenceKey(AccountProvider.MAL), saved.toString()).apply()
-        ConnectedAccount(AccountProvider.MAL, cleanUsername)
     }
 
-    override suspend fun pollLogin(session: LoginSession): LoginPollResult = withContext(Dispatchers.IO) {
-        val response = runCatching {
-            relayJson("${relayRoot(session.provider)}/check?lid=${session.id}&t=${System.currentTimeMillis()}")
-        }.getOrElse { return@withContext LoginPollResult.Waiting }
-        when (response.optInt("st", -1)) {
-            0 -> LoginPollResult.Waiting
-            1 -> LoginPollResult.Authorizing
-            2 -> completeLogin(session.provider, response)
-            else -> LoginPollResult.Waiting
+    override suspend fun pollLogin(session: LoginSession): LoginPollResult {
+        val prefix = namespace.prefix
+        return withContext(Dispatchers.IO) {
+            val response = runCatching {
+                relayJson("${relayRoot(session.provider)}/check?lid=${session.id}&t=${System.currentTimeMillis()}")
+            }.getOrElse { error ->
+                if (error is CancellationException) throw error
+                return@withContext LoginPollResult.Waiting
+            }
+            when (response.optInt("st", -1)) {
+                0 -> LoginPollResult.Waiting
+                1 -> LoginPollResult.Authorizing
+                2 -> completeLogin(prefix, session.provider, response)
+                else -> LoginPollResult.Waiting
+            }
         }
     }
 
@@ -183,51 +203,56 @@ class AndroidAccountRepository(
     }
 
     override suspend fun disconnect(provider: AccountProvider) {
+        val prefix = namespace.prefix
         withContext(Dispatchers.IO) {
-            preferences.edit().remove(preferenceKey(provider)).apply()
+            preferences.edit().remove(preferenceKey(prefix, provider)).apply()
+            clearAttempts(prefix, provider)
         }
     }
 
-    override suspend fun loadTracking(anime: Anime): AnimeTrackingState = withContext(Dispatchers.IO) {
-        val aniListToken = accessToken(AccountProvider.ANILIST)
-        val malToken = accessToken(AccountProvider.MAL)
-        val aniListId = anime.aniListId?.toIntOrNull()
-        val malId = anime.malId?.toLongOrNull()
-        val media = resolveAniListMedia(anime, aniListToken)
-        val resolvedAniListId = media?.optInt("id")?.takeIf { it > 0 } ?: aniListId
-        val resolvedMalId = media?.optInt("idMal")?.takeIf { it > 0 }?.toLong() ?: malId
-        val aniListEntry = media?.optJSONObject("mediaListEntry")
-        val malStatus = if (malToken != null && resolvedMalId != null) {
-            runCatching {
-                JSONObject(
-                    getText(
-                        "https://api.myanimelist.net/v2/anime/$resolvedMalId?fields=my_list_status",
-                        mapOf(
-                            "Authorization" to "Bearer $malToken",
-                            "X-MAL-CLIENT-ID" to MAL_CLIENT_ID,
-                            "Accept" to "application/json"
+    override suspend fun loadTracking(anime: Anime): AnimeTrackingState {
+        val prefix = namespace.prefix
+        return withContext(Dispatchers.IO) {
+            val aniListToken = accessToken(prefix, AccountProvider.ANILIST)
+            val malToken = accessToken(prefix, AccountProvider.MAL)
+            val aniListId = anime.aniListId?.toIntOrNull()
+            val malId = anime.malId?.toLongOrNull()
+            val media = resolveAniListMedia(anime, aniListToken)
+            val resolvedAniListId = media?.optInt("id")?.takeIf { it > 0 } ?: aniListId
+            val resolvedMalId = media?.optInt("idMal")?.takeIf { it > 0 }?.toLong() ?: malId
+            val aniListEntry = media?.optJSONObject("mediaListEntry")
+            val malStatus = if (malToken != null && resolvedMalId != null) {
+                runCatching {
+                    JSONObject(
+                        getText(
+                            "https://api.myanimelist.net/v2/anime/$resolvedMalId?fields=my_list_status",
+                            mapOf(
+                                "Authorization" to "Bearer $malToken",
+                                "X-MAL-CLIENT-ID" to MAL_CLIENT_ID,
+                                "Accept" to "application/json"
+                            )
                         )
-                    )
-                ).optJSONObject("my_list_status")
-            }.getOrNull()
-        } else null
+                    ).optJSONObject("my_list_status")
+                }.getOrNull()
+            } else null
 
-        AnimeTrackingState(
-            aniList = ProviderTrackingState(
-                connected = aniListToken != null,
-                mediaId = resolvedAniListId?.toString(),
-                entryId = aniListEntry?.optInt("id")?.takeIf { it > 0 }?.toString(),
-                progress = aniListEntry?.optInt("progress"),
-                status = aniListEntry?.optString("status")?.takeIf { it.isNotBlank() }
-            ),
-            mal = ProviderTrackingState(
-                connected = malToken != null,
-                mediaId = resolvedMalId?.toString(),
-                entryId = malStatus?.let { resolvedMalId?.toString() },
-                progress = malStatus?.optInt("num_episodes_watched"),
-                status = malStatus?.optString("status")?.takeIf { it.isNotBlank() }
+            AnimeTrackingState(
+                aniList = ProviderTrackingState(
+                    connected = aniListToken != null,
+                    mediaId = resolvedAniListId?.toString(),
+                    entryId = aniListEntry?.optInt("id")?.takeIf { it > 0 }?.toString(),
+                    progress = aniListEntry?.optInt("progress"),
+                    status = aniListEntry?.optString("status")?.takeIf { it.isNotBlank() }
+                ),
+                mal = ProviderTrackingState(
+                    connected = malToken != null,
+                    mediaId = resolvedMalId?.toString(),
+                    entryId = malStatus?.let { resolvedMalId?.toString() },
+                    progress = malStatus?.optInt("num_episodes_watched"),
+                    status = malStatus?.optString("status")?.takeIf { it.isNotBlank() }
+                )
             )
-        )
+        }
     }
 
     override suspend fun setTracking(anime: Anime, provider: AccountProvider, tracked: Boolean) {
@@ -239,14 +264,15 @@ class AndroidAccountRepository(
     }
 
     override suspend fun setTrackingStatus(anime: Anime, provider: AccountProvider, status: String?) {
+        val prefix = namespace.prefix
         withContext(Dispatchers.IO) {
-            val token = accessToken(provider) ?: error(
+            val token = accessToken(prefix, provider) ?: error(
                 "Connect ${if (provider == AccountProvider.ANILIST) "AniList" else "MyAnimeList"} in Settings first"
             )
             val aniListId = anime.aniListId?.toIntOrNull()
             val malId = anime.malId?.toLongOrNull()
             val aniListToken = if (provider == AccountProvider.ANILIST) token
-            else accessToken(AccountProvider.ANILIST)
+            else accessToken(prefix, AccountProvider.ANILIST)
             val media = resolveAniListMedia(anime, aniListToken)
             when (provider) {
                 AccountProvider.ANILIST -> {
@@ -300,6 +326,7 @@ class AndroidAccountRepository(
                     else deleteRequest(url, headers)
                 }
             }
+            clearAttempts(prefix, provider, anime.id)
         }
     }
 
@@ -307,11 +334,13 @@ class AndroidAccountRepository(
         provider: AccountProvider,
         status: String,
         page: Int
-    ): TrackedAnimePage = withContext(Dispatchers.IO) {
-        val token = accessToken(provider) ?: error("Connect the account in Settings first")
-        when (provider) {
-            AccountProvider.ANILIST -> {
-                val username = readAccount(provider)?.username ?: error("AniList account is unavailable")
+    ): TrackedAnimePage {
+        val prefix = namespace.prefix
+        return withContext(Dispatchers.IO) {
+            val token = accessToken(prefix, provider) ?: error("Connect the account in Settings first")
+            when (provider) {
+                AccountProvider.ANILIST -> {
+                    val username = readAccount(prefix, provider)?.username ?: error("AniList account is unavailable")
                 val body = JSONObject().put(
                     "query",
                     "query(\$userName:String!,\$page:Int!,\$perPage:Int!,\$status:MediaListStatus!){Page(page:\$page,perPage:\$perPage){pageInfo{hasNextPage} mediaList(userName:\$userName,type:ANIME,status:\$status,sort:UPDATED_TIME_DESC){progress status media{id idMal title{english romaji native} coverImage{large medium} bannerImage description episodes nextAiringEpisode{episode} format seasonYear averageScore isAdult}}}}"
@@ -419,50 +448,61 @@ class AndroidAccountRepository(
                 )
             }
         }
+        }
     }
 
     override suspend fun updateTrackedProgress(anime: Anime, episodeNumber: Int) {
         if (episodeNumber < 1) return
+        val prefix = namespace.prefix
         withContext(Dispatchers.IO) {
-            val aniListToken = accessToken(AccountProvider.ANILIST)
-            val malToken = accessToken(AccountProvider.MAL)
+            val aniListToken = accessToken(prefix, AccountProvider.ANILIST)
+            val malToken = accessToken(prefix, AccountProvider.MAL)
+            if (aniListToken == null && malToken == null) return@withContext
+
+            val aniListAttemptKey = "$prefix|anilist|${anime.id}|$episodeNumber"
+            val malAttemptKey = "$prefix|mal|${anime.id}|$episodeNumber"
+            val needAniList = aniListToken != null && !isAttemptBlocked(aniListAttemptKey)
+            val needMal = malToken != null && !isAttemptBlocked(malAttemptKey)
+            if (!needAniList && !needMal) return@withContext
+
             val mediaId = anime.aniListId?.toIntOrNull()
             val malId = anime.malId?.toLongOrNull()
-            val media = resolveAniListMedia(anime, aniListToken)
+            val media = if (needAniList || (needMal && malId == null)) {
+                resolveAniListMedia(anime, aniListToken)
+            } else {
+                null
+            }
             val resolvedAniListId = media?.optInt("id")?.takeIf { it > 0 } ?: mediaId
             val resolvedMalId = media?.optInt("idMal")?.takeIf { it > 0 }?.toLong() ?: malId
             val initialAniListEntry = media?.optJSONObject("mediaListEntry")
-            if (aniListToken != null && resolvedAniListId != null) {
+            if (needAniList && resolvedAniListId != null) {
                 syncAniListProgress(
-                    animeKey = anime.id,
+                    attemptKey = aniListAttemptKey,
                     mediaId = resolvedAniListId,
-                    token = aniListToken,
+                    token = aniListToken!!,
                     episode = episodeNumber,
                     initialEntry = initialAniListEntry
                 )
             }
-            if (malToken != null && resolvedMalId != null) {
-                syncMalProgress(anime.id, resolvedMalId, malToken, episodeNumber)
+            if (needMal && resolvedMalId != null) {
+                syncMalProgress(
+                    attemptKey = malAttemptKey,
+                    malId = resolvedMalId,
+                    token = malToken!!,
+                    episode = episodeNumber
+                )
             }
         }
     }
 
     private fun syncAniListProgress(
-        animeKey: String,
+        attemptKey: String,
         mediaId: Int,
         token: String,
         episode: Int,
         initialEntry: JSONObject? = null
     ) {
-        val attemptKey = "${namespace.prefix}|anilist|$animeKey|$episode"
-        val recorded = synchronized(progressAttempts) {
-            if (progressAttempts.get(attemptKey) != null) false
-            else {
-                progressAttempts.put(attemptKey, true)
-                true
-            }
-        }
-        if (!recorded) return
+        if (!reserveAttempt(attemptKey)) return
         try {
             val entry = initialEntry ?: run {
                 val lookup = postJson(
@@ -474,9 +514,17 @@ class AndroidAccountRepository(
                     mapOf("Authorization" to "Bearer $token", "Origin" to "https://anilist.co")
                 )
                 lookup.optJSONObject("data")?.optJSONObject("Media")?.optJSONObject("mediaListEntry")
-            } ?: return
+            }
+            if (entry == null) {
+                markAttemptUntracked(attemptKey)
+                return
+            }
             val entryId = entry.optInt("id")
-            if (entryId <= 0 || entry.optInt("progress") >= episode) return
+            if (entryId <= 0) {
+                markAttemptUntracked(attemptKey)
+                return
+            }
+            if (entry.optInt("progress") >= episode) return
             postJson(
                 "https://graphql.anilist.co",
                 JSONObject().put(
@@ -485,8 +533,11 @@ class AndroidAccountRepository(
                 ).put("variables", JSONObject().put("id", entryId).put("progress", episode)).toString(),
                 mapOf("Authorization" to "Bearer $token", "Origin" to "https://anilist.co")
             )
+        } catch (cancelled: CancellationException) {
+            releaseAttempt(attemptKey)
+            throw cancelled
         } catch (_: Exception) {
-            progressAttempts.remove(attemptKey)
+            releaseAttempt(attemptKey)
         }
     }
 
@@ -599,16 +650,8 @@ class AndroidAccountRepository(
         return response
     }
 
-    private fun syncMalProgress(animeKey: String, malId: Long, token: String, episode: Int) {
-        val attemptKey = "${namespace.prefix}|mal|$animeKey|$episode"
-        val recorded = synchronized(progressAttempts) {
-            if (progressAttempts.get(attemptKey) != null) false
-            else {
-                progressAttempts.put(attemptKey, true)
-                true
-            }
-        }
-        if (!recorded) return
+    private fun syncMalProgress(attemptKey: String, malId: Long, token: String, episode: Int) {
+        if (!reserveAttempt(attemptKey)) return
         try {
             val status = JSONObject(
                 getText(
@@ -619,7 +662,11 @@ class AndroidAccountRepository(
                         "Accept" to "application/json"
                     )
                 )
-            ).optJSONObject("my_list_status") ?: return
+            ).optJSONObject("my_list_status")
+            if (status == null) {
+                markAttemptUntracked(attemptKey)
+                return
+            }
             if (status.optInt("num_episodes_watched") >= episode) return
             putForm(
                 "https://api.myanimelist.net/v2/anime/$malId/my_list_status",
@@ -629,12 +676,19 @@ class AndroidAccountRepository(
                     "X-MAL-CLIENT-ID" to MAL_CLIENT_ID
                 )
             )
+        } catch (cancelled: CancellationException) {
+            releaseAttempt(attemptKey)
+            throw cancelled
         } catch (_: Exception) {
-            progressAttempts.remove(attemptKey)
+            releaseAttempt(attemptKey)
         }
     }
 
-    private suspend fun completeLogin(provider: AccountProvider, response: JSONObject): LoginPollResult {
+    private suspend fun completeLogin(
+        prefix: String,
+        provider: AccountProvider,
+        response: JSONObject
+    ): LoginPollResult {
         val token = response.optString("access_token").ifBlank { response.optString("tk") }
         if (token.isBlank()) return LoginPollResult.Failed("The relay returned no access token")
         val expiresIn = response.optLong("expires_in").takeIf { it > 0 }
@@ -650,27 +704,22 @@ class AndroidAccountRepository(
         if (username.isBlank()) return LoginPollResult.Failed("Could not read the account username")
 
         val account = ConnectedAccount(provider, username)
+        val refreshToken = response.optString("refresh_token")
+            .ifBlank { response.optString("rt") }
+            .takeIf { it.isNotBlank() }
         val saved = JSONObject()
             .put("access_token", token)
             .put("expires_at", System.currentTimeMillis() / 1000 + expiresIn)
             .put("username", username)
             .put("user_id", response.optString("uid").takeIf { it.isNotBlank() })
-        preferences.edit().putString(preferenceKey(provider), saved.toString()).apply()
+            .put("refresh_token", refreshToken)
+        preferences.edit().putString(preferenceKey(prefix, provider), saved.toString()).apply()
+        clearAttempts(prefix, provider)
         return LoginPollResult.Complete(account)
     }
 
-    private fun readAccount(provider: AccountProvider): ConnectedAccount? {
-        val raw = preferences.getString(preferenceKey(provider), null) ?: return null
-        val saved = runCatching { JSONObject(raw) }.getOrNull() ?: run {
-            preferences.edit().remove(preferenceKey(provider)).apply()
-            return null
-        }
-        if (saved.optString("access_token").isBlank() ||
-            saved.optLong("expires_at") <= System.currentTimeMillis() / 1000
-        ) {
-            preferences.edit().remove(preferenceKey(provider)).apply()
-            return null
-        }
+    private suspend fun readAccount(prefix: String, provider: AccountProvider): ConnectedAccount? {
+        val saved = resolveValidAccountJson(prefix, provider) ?: return null
         val username = saved.optString("username").takeIf { it.isNotBlank() } ?: return null
         return ConnectedAccount(provider, username)
     }
@@ -712,14 +761,148 @@ class AndroidAccountRepository(
     private fun deleteRequest(url: String, headers: Map<String, String>) =
         http.deleteRequest(url, headers)
 
-    private fun accessToken(provider: AccountProvider): String? {
-        val raw = preferences.getString(preferenceKey(provider), null) ?: return null
-        val saved = runCatching { JSONObject(raw) }.getOrNull() ?: return null
-        if (saved.optLong("expires_at") <= System.currentTimeMillis() / 1000) {
-            preferences.edit().remove(preferenceKey(provider)).apply()
+    private suspend fun accessToken(prefix: String, provider: AccountProvider): String? {
+        val saved = resolveValidAccountJson(prefix, provider) ?: return null
+        return saved.optString("access_token").takeIf { it.isNotBlank() }
+    }
+
+    private suspend fun resolveValidAccountJson(prefix: String, provider: AccountProvider): JSONObject? {
+        val key = preferenceKey(prefix, provider)
+        val raw = preferences.getString(key, null) ?: return null
+        val saved = runCatching { JSONObject(raw) }.getOrNull() ?: run {
+            preferences.edit().remove(key).apply()
             return null
         }
-        return saved.optString("access_token").takeIf { it.isNotBlank() }
+        if (saved.optString("access_token").isBlank()) {
+            preferences.edit().remove(key).apply()
+            return null
+        }
+        val nowSeconds = System.currentTimeMillis() / 1000
+        if (saved.optLong("expires_at") > nowSeconds) {
+            return saved
+        }
+        if (provider == AccountProvider.MAL) {
+            val refreshToken = saved.optString("refresh_token").takeIf { it.isNotBlank() }
+            if (refreshToken != null) {
+                return refreshMalToken(prefix, refreshToken)
+            }
+        }
+        preferences.edit().remove(key).apply()
+        return null
+    }
+
+    private suspend fun refreshMalToken(prefix: String, initialRefreshToken: String): JSONObject? =
+        malRefreshMutex.withLock {
+            val key = preferenceKey(prefix, AccountProvider.MAL)
+            val latestRaw = preferences.getString(key, null) ?: return@withLock null
+            val latest = runCatching { JSONObject(latestRaw) }.getOrNull() ?: return@withLock null
+            val nowSeconds = System.currentTimeMillis() / 1000
+            if (latest.optLong("expires_at") > nowSeconds && latest.optString("access_token").isNotBlank()) {
+                return@withLock latest
+            }
+            val refreshToken = latest.optString("refresh_token").takeIf { it.isNotBlank() }
+                ?: initialRefreshToken
+            val body = buildString {
+                append("client_id=").append(formEncode(MAL_CLIENT_ID))
+                append("&grant_type=refresh_token")
+                append("&refresh_token=").append(formEncode(refreshToken))
+            }
+            return@withLock try {
+                val response = networkStack.execute(
+                    url = "https://api.myanimelist.net/v2/auth/token",
+                    method = "POST",
+                    headers = mapOf(
+                        "X-MAL-Client-ID" to MAL_CLIENT_ID,
+                        "Content-Type" to "application/x-www-form-urlencoded",
+                        "Accept" to "application/json",
+                        "User-Agent" to "AnimeTV KMP/6.6.7 (Android)"
+                    ),
+                    body = body.toByteArray(Charsets.UTF_8)
+                )
+                response.use { res ->
+                    val status = res.responseCode
+                    if (status in 400..499 && status != 429) {
+                        preferences.edit().remove(key).apply()
+                        return@withLock null
+                    }
+                    if (status !in 200..299) {
+                        return@withLock null
+                    }
+                    val text = res.inputStream?.use {
+                        it.readBoundedBytes(1024 * 1024).toString(Charsets.UTF_8)
+                    }.orEmpty()
+                    val json = runCatching { JSONObject(text) }.getOrNull() ?: return@withLock null
+                    val newToken = json.optString("access_token").takeIf { it.isNotBlank() }
+                        ?: return@withLock null
+                    val expiresIn = json.optLong("expires_in").takeIf { it > 0 } ?: 2_592_000L
+                    val newRefresh = json.optString("refresh_token").takeIf { it.isNotBlank() }
+                        ?: refreshToken
+                    val username = latest.optString("username").takeIf { it.isNotBlank() }
+                        ?: runCatching { malUsername(newToken) }.getOrNull().orEmpty()
+                    val updated = JSONObject()
+                        .put("access_token", newToken)
+                        .put("expires_at", System.currentTimeMillis() / 1000 + expiresIn)
+                        .put("username", username)
+                        .put("user_id", latest.optString("user_id").takeIf { it.isNotBlank() })
+                        .put("refresh_token", newRefresh)
+                    preferences.edit().putString(key, updated.toString()).apply()
+                    updated
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+    private fun isAttemptBlocked(key: String): Boolean = synchronized(progressAttempts) {
+        val until = progressAttempts.get(key) ?: return@synchronized false
+        if (until == Long.MAX_VALUE || System.nanoTime() < until) {
+            true
+        } else {
+            progressAttempts.remove(key)
+            false
+        }
+    }
+
+    private fun reserveAttempt(key: String): Boolean = synchronized(progressAttempts) {
+        val until = progressAttempts.get(key)
+        if (until != null && (until == Long.MAX_VALUE || System.nanoTime() < until)) {
+            false
+        } else {
+            progressAttempts.put(key, Long.MAX_VALUE)
+            true
+        }
+    }
+
+    private fun markAttemptUntracked(key: String) {
+        synchronized(progressAttempts) {
+            progressAttempts.put(key, System.nanoTime() + UNTRACKED_COOLDOWN_NS)
+        }
+    }
+
+    private fun releaseAttempt(key: String) {
+        synchronized(progressAttempts) {
+            progressAttempts.remove(key)
+        }
+    }
+
+    private fun clearAttempts(prefix: String, provider: AccountProvider? = null, animeId: String? = null) {
+        val providerTag = provider?.let {
+            if (it == AccountProvider.ANILIST) "anilist" else "mal"
+        }
+        val keyPrefix = buildString {
+            append(prefix).append('|')
+            if (providerTag != null) {
+                append(providerTag).append('|')
+                if (animeId != null) append(animeId).append('|')
+            }
+        }
+        synchronized(progressAttempts) {
+            progressAttempts.snapshot().keys
+                .filter { it.startsWith(keyPrefix) }
+                .forEach { progressAttempts.remove(it) }
+        }
     }
 
     private fun formEncode(value: String): String = http.formEncode(value)
@@ -727,9 +910,9 @@ class AndroidAccountRepository(
     private fun relayRoot(provider: AccountProvider): String =
         LEGACY_RELAY + if (provider == AccountProvider.ANILIST) "/anilist" else "/mal"
 
-    private fun preferenceKey(provider: AccountProvider): String = when (provider) {
-        AccountProvider.ANILIST -> namespace.key(KEY_ANILIST)
-        AccountProvider.MAL -> namespace.key(KEY_MAL)
+    private fun preferenceKey(prefix: String, provider: AccountProvider): String = when (provider) {
+        AccountProvider.ANILIST -> namespace.key(prefix, KEY_ANILIST)
+        AccountProvider.MAL -> namespace.key(prefix, KEY_MAL)
     }
 
     private companion object {
@@ -737,6 +920,7 @@ class AndroidAccountRepository(
         const val MAL_CLIENT_ID = "0e9466e5ec09684cc69da53f20b07af6"
         const val KEY_ANILIST = "anilist_auth"
         const val KEY_MAL = "mal_auth"
+        const val UNTRACKED_COOLDOWN_NS = 60_000_000_000L
         val SLUG_NON_WORD_REGEX = Regex("[^A-Za-z0-9_]+")
         val SLUG_MULTI_SPACE_REGEX = Regex(" +")
     }

@@ -19,5 +19,6 @@ internal typealias SourceRequestJson = suspend (
     url: String,
     body: String?,
     referer: String,
-    origin: String?
+    origin: String?,
+    source: CatalogSource?
 ) -> JSONObject

@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -143,12 +144,16 @@ internal fun DetailsScreen(
     val shadowDisabled = performanceEffects.getOrElse(2) { true }
     val isBigFont = if (portrait) tokens.fs10 > tokens.u * 1.25f else tokens.fs10 > tokens.u * 1.05f
 
+    var sawLoading by remember(anime.id) { mutableStateOf(loading) }
     var fallbackLoading by remember(anime.id) { mutableStateOf(details == null) }
     LaunchedEffect(anime.id, details, loading) {
-        if (details != null) {
+        if (loading) {
+            sawLoading = true
+        }
+        if (details != null || (!loading && sawLoading)) {
             fallbackLoading = false
         } else if (!loading) {
-            delay(4500)
+            delay(300)
             fallbackLoading = false
         }
     }
@@ -481,6 +486,7 @@ internal fun DetailsScreen(
                         inWatchlist = inWatchlist,
                         inHistory = inHistory,
                         isTouch = isTouch,
+                        navigatorOpen = episodeNavigatorOpen,
                         onStepEpisode = { episodePickerId = it.id },
                         onPlay = onEpisodeSelected,
                         onOpenNavigator = { if (episodes.isNotEmpty()) episodeNavigatorOpen = true },
@@ -559,6 +565,7 @@ internal fun DetailsScreen(
                         inWatchlist = inWatchlist,
                         inHistory = inHistory,
                         isTouch = isTouch,
+                        navigatorOpen = episodeNavigatorOpen,
                         onStepEpisode = { episodePickerId = it.id },
                         onPlay = onEpisodeSelected,
                         onOpenNavigator = { if (episodes.isNotEmpty()) episodeNavigatorOpen = true },
@@ -708,9 +715,8 @@ private fun FloatingMoreInfoButton(
             .then(borderModifier)
             .hoverable(interactionSource = interactionSource)
             .onFocusChanged { focused = it.hasFocus }
-            .navigationClickable(onClick = onClick)
             .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
-            .navigationFocusable()
+            .navigationClickable(onClick = onClick)
             .padding(tokens.u * 0.4f),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Start
@@ -755,6 +761,7 @@ private fun DetailPlaybackActions(
     inWatchlist: Boolean,
     inHistory: Boolean,
     isTouch: Boolean,
+    navigatorOpen: Boolean,
     onStepEpisode: (Episode) -> Unit,
     onPlay: (Episode, Long?) -> Unit,
     onOpenNavigator: () -> Unit,
@@ -818,6 +825,7 @@ private fun DetailPlaybackActions(
             episodeTotal = episodeTotal,
             isPortrait = isPortrait,
             isTouch = isTouch,
+            navigatorOpen = navigatorOpen,
             stepperFocusRequester = stepperFocusRequester,
             onStepEpisode = onStepEpisode,
             onPlay = { ep -> onPlay(ep, null) },
@@ -887,9 +895,8 @@ private fun DetailPlaybackAction(
             .background(bgColor)
             .hoverable(interactionSource = interactionSource, enabled = enabled)
             .onFocusChanged { focused = it.hasFocus }
-            .navigationClickable(enabled = enabled, onClick = onClick)
             .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
-            .navigationFocusable(enabled = enabled)
+            .navigationClickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = tokens.u * 0.5f),
         contentAlignment = Alignment.CenterStart
     ) {
@@ -954,6 +961,7 @@ private fun DetailEpisodeStepper(
     episodeTotal: Int,
     isPortrait: Boolean,
     isTouch: Boolean,
+    navigatorOpen: Boolean,
     stepperFocusRequester: FocusRequester,
     onStepEpisode: (Episode) -> Unit,
     onPlay: (Episode) -> Unit,
@@ -992,6 +1000,9 @@ private fun DetailEpisodeStepper(
         if (!enabled) {
             cancelCenterHold()
         }
+    }
+    LaunchedEffect(navigatorOpen) {
+        cancelCenterHold()
     }
     DisposableEffect(Unit) {
         onDispose {
@@ -1032,9 +1043,10 @@ private fun DetailEpisodeStepper(
                 when (event.key) {
                     Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> when (event.type) {
                         KeyEventType.KeyDown -> {
-                            if (centerHoldJob == null && !centerHoldTriggered) {
+                            if (centerHoldJob?.isActive != true && !centerHoldTriggered) {
                                 centerHoldJob = coroutineScope.launch {
                                     delay(450L)
+                                    centerHoldJob = null
                                     centerHoldTriggered = true
                                     currentPlayClickSound.value()
                                     currentOnOpenNavigator.value()
@@ -1084,9 +1096,8 @@ private fun DetailEpisodeStepper(
                     cancelCenterHold()
                 }
             }
-            .navigationClickable(enabled = enabled) { activeEpisode?.let(onPlay) }
             .focusRequester(stepperFocusRequester)
-            .navigationFocusable(enabled = enabled)
+            .navigationClickable(enabled = enabled) { activeEpisode?.let(onPlay) }
             .padding(horizontal = tokens.u * 0.5f),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
@@ -1239,9 +1250,8 @@ private fun DetailWatchlistChip(
             .background(bgColor)
             .hoverable(interactionSource = interactionSource)
             .onFocusChanged { focused = it.hasFocus }
-            .navigationClickable(onClick = onClick)
             .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
-            .navigationFocusable()
+            .navigationClickable(onClick = onClick)
             .padding(horizontal = tokens.u * 0.4f),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
@@ -1301,7 +1311,6 @@ private fun DetailHistoryChip(
                 onFocusChange(active)
             }
             .navigationClickable(enabled = inHistory, onClick = onClick)
-            .navigationFocusable(enabled = inHistory)
             .padding(horizontal = tokens.u * 0.4f),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
@@ -1371,9 +1380,55 @@ private fun DetailInformation(
         }
     }
 
+    val scrollState = rememberScrollState()
+    val scrollScope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val scrollStepPx = with(density) { (bodyFontSize * 3f).toPx() }
+    var infoFocused by remember { mutableStateOf(false) }
+
     Box(
         modifier = modifier
-            .verticalScroll(rememberScrollState())
+            .then(
+                if (infoFocused && scrollState.maxValue > 0) {
+                    Modifier.border(1.5.dp, colors.accent1)
+                } else Modifier
+            )
+            .onFocusChanged { infoFocused = it.hasFocus }
+            .focusProperties { canFocus = scrollState.maxValue > 0 }
+            .navigationFocusable(enabled = scrollState.maxValue > 0)
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown || scrollState.maxValue <= 0) {
+                    return@onPreviewKeyEvent false
+                }
+                when (event.key) {
+                    Key.DirectionUp -> {
+                        if (scrollState.value > 0) {
+                            scrollScope.launch { scrollState.animateScrollBy(-scrollStepPx) }
+                            true
+                        } else false
+                    }
+                    Key.DirectionDown -> {
+                        if (scrollState.value < scrollState.maxValue) {
+                            scrollScope.launch { scrollState.animateScrollBy(scrollStepPx) }
+                            true
+                        } else false
+                    }
+                    Key.PageUp -> {
+                        if (scrollState.value > 0) {
+                            scrollScope.launch { scrollState.animateScrollBy(-scrollStepPx * 3f) }
+                            true
+                        } else false
+                    }
+                    Key.PageDown -> {
+                        if (scrollState.value < scrollState.maxValue) {
+                            scrollScope.launch { scrollState.animateScrollBy(scrollStepPx * 3f) }
+                            true
+                        } else false
+                    }
+                    else -> false
+                }
+            }
+            .verticalScroll(scrollState)
             .padding(
                 start = tokens.u * 1f,
                 end = tokens.u * 0.5f,

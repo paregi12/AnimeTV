@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -43,6 +44,7 @@ import com.paregi.animetv.domain.AiringEntry
 import com.paregi.animetv.domain.Anime
 import com.paregi.animetv.platformAiringInfo
 import com.paregi.animetv.platformScheduleDays
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private data class ScheduleEntry(
@@ -72,11 +74,26 @@ internal fun ScheduleScreen(
     val colors = LocalAnimeTvColors.current
     val density = LocalDensity.current
     val maskEnabled = !LocalPerformanceEffects.current.performanceEffectDisabled(3)
-    val scheduleDays = remember { platformScheduleDays() }
+    var todayDateKey by remember {
+        mutableStateOf(platformScheduleDays().firstOrNull { it.isToday }?.dateLabel.orEmpty())
+    }
+    var minuteTick by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(isActiveSection) {
+        if (!isActiveSection) return@LaunchedEffect
+        while (true) {
+            val currentDate = platformScheduleDays().firstOrNull { it.isToday }?.dateLabel.orEmpty()
+            if (currentDate != todayDateKey) {
+                todayDateKey = currentDate
+            }
+            delay(60_000L)
+            minuteTick += 1L
+        }
+    }
+    val scheduleDays = remember(todayDateKey) { platformScheduleDays() }
 
-    val entriesByOffset = remember(entries) {
+    val entriesByOffset = remember(entries, todayDateKey, minuteTick) {
         entries.sortedBy { it.airingAtEpochSeconds }
-            .distinctBy { it.anime.id }
+            .distinctBy { it.anime.id to it.airingAtEpochSeconds }
             .map { ScheduleEntry(it, platformAiringInfo(it.airingAtEpochSeconds)) }
             .groupBy { it.info.dayOffset }
     }
@@ -274,7 +291,7 @@ private fun ScheduleDayShelf(
     ) {
         itemsIndexed(
             items = entries,
-            key = { _, it -> "${it.anime.id}:${it.airingAtEpochSeconds}" },
+            key = { idx, it -> "${it.anime.id}_${it.airingAtEpochSeconds}_$idx" },
             contentType = { _, _ -> "anime_card" }
         ) { idx, entry ->
             FocusCard(

@@ -146,15 +146,15 @@ internal object ReAnimeSource {
             val rawTitle = item.optText("title")
                 ?: item.optText("title_romanji")
                 ?: item.optText("title_japanese")
-            val isRecap = item.optBoolean("is_recap")
+            val isRecap = item.optSourceFlag("is_recap")
             val formattedTitle = when {
                 rawTitle != null && isRecap -> "$rawTitle [Recap]"
                 rawTitle != null -> rawTitle
                 isRecap -> "Episode $numberStr [Recap]"
                 else -> null
             }
-            val itemSub = if (item.has("subbed") && !item.isNull("subbed")) item.optBoolean("subbed") else null
-            val itemDub = if (item.has("dubbed") && !item.isNull("dubbed")) item.optBoolean("dubbed") else null
+            val itemSub = if (item.has("subbed") && !item.isNull("subbed")) item.optSourceFlag("subbed") else null
+            val itemDub = if (item.has("dubbed") && !item.isNull("dubbed")) item.optSourceFlag("dubbed") else null
             Episode(
                 id = "$animeId|$numberStr",
                 animeId = animeId,
@@ -162,7 +162,7 @@ internal object ReAnimeSource {
                 title = formattedTitle,
                 hasSub = itemSub ?: ((subbed <= 0 && dubbed <= 0) || (subbed > 0 && epNum <= subbed)),
                 hasDub = itemDub ?: (dubbed > 0 && epNum <= dubbed),
-                filler = item.optBoolean("is_filler"),
+                filler = item.optSourceFlag("is_filler"),
                 imageUrl = thumbnails?.get(numberStr)
             )
         }
@@ -179,7 +179,7 @@ internal object ReAnimeSource {
                 language = label.toSubtitleLanguageTag(),
                 label = label,
                 url = url,
-                defaultSelected = item.optBoolean("default")
+                defaultSelected = item.optSourceFlag("default")
             )
         }
     }

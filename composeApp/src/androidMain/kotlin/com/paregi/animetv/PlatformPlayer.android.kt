@@ -53,6 +53,7 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.Typeface as ComposeTypeface
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -61,6 +62,7 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -108,6 +110,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.floor
@@ -247,9 +250,12 @@ private object SubtitleFontFamilyCache {
     private val cache = mutableMapOf<Int, FontFamily>()
 
     @Synchronized
-    fun get(context: Context, fontIndex: Int): FontFamily {
-        cache[fontIndex]?.let { return it }
-        val assets = context.applicationContext.assets
+    fun get(context: Context, fontIndex: Int, weightIndex: Int): FontFamily {
+        val normalizedWeight = weightIndex.coerceIn(0, 3)
+        val cacheKey = fontIndex * 10 + normalizedWeight
+        cache[cacheKey]?.let { return it }
+        val appContext = context.applicationContext
+        val assets = appContext.assets
         val family = when (fontIndex) {
             0 -> FontFamily.Serif
             1 -> runCatching {
@@ -260,23 +266,31 @@ private object SubtitleFontFamilyCache {
                     Font("subtitle-fonts/fira_sans_900.ttf", assets, FontWeight.Black)
                 )
             }.getOrDefault(FontFamily.SansSerif)
-            9 -> runCatching {
-                FontFamily(
-                    Font("subtitle-fonts/comic_neue_300.ttf", assets, FontWeight.Light),
-                    Font("subtitle-fonts/comic_neue.ttf", assets, FontWeight.Normal),
-                    Font("subtitle-fonts/comic_neue_700.ttf", assets, FontWeight.Bold),
-                    Font("subtitle-fonts/comic_neue_700.ttf", assets, FontWeight.Black)
-                )
-            }.getOrDefault(FontFamily.Cursive)
+            9 -> if (normalizedWeight != 2) {
+                runCatching {
+                    FontFamily(
+                        Font("subtitle-fonts/comic_neue_300.ttf", assets, FontWeight.Light),
+                        Font("subtitle-fonts/comic_neue.ttf", assets, FontWeight.Normal),
+                        Font("subtitle-fonts/comic_neue_700.ttf", assets, FontWeight.Bold),
+                        Font("subtitle-fonts/comic_neue_700.ttf", assets, FontWeight.Black)
+                    )
+                }.getOrDefault(FontFamily.Cursive)
+            } else {
+                FontFamily(ComposeTypeface(SubtitleTypefaceCache.get(appContext, fontIndex, normalizedWeight)))
+            }
             else -> {
                 val path = SubtitleTypefaceCache.assetPath(fontIndex)
                 if (path != null) {
-                    runCatching { FontFamily(Font(path, assets, FontWeight.Normal)) }
-                        .getOrDefault(FontFamily.SansSerif)
+                    if (normalizedWeight == 0) {
+                        runCatching { FontFamily(Font(path, assets, FontWeight.Normal)) }
+                            .getOrDefault(FontFamily.SansSerif)
+                    } else {
+                        FontFamily(ComposeTypeface(SubtitleTypefaceCache.get(appContext, fontIndex, normalizedWeight)))
+                    }
                 } else FontFamily.SansSerif
             }
         }
-        cache[fontIndex] = family
+        cache[cacheKey] = family
         return family
     }
 }
@@ -284,8 +298,8 @@ private object SubtitleFontFamilyCache {
 @Composable
 actual fun platformSubtitleFontFamily(fontIndex: Int, weightIndex: Int): FontFamily {
     val context = LocalContext.current
-    return remember(fontIndex) {
-        SubtitleFontFamilyCache.get(context, fontIndex)
+    return remember(fontIndex, weightIndex) {
+        SubtitleFontFamilyCache.get(context, fontIndex, weightIndex)
     }
 }
 
@@ -469,7 +483,7 @@ actual fun PlatformPlayer(
     }
 
     val httpFactory = remember(context, selectedEpisodeId, url, headers, videoBuffer, progressiveCache, cacheSizeMb, isLowRam) {
-        DefaultHttpDataSource.Factory()
+        DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true)
     }
     val player = remember(context, selectedEpisodeId, url, headers, videoBuffer, progressiveCache, cacheSizeMb, isLowRam) {
         val upstreamFactory: DataSource.Factory = DefaultDataSource.Factory(appContext, httpFactory)
@@ -525,6 +539,14 @@ actual fun PlatformPlayer(
             .setTrackSelector(trackSelector)
             .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(loadControl)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .build(),
+                true
+            )
+            .setHandleAudioBecomingNoisy(true)
             .build().apply {
                 addListener(object : Player.Listener {
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -538,12 +560,14 @@ actual fun PlatformPlayer(
                         } else if (playbackState == Player.STATE_READY) {
                             statusText = null
                             isBuffering = false
+                            retryCount = 0
                         }
                     }
 
                     override fun onRenderedFirstFrame() {
                         firstFrameRendered = true
                         statusText = null
+                        retryCount = 0
                     }
 
                     override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -591,10 +615,11 @@ actual fun PlatformPlayer(
                     override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                         if (retryCount < 2) {
                             retryCount++
-                            val resumePos = currentPosition.coerceAtLeast(0)
+                            val shouldResume = playWhenReady
+                            val resumePos = currentPosition.coerceAtLeast(0L)
                             seekTo(resumePos)
+                            playWhenReady = shouldResume
                             prepare()
-                            play()
                         } else {
                             isBuffering = false
                             val msg = "Playback error: ${error.errorCodeName}"
@@ -608,12 +633,18 @@ actual fun PlatformPlayer(
     }
 
     val playerDisposed = remember(player) { AtomicBoolean(false) }
+    val skippedFillerRanges = remember(player, selectedEpisodeId, url) { mutableSetOf<SkipRange>() }
 
     DisposableEffect(player) {
         onDispose {
             playerDisposed.set(true)
             seekDebounceJob?.cancel()
             seekDebounceJob = null
+            val pos = player.currentPosition.coerceAtLeast(0L)
+            val dur = player.duration.coerceAtLeast(0L)
+            if (player.playbackState != Player.STATE_ENDED && dur > 0L && pos > 0L) {
+                latestOnProgress.value(pos, dur)
+            }
             player.release()
             if (progressiveCache && latestAutoClearPlaybackCache.value) {
                 PlaybackCache.clearAsync(appContext)
@@ -643,12 +674,20 @@ actual fun PlatformPlayer(
     fun currentPosition(): Long = player.currentPosition.coerceAtLeast(0)
     fun currentDuration(): Long = player.duration.coerceAtLeast(0)
 
-    fun seekToImmediate(targetMs: Long) {
+    fun clearSkippedFillersOutside(targetMs: Long) {
+        val targetSec = targetMs / 1000.0
+        skippedFillerRanges.removeAll { targetSec < it.startSeconds || targetSec >= it.endSeconds }
+    }
+
+    fun seekToImmediate(targetMs: Long, userInitiated: Boolean = true) {
         if (playerDisposed.get()) return
         seekDebounceJob?.cancel()
         seekDebounceJob = null
         val duration = currentDuration()
         val target = targetMs.coerceAtLeast(0).let { if (duration > 0) it.coerceAtMost(duration) else it }
+        if (userInitiated) {
+            clearSkippedFillersOutside(target)
+        }
         positionMs = target
         player.seekTo(target)
     }
@@ -657,6 +696,7 @@ actual fun PlatformPlayer(
         if (playerDisposed.get()) return
         val duration = currentDuration()
         val target = targetMs.coerceAtLeast(0).let { if (duration > 0) it.coerceAtMost(duration) else it }
+        clearSkippedFillersOutside(target)
         positionMs = target
         seekDebounceJob?.cancel()
         seekDebounceJob = coroutineScope.launch {
@@ -681,6 +721,7 @@ actual fun PlatformPlayer(
     val mediaSession = remember(context) { MediaSession(context, context.packageName) }
     val latestSetPlaying = rememberUpdatedState(newValue = { shouldPlay: Boolean -> setPlaying(shouldPlay) })
     val latestSeekTo = rememberUpdatedState(newValue = { targetMs: Long -> seekToImmediate(targetMs) })
+    val latestEnded = rememberUpdatedState(ended)
     val latestOnNext = rememberUpdatedState(onNextEpisode)
     val latestOnPrevious = rememberUpdatedState(onPreviousEpisode)
     DisposableEffect(mediaSession) {
@@ -691,7 +732,12 @@ actual fun PlatformPlayer(
             )
         }
         mediaSession.setCallback(object : MediaSession.Callback() {
-            override fun onPlay() = latestSetPlaying.value(true)
+            override fun onPlay() {
+                if (latestEnded.value) {
+                    latestSeekTo.value(0L)
+                }
+                latestSetPlaying.value(true)
+            }
             override fun onPause() = latestSetPlaying.value(false)
             override fun onStop() = latestSetPlaying.value(false)
             override fun onSeekTo(pos: Long) = latestSeekTo.value(pos)
@@ -792,19 +838,35 @@ actual fun PlatformPlayer(
     }
 
     LaunchedEffect(
-        player, subtitles, effectiveSubtitleIndex, audioLanguage,
+        player, subtitles, subtitleLanguage, effectiveSubtitleIndex, audioLanguage,
         playbackQuality, currentTracks, availableVideoHeights, autoMaxWidth, autoMaxHeight
     ) {
+        val disableTextTracks = subtitleLanguage.equals("nosub", ignoreCase = true) ||
+            (subtitles.isNotEmpty() && effectiveSubtitleIndex < 0)
         val builder = player.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, effectiveSubtitleIndex < 0)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, disableTextTracks)
 
         if (effectiveSubtitleIndex in subtitles.indices) {
             val targetTrack = subtitles[effectiveSubtitleIndex]
-            builder.setPreferredTextLanguage(targetTrack.language.takeIf { it.isNotBlank() })
-            findMatchingTextGroup(currentTracks, targetTrack, effectiveSubtitleIndex)?.let { (group, trackIdx) ->
+            builder.setPreferredTextLanguage(
+                normalizeIsoLanguage(targetTrack.language).takeIf { it.isNotEmpty() }
+            )
+            findMatchingTextGroup(
+                currentTracks,
+                targetTrack,
+                effectiveSubtitleIndex,
+                subtitles.size
+            )?.let { (group, trackIdx) ->
                 builder.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, trackIdx))
             }
+        } else if (!disableTextTracks &&
+            subtitleLanguage.isNotBlank() &&
+            !subtitleLanguage.equals("hard", ignoreCase = true)
+        ) {
+            builder.setPreferredTextLanguage(
+                normalizeIsoLanguage(subtitleLanguage).takeIf { it.isNotEmpty() }
+            )
         }
 
         builder.setPreferredAudioLanguage(audioLanguage.takeIf { it.isNotBlank() })
@@ -862,9 +924,6 @@ actual fun PlatformPlayer(
                 if (!endedReported) {
                     latestOnProgress.value(currentPosition(), currentDuration())
                     latestOnEnded.value()
-                    if (progressiveCache && latestAutoClearPlaybackCache.value) {
-                        PlaybackCache.clearAsync(appContext)
-                    }
                     endedReported = true
                 }
                 continue
@@ -876,11 +935,13 @@ actual fun PlatformPlayer(
             if (skipFiller) {
                 val fillerSkip = skipRanges.firstOrNull { range ->
                     range.kind == SkipRange.Kind.FILLER &&
+                        range !in skippedFillerRanges &&
                         positionSeconds >= range.startSeconds &&
                         positionSeconds < range.endSeconds
                 }
                 if (fillerSkip != null) {
-                    seekToImmediate((fillerSkip.endSeconds * 1000).toLong())
+                    skippedFillerRanges.add(fillerSkip)
+                    seekToImmediate(((fillerSkip.endSeconds + 1.0) * 1000.0).toLong(), userInitiated = false)
                     showOsdHud(
                         PlayerOsdHudState(
                             icon = IconGlyphs.FastForward,
@@ -929,7 +990,7 @@ actual fun PlatformPlayer(
                 lastSessionPos = positionMs
                 lastSessionElapsedMs = nowElapsed
             }
-            if (position - lastReport >= 10_000 || position < lastReport) {
+            if (durationMs > 0L && (position - lastReport >= 10_000 || position < lastReport)) {
                 latestOnProgress.value(position, durationMs)
                 lastReport = position
             }
@@ -1079,6 +1140,9 @@ actual fun PlatformPlayer(
         onPlaybackSpeedDialogRequest = onPlaybackSpeedDialogRequest,
         onStreamServerDialogRequest = onStreamServerDialogRequest,
         onPlaybackQualityDialogRequest = onPlaybackQualityDialogRequest,
+        videoScale = videoScale,
+        onVideoScaleDialogRequest = onVideoScaleDialogRequest,
+        onSubtitleStyleDialogRequest = onSubtitleStyleDialogRequest,
         onStreamTypeDialogRequest = onStreamTypeDialogRequest,
         onSubtitlesDialogRequest = { onSubtitlesDialogRequest?.invoke(effectiveSubtitleIndex) },
         onAudioLanguageDialogRequest = onAudioLanguageDialogRequest,
@@ -1278,27 +1342,71 @@ private fun findMatchingVideoGroup(
     return null
 }
 
+private val ISO3_TO_ISO2: Map<String, String> by lazy {
+    buildMap {
+        for (iso2 in Locale.getISOLanguages()) {
+            runCatching { Locale(iso2).isO3Language.lowercase() }
+                .getOrNull()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { put(it, iso2) }
+        }
+        put("fre", "fr")
+        put("ger", "de")
+        put("chi", "zh")
+        put("cze", "cs")
+        put("dut", "nl")
+        put("gre", "el")
+        put("rum", "ro")
+        put("slo", "sk")
+        put("alb", "sq")
+        put("arm", "hy")
+        put("baq", "eu")
+        put("bur", "my")
+        put("geo", "ka")
+        put("ice", "is")
+        put("mac", "mk")
+        put("mao", "mi")
+        put("may", "ms")
+        put("per", "fa")
+        put("tib", "bo")
+        put("wel", "cy")
+    }
+}
+
+private val SUBTITLE_PAREN_VARIANT_REGEX = Regex("^.+?\\s*\\((.*)\\)$")
+
+private fun normalizeIsoLanguage(raw: String?): String {
+    val code = raw?.trim()?.lowercase()?.replace('_', '-').orEmpty()
+    if (code.isEmpty()) return ""
+    val primary = code.substringBefore('-')
+    return ISO3_TO_ISO2[primary] ?: primary
+}
+
 private fun resolveAutoSubtitleIndex(
     subtitles: List<SubtitleTrack>,
     subtitleLanguage: String,
     subtitleVariant: String
 ): Int {
     if (subtitles.isEmpty() || subtitleLanguage.equals("nosub", ignoreCase = true)) return -1
-    fun matchesVariant(track: SubtitleTrack): Boolean = when (subtitleVariant.lowercase()) {
-        "full" -> track.label.contains("full", ignoreCase = true) ||
-            !track.label.contains("sign", ignoreCase = true)
-        "signs only" -> track.label.contains("sign", ignoreCase = true)
-        else -> subtitleVariant.isNotBlank() && track.label.equals(subtitleVariant, ignoreCase = true)
+    fun matchesVariant(track: SubtitleTrack): Boolean {
+        val parenVariant = SUBTITLE_PAREN_VARIANT_REGEX.matchEntire(track.label.trim())
+            ?.groupValues
+            ?.getOrNull(1)
+        return when (subtitleVariant.lowercase()) {
+            "full" -> track.label.contains("full", ignoreCase = true) ||
+                !track.label.contains("sign", ignoreCase = true)
+            "signs only" -> track.label.contains("sign", ignoreCase = true)
+            else -> subtitleVariant.isNotBlank() && (
+                track.label.equals(subtitleVariant, ignoreCase = true) ||
+                    parenVariant?.equals(subtitleVariant, ignoreCase = true) == true
+                )
+        }
     }
     val automaticEnglish = subtitleLanguage.isBlank() || subtitleLanguage.equals("hard", ignoreCase = true)
+    val requestedNorm = if (automaticEnglish) "en" else normalizeIsoLanguage(subtitleLanguage)
     fun matchesLanguage(track: SubtitleTrack): Boolean {
-        if (automaticEnglish) {
-            return track.language.equals("en", ignoreCase = true) ||
-                track.language.startsWith("en-", ignoreCase = true)
-        }
-        val trackCode = track.language.lowercase()
-        val requestedCode = subtitleLanguage.lowercase()
-        return trackCode == requestedCode || trackCode.substringBefore('-') == requestedCode.substringBefore('-')
+        val trackNorm = normalizeIsoLanguage(track.language)
+        return trackNorm.isNotEmpty() && trackNorm == requestedNorm
     }
     val variantIndex = subtitles.indexOfFirst { matchesLanguage(it) && matchesVariant(it) }
     val preferredIndex = subtitles.indexOfFirst { !automaticEnglish && subtitleLanguage.isNotBlank() && matchesLanguage(it) }
@@ -1317,22 +1425,39 @@ private fun resolveAutoSubtitleIndex(
 private fun findMatchingTextGroup(
     tracks: Tracks,
     target: SubtitleTrack,
-    targetIndex: Int
+    targetIndex: Int,
+    externalSubtitlesCount: Int
 ): Pair<Tracks.Group, Int>? {
     val textPairs = mutableListOf<Pair<Tracks.Group, Int>>()
     for (group in tracks.groups) {
         if (group.type != C.TRACK_TYPE_TEXT) continue
         for (i in 0 until group.length) {
-            val fmt = group.getTrackFormat(i)
-            val labelMatches = !fmt.label.isNullOrBlank() && fmt.label.equals(target.label, ignoreCase = true)
-            val langMatches = !fmt.language.isNullOrBlank() && fmt.language.equals(target.language, ignoreCase = true)
-            if (labelMatches && (langMatches || target.language.isBlank())) {
-                return group to i
-            }
             textPairs += group to i
         }
     }
-    return textPairs.getOrNull(targetIndex)
+    if (textPairs.isEmpty()) return null
+    val externalPairs = if (externalSubtitlesCount > 0 && textPairs.size >= externalSubtitlesCount) {
+        textPairs.subList(textPairs.size - externalSubtitlesCount, textPairs.size)
+    } else {
+        textPairs
+    }
+    val targetLangNorm = normalizeIsoLanguage(target.language)
+    fun formatMatches(pair: Pair<Tracks.Group, Int>, requireLabel: Boolean): Boolean {
+        val fmt = pair.first.getTrackFormat(pair.second)
+        val labelMatches = !fmt.label.isNullOrBlank() && fmt.label.equals(target.label, ignoreCase = true)
+        val fmtLangNorm = normalizeIsoLanguage(fmt.language)
+        val langMatches = fmtLangNorm.isNotEmpty() && fmtLangNorm == targetLangNorm
+        return if (requireLabel) {
+            labelMatches && (langMatches || targetLangNorm.isEmpty())
+        } else {
+            labelMatches || (langMatches && target.label.isBlank())
+        }
+    }
+    externalPairs.getOrNull(targetIndex)?.takeIf { formatMatches(it, requireLabel = false) }?.let { return it }
+    externalPairs.firstOrNull { formatMatches(it, requireLabel = true) }?.let { return it }
+    externalPairs.firstOrNull { formatMatches(it, requireLabel = false) }?.let { return it }
+    textPairs.firstOrNull { formatMatches(it, requireLabel = true) }?.let { return it }
+    return externalPairs.getOrNull(targetIndex) ?: textPairs.getOrNull(targetIndex)
 }
 
 private class PlayerViewAppliedState(

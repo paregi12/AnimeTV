@@ -222,7 +222,12 @@ internal fun ProfileOptionsFlowDialog(
                     lastManageIndex = index
                     when {
                         item.id == "addnew" -> {
-                            onCreateUser("User ${directory.profiles.size + 1}")
+                            val existingNames = directory.profiles.mapTo(HashSet()) { it.name.trim().lowercase() }
+                            var nextIndex = 2
+                            while ("user $nextIndex" in existingNames) {
+                                nextIndex += 1
+                            }
+                            onCreateUser("User $nextIndex")
                             showToast("New user has been created")
                             step = ProfileDialogStep.ManageUsers(0)
                         }
@@ -301,15 +306,21 @@ internal fun ProfileOptionsFlowDialog(
                 return
             }
             var remoteAvatars by remember(target.prefix) { mutableStateOf(emptyMap<String, String>()) }
+            var remoteAvatarsLoaded by remember(target.prefix, activeProfile.prefix) {
+                mutableStateOf(target.prefix != activeProfile.prefix)
+            }
             LaunchedEffect(target.prefix, activeProfile.prefix, accountRepository) {
-                remoteAvatars = if (target.prefix == activeProfile.prefix) {
-                    runCatching { accountRepository.loadProfileAvatars() }.getOrDefault(emptyMap())
+                if (target.prefix == activeProfile.prefix) {
+                    remoteAvatarsLoaded = false
+                    remoteAvatars = runCatching { accountRepository.loadProfileAvatars() }.getOrDefault(emptyMap())
+                    remoteAvatarsLoaded = true
                 } else {
-                    emptyMap()
+                    remoteAvatars = emptyMap()
+                    remoteAvatarsLoaded = true
                 }
             }
 
-            val items = remember(remoteAvatars, target.avatarId, target.avatarUrl) {
+            val items = remember(remoteAvatars, remoteAvatarsLoaded, target.avatarId, target.avatarUrl) {
                 val rawItems = buildList {
                     remoteAvatars["-anilist"]?.takeIf { it.isNotBlank() }?.let { url ->
                         add(
@@ -342,7 +353,9 @@ internal fun ProfileOptionsFlowDialog(
                         )
                     }
                 }
-                if (rawItems.any { it.selected } || rawItems.isEmpty()) {
+                val waitingForRemoteSelection = !remoteAvatarsLoaded &&
+                    (target.avatarId == "-anilist" || target.avatarId == "-mal" || !target.avatarUrl.isNullOrBlank())
+                if (rawItems.any { it.selected } || rawItems.isEmpty() || waitingForRemoteSelection) {
                     rawItems
                 } else {
                     rawItems.mapIndexed { idx, item -> if (idx == 0) item.copy(selected = true) else item }

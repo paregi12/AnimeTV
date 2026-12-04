@@ -27,7 +27,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -76,6 +75,7 @@ import com.paregi.animetv.core.ui.AnimeTvSpinner
 import com.paregi.animetv.core.ui.AnimeTvTitledShelf
 import com.paregi.animetv.core.ui.CardDimensions
 import com.paregi.animetv.core.ui.FocusCard
+import com.paregi.animetv.core.ui.RegisterShelfScrollState
 import com.paregi.animetv.core.ui.animeTvTextShadow
 import com.paregi.animetv.core.ui.calculateCardDimensions
 import com.paregi.animetv.core.ui.pbMenuEdgeFadeMask
@@ -84,7 +84,6 @@ import com.paregi.animetv.domain.HomeFeed
 import com.paregi.animetv.domain.HomeLayout
 import com.paregi.animetv.domain.WatchProgress
 import com.paregi.animetv.navigationClickable
-import com.paregi.animetv.navigationFocusable
 import com.paregi.animetv.platformScheduleDays
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -301,18 +300,6 @@ internal fun HomeScreen(
     }
 
     val estimatedHeroPx = with(density) { heroHeight.toPx() }
-    val scrollOffsetDp by remember(estimatedHeroPx, featuredCount) {
-        derivedStateOf {
-            val idx = listState.firstVisibleItemIndex
-            val off = listState.firstVisibleItemScrollOffset.toFloat()
-            val px = if (idx == 0) off else (if (featuredCount > 0) estimatedHeroPx else 0f) + off + idx * 120f
-            with(density) { px.toDp() }
-        }
-    }
-    LaunchedEffect(scrollOffsetDp) {
-        onScrollOffsetChange(scrollOffsetDp)
-    }
-
     val alYearLabel = remember(feed.sections) {
         val fromFeed = feed.sections.firstOrNull { it.id == "alyear" }?.title
             ?.let { Regex("\\d{4}").find(it)?.value }
@@ -334,6 +321,19 @@ internal fun HomeScreen(
             .then(if (pullEnabled) Modifier.nestedScroll(pullNestedScroll) else Modifier)
     ) {
         val cardDims = calculateCardDimensions(maxWidth, maxHeight, portrait, largeUi)
+        val estimatedShelfPx = with(density) { (cardDims.cardHeight + tokens.fs13 + tokens.u * 2.5f).toPx() }
+        val estimatedFirstItemPx = if (featuredCount > 0 || loading) estimatedHeroPx else estimatedShelfPx
+        val scrollOffsetDp by remember(estimatedFirstItemPx, estimatedShelfPx) {
+            derivedStateOf {
+                val idx = listState.firstVisibleItemIndex
+                val off = listState.firstVisibleItemScrollOffset.toFloat()
+                val px = if (idx == 0) off else estimatedFirstItemPx + (idx - 1) * estimatedShelfPx + off
+                with(density) { px.toDp() }
+            }
+        }
+        LaunchedEffect(scrollOffsetDp) {
+            onScrollOffsetChange(scrollOffsetDp)
+        }
         val showPullIndicator by remember(pullEnabled) {
             derivedStateOf { pullEnabled && (pullDistancePx > 0f || isRefreshingAnim) }
         }
@@ -405,6 +405,7 @@ internal fun HomeScreen(
                             firstFocusRequester = rowRequester,
                             onNavigateUpFromTopShelf = rowUpHandler,
                             onLoadMore = remember(onLoadMoreSection, alTabSelected) { { onLoadMoreSection(alTabSelected) } },
+                            isActiveSection = isActiveSection,
                             shelfStates = shelfStates,
                             onAnimeSelected = onAnimeSelected
                         )
@@ -431,6 +432,7 @@ internal fun HomeScreen(
                             firstFocusRequester = rowRequester,
                             onNavigateUpFromTopShelf = rowUpHandler,
                             onLoadMore = remember(onLoadMoreSection, pref.id) { { onLoadMoreSection(pref.id) } },
+                            isActiveSection = isActiveSection,
                             shelfStates = shelfStates,
                             onAnimeSelected = onAnimeSelected
                         )
@@ -450,7 +452,6 @@ internal fun HomeScreen(
                                 Modifier
                                     .onFocusChanged { aboutFocused = it.hasFocus }
                                     .navigationClickable(onClick = onAboutFooterClick)
-                                    .navigationFocusable()
                             } else Modifier
                         )
                         .padding(
@@ -555,6 +556,7 @@ private fun ShelfLoadMoreEffect(
     loading: Boolean,
     loadingMore: Boolean,
     hasMore: Boolean,
+    isActiveSection: Boolean,
     settled: Boolean = true,
     onLoadMore: () -> Unit
 ) {
@@ -563,8 +565,8 @@ private fun ShelfLoadMoreEffect(
     LaunchedEffect(loading) {
         if (loading) lastRequestedCount = -1
     }
-    LaunchedEffect(rowState, sectionKey, settled, itemCount, loading, loadingMore, hasMore) {
-        if (!settled || itemCount == 0 || loading || loadingMore || !hasMore) return@LaunchedEffect
+    LaunchedEffect(rowState, sectionKey, isActiveSection, settled, itemCount, loading, loadingMore, hasMore) {
+        if (!isActiveSection || !settled || itemCount == 0 || loading || loadingMore || !hasMore) return@LaunchedEffect
         if (lastRequestedCount == itemCount) {
             delay(3_000)
         }
@@ -573,24 +575,6 @@ private fun ShelfLoadMoreEffect(
             .first { it >= triggerIndex }
         lastRequestedCount = itemCount
         currentOnLoadMore()
-    }
-}
-
-@Composable
-private fun RegisterShelfScrollState(
-    shelfStates: MutableMap<String, LazyListState>?,
-    key: String,
-    rowState: LazyListState
-) {
-    if (shelfStates != null) {
-        DisposableEffect(key, rowState) {
-            shelfStates[key] = rowState
-            onDispose {
-                if (shelfStates[key] === rowState) {
-                    shelfStates.remove(key)
-                }
-            }
-        }
     }
 }
 
@@ -610,6 +594,7 @@ private fun HomeStandardShelf(
     firstFocusRequester: FocusRequester? = null,
     onNavigateUpFromTopShelf: (() -> Boolean)? = null,
     onLoadMore: () -> Unit = {},
+    isActiveSection: Boolean = true,
     shelfStates: MutableMap<String, LazyListState>? = null,
     onAnimeSelected: (Anime) -> Unit
 ) {
@@ -625,6 +610,7 @@ private fun HomeStandardShelf(
         loading = loading,
         loadingMore = loadingMore,
         hasMore = hasMore,
+        isActiveSection = isActiveSection,
         onLoadMore = onLoadMore
     )
     AnimeTvTitledShelf(
@@ -641,7 +627,7 @@ private fun HomeStandardShelf(
     ) {
         itemsIndexed(
             animes,
-            key = { idx, anime -> "${idx}:${anime.id}" },
+            key = { idx, anime -> "${anime.id}_$idx" },
             contentType = { _, _ -> "anime_card" }
         ) { idx, anime ->
             FocusCard(
@@ -682,6 +668,7 @@ private fun HomeTabbedAniListShelf(
     firstFocusRequester: FocusRequester? = null,
     onNavigateUpFromTopShelf: (() -> Boolean)? = null,
     onLoadMore: () -> Unit = {},
+    isActiveSection: Boolean = true,
     shelfStates: MutableMap<String, LazyListState>? = null,
     onAnimeSelected: (Anime) -> Unit
 ) {
@@ -706,6 +693,7 @@ private fun HomeTabbedAniListShelf(
         loading = loading,
         loadingMore = loadingMore,
         hasMore = hasMore,
+        isActiveSection = isActiveSection,
         settled = settledTabId == selectedTabId,
         onLoadMore = onLoadMore
     )
@@ -755,7 +743,7 @@ private fun HomeTabbedAniListShelf(
                 ) {
                     itemsIndexed(
                         items,
-                        key = { idx, anime -> "${selectedTabId}:${idx}:${anime.id}" },
+                        key = { idx, anime -> "${selectedTabId}_${anime.id}_$idx" },
                         contentType = { _, _ -> "anime_card" }
                     ) { _, anime ->
                         FocusCard(

@@ -25,3 +25,5 @@ expect fun platformScheduleDays(): List<PlatformScheduleDay>
 expect fun platformAiringInfo(epochSeconds: Long): PlatformAiringInfo
 
 expect fun platformCurrentWeekdayIndex(): Int
+
+expect fun platformCurrentTimeMillis(): Long

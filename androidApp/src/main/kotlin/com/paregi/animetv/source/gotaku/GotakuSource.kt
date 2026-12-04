@@ -48,7 +48,8 @@ internal object GotakuSource {
                 durationMinutes > 0 -> "${durationMinutes}MIN"
                 episodeDurationSeconds > 0 -> "${episodeDurationSeconds / 60}MIN"
                 durationMs >= 60_000 -> "${durationMs / 60_000}MIN"
-                durationMs > 0 -> "${durationMs}MIN"
+                durationMs in 1..1_000 -> "${durationMs}MIN"
+                durationMs > 1_000 -> "${maxOf(1L, durationMs / 60_000)}MIN"
                 else -> null
             },
             rating = rating,
@@ -118,9 +119,9 @@ internal object GotakuSource {
                 animeId = animeId,
                 number = number,
                 title = item.optText("name"),
-                hasSub = if (item.has("sub") && !item.isNull("sub")) item.optBoolean("sub") else true,
-                hasDub = item.optBoolean("dub", false),
-                filler = item.optBoolean("is_filler"),
+                hasSub = if (item.has("sub") && !item.isNull("sub")) item.optSourceFlag("sub") else true,
+                hasDub = item.optSourceFlag("dub"),
+                filler = item.optSourceFlag("is_filler"),
                 imageUrl = item.optText("thumbnail_url")
             )
         }
@@ -137,7 +138,7 @@ internal object GotakuSource {
                 language = rawLanguage.toSubtitleLanguageTag(),
                 label = item.optText("label") ?: item.optText("name") ?: rawLanguage.ifBlank { "Subtitle" },
                 url = url,
-                defaultSelected = item.optBoolean("default")
+                defaultSelected = item.optSourceFlag("default")
             )
         }
     }

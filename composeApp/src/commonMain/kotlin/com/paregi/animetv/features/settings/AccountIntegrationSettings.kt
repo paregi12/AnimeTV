@@ -34,7 +34,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -46,13 +48,16 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -99,6 +104,7 @@ internal fun AccountIntegrationRows(
     onLogoutRequest: (AccountProvider) -> Unit,
     firstRowModifier: Modifier = Modifier,
     rowFocusChanged: (Boolean) -> Unit = {},
+    rowModifier: (@Composable (Boolean) -> Modifier)? = null,
     showTitle: Boolean = true,
     modifier: Modifier = Modifier
 ) {
@@ -116,7 +122,7 @@ internal fun AccountIntegrationRows(
                 if (malConnected) onLogoutRequest(AccountProvider.MAL)
                 else onConnect(AccountProvider.MAL)
             },
-            modifier = firstRowModifier.then(focusTracker)
+            modifier = rowModifier?.invoke(true) ?: firstRowModifier.then(focusTracker)
         ),
         SettingsCardItem.Value(
             item = SettingValue(
@@ -128,15 +134,15 @@ internal fun AccountIntegrationRows(
                 if (aniListConnected) onLogoutRequest(AccountProvider.ANILIST)
                 else onConnect(AccountProvider.ANILIST)
             },
-            modifier = focusTracker
+            modifier = rowModifier?.invoke(false) ?: focusTracker
         ),
         SettingsCardItem.Value(
             item = progressSetting,
-            modifier = focusTracker
+            modifier = rowModifier?.invoke(false) ?: focusTracker
         ),
         SettingsCardItem.Value(
             item = trackingSetting,
-            modifier = focusTracker
+            modifier = rowModifier?.invoke(false) ?: focusTracker
         )
     )
     if (showTitle) {
@@ -393,6 +399,8 @@ private fun MalPasswordLoginDialog(
                         isPassword = false,
                         imeAction = ImeAction.Next,
                         focusRequester = usernameRequester,
+                        nextFocusRequester = passwordRequester,
+                        prevFocusRequester = null,
                         onImeAction = { runCatching { passwordRequester.requestFocus() } },
                         accentColor = colors.accent1
                     )
@@ -404,6 +412,8 @@ private fun MalPasswordLoginDialog(
                         isPassword = true,
                         imeAction = ImeAction.Done,
                         focusRequester = passwordRequester,
+                        nextFocusRequester = loginRequester,
+                        prevFocusRequester = usernameRequester,
                         onImeAction = {
                             if (!submitting) onSubmit(username, password)
                         },
@@ -446,29 +456,83 @@ private fun MalInputField(
     isPassword: Boolean,
     imeAction: ImeAction,
     focusRequester: FocusRequester,
+    nextFocusRequester: FocusRequester?,
+    prevFocusRequester: FocusRequester?,
     onImeAction: () -> Unit,
     accentColor: Color
 ) {
     val tokens = LocalAnimeTvTokens.current
+    val isTouch = tokens.isTouch
     val playClickSound = LocalNavigationSound.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    var focused by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+    var editing by remember { mutableStateOf(false) }
+    var pendingReturnFocus by remember { mutableStateOf(false) }
+    var boxFocused by remember { mutableStateOf(false) }
+    var inputFocused by remember { mutableStateOf(false) }
+    val ownRequester = remember { FocusRequester() }
+    val boxRequester = if (isTouch) ownRequester else focusRequester
+    val inputRequester = if (isTouch) focusRequester else ownRequester
+
+    var textFieldValue by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+    val activeFieldValue = if (textFieldValue.text == value) {
+        textFieldValue
+    } else {
+        TextFieldValue(value, TextRange(value.length))
+    }
+
+    LaunchedEffect(editing) {
+        if (editing) {
+            yield()
+            runCatching { inputRequester.requestFocus() }
+            keyboardController?.show()
+        }
+    }
+
+    LaunchedEffect(pendingReturnFocus) {
+        if (pendingReturnFocus) {
+            yield()
+            runCatching { boxRequester.requestFocus() }
+            pendingReturnFocus = false
+        }
+    }
+
+    fun moveFocusTo(target: FocusRequester?, fallback: FocusDirection): Boolean {
+        if (target != null && runCatching { target.requestFocus() }.getOrDefault(false)) {
+            return true
+        }
+        return focusManager.moveFocus(fallback)
+    }
+
+    fun finishAndSubmit() {
+        if (!isTouch) {
+            keyboardController?.hide()
+            editing = false
+        }
+        onImeAction()
+    }
+
+    val fieldActive = boxFocused || inputFocused
     val shape = RoundedCornerShape((tokens.u * 1.2f).coerceIn(10.dp, 16.dp))
-    val borderWidth = if (focused) 1.5.dp else 1.dp
-    val borderColor = if (focused) accentColor else ModalBorderColor
+    val borderWidth = if (fieldActive) 1.5.dp else 1.dp
+    val borderColor = if (fieldActive) accentColor else ModalBorderColor
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
             .background(Color(0xFF101012))
-            .border(borderWidth, borderColor, shape)
-            .padding(horizontal = tokens.u * 1.0f, vertical = tokens.u * 0.85f),
+            .border(borderWidth, borderColor, shape),
         contentAlignment = Alignment.Center
     ) {
         BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
+            value = activeFieldValue,
+            onValueChange = { next ->
+                textFieldValue = next
+                if (next.text != value) {
+                    onValueChange(next.text)
+                }
+            },
             singleLine = true,
             textStyle = TextStyle(
                 color = Color.White,
@@ -483,8 +547,8 @@ private fun MalInputField(
                 imeAction = imeAction
             ),
             keyboardActions = KeyboardActions(
-                onNext = { onImeAction() },
-                onDone = { onImeAction() }
+                onNext = { finishAndSubmit() },
+                onDone = { finishAndSubmit() }
             ),
             decorationBox = { inner ->
                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -502,14 +566,25 @@ private fun MalInputField(
             },
             modifier = Modifier
                 .fillMaxWidth()
-                .focusRequester(focusRequester)
-                .onFocusChanged { focused = it.hasFocus }
+                .padding(horizontal = tokens.u * 1.0f, vertical = tokens.u * 0.85f)
+                .focusRequester(inputRequester)
+                .focusProperties { canFocus = isTouch || editing || pendingReturnFocus }
+                .onFocusChanged { state ->
+                    val wasFocused = inputFocused
+                    inputFocused = state.hasFocus
+                    if (isTouch && state.hasFocus) {
+                        keyboardController?.show()
+                    } else if (wasFocused && !state.hasFocus) {
+                        editing = false
+                        if (!isTouch) keyboardController?.hide()
+                    }
+                }
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when (event.key) {
                         Key.Enter, Key.NumPadEnter -> {
                             playClickSound()
-                            onImeAction()
+                            finishAndSubmit()
                             true
                         }
                         Key.DirectionCenter -> {
@@ -517,9 +592,69 @@ private fun MalInputField(
                             keyboardController?.show()
                             true
                         }
+                        Key.DirectionDown -> {
+                            keyboardController?.hide()
+                            editing = false
+                            moveFocusTo(nextFocusRequester, FocusDirection.Down)
+                            true
+                        }
+                        Key.DirectionUp -> {
+                            keyboardController?.hide()
+                            editing = false
+                            if (prevFocusRequester != null) {
+                                moveFocusTo(prevFocusRequester, FocusDirection.Up)
+                            } else if (!isTouch) {
+                                pendingReturnFocus = true
+                            }
+                            true
+                        }
                         else -> false
                     }
                 }
+        )
+
+        // Gate TV IME behind OK/tap while avoiding 1-frame focus escape before inputRequester focuses.
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .focusRequester(boxRequester)
+                .focusProperties { canFocus = !isTouch && (!editing || !inputFocused) }
+                .onFocusChanged { boxFocused = it.isFocused }
+                .navigationFocusable(enabled = !isTouch && (!editing || !inputFocused))
+                .then(
+                    if (!isTouch && !editing) {
+                        Modifier
+                            .onPreviewKeyEvent { event ->
+                                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                when (event.key) {
+                                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                                        playClickSound()
+                                        editing = true
+                                        true
+                                    }
+                                    Key.DirectionDown -> {
+                                        moveFocusTo(nextFocusRequester, FocusDirection.Down)
+                                        true
+                                    }
+                                    Key.DirectionUp -> {
+                                        if (prevFocusRequester != null) {
+                                            moveFocusTo(prevFocusRequester, FocusDirection.Up)
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
+                                    else -> false
+                                }
+                            }
+                            .pointerInput(Unit) {
+                                detectTapGestures {
+                                    playClickSound()
+                                    editing = true
+                                }
+                            }
+                    } else Modifier
+                )
         )
     }
 }
@@ -554,9 +689,8 @@ private fun MalDialogButton(
             )
             .hoverable(interactionSource = interactionSource, enabled = enabled)
             .onFocusChanged { focused = it.hasFocus }
-            .navigationClickable(enabled = enabled, onClick = onClick)
             .focusRequester(focusRequester)
-            .navigationFocusable(enabled = enabled)
+            .navigationClickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = tokens.u * 1.0f, vertical = tokens.u * 0.75f),
         contentAlignment = Alignment.Center
     ) {

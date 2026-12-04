@@ -69,9 +69,9 @@ actual fun platformAiringInfo(epochSeconds: Long): PlatformAiringInfo {
 
     val todayCal = state.calA
     todayCal.timeInMillis = nowMillis
-    val nowEra = todayCal.get(Calendar.ERA)
-    val nowYear = todayCal.get(Calendar.YEAR)
-    val nowDayOfYear = todayCal.get(Calendar.DAY_OF_YEAR)
+    val todayEra = todayCal.get(Calendar.ERA)
+    val todayYear = todayCal.get(Calendar.YEAR)
+    val todayDoy = todayCal.get(Calendar.DAY_OF_YEAR)
     todayCal.set(Calendar.HOUR_OF_DAY, 0)
     todayCal.set(Calendar.MINUTE, 0)
     todayCal.set(Calendar.SECOND, 0)
@@ -80,15 +80,36 @@ actual fun platformAiringInfo(epochSeconds: Long): PlatformAiringInfo {
     val eventCal = state.calB
     eventCal.timeInMillis = eventMillis
     val weekdayIndex = eventCal.get(Calendar.DAY_OF_WEEK) - Calendar.SUNDAY
-    val sameDay = eventCal.get(Calendar.ERA) == nowEra &&
-        eventCal.get(Calendar.YEAR) == nowYear &&
-        eventCal.get(Calendar.DAY_OF_YEAR) == nowDayOfYear
+    val eventEra = eventCal.get(Calendar.ERA)
+    val eventYear = eventCal.get(Calendar.YEAR)
+    val eventDoy = eventCal.get(Calendar.DAY_OF_YEAR)
+    val sameDay = eventEra == todayEra && eventYear == todayYear && eventDoy == todayDoy
     eventCal.set(Calendar.HOUR_OF_DAY, 0)
     eventCal.set(Calendar.MINUTE, 0)
     eventCal.set(Calendar.SECOND, 0)
     eventCal.set(Calendar.MILLISECOND, 0)
 
-    val dayOffset = ((eventCal.timeInMillis - todayCal.timeInMillis) / (24 * 60 * 60 * 1000L)).toInt()
+    val dayOffset = when {
+        sameDay -> 0
+        eventEra == todayEra && eventYear == todayYear -> eventDoy - todayDoy
+        eventEra == todayEra && kotlin.math.abs(eventYear - todayYear) <= 100 -> {
+            var days = eventDoy - todayDoy
+            val probe = state.calA
+            if (eventYear > todayYear) {
+                for (year in todayYear until eventYear) {
+                    probe.set(year, Calendar.JANUARY, 1)
+                    days += probe.getActualMaximum(Calendar.DAY_OF_YEAR)
+                }
+            } else {
+                for (year in eventYear until todayYear) {
+                    probe.set(year, Calendar.JANUARY, 1)
+                    days -= probe.getActualMaximum(Calendar.DAY_OF_YEAR)
+                }
+            }
+            days
+        }
+        else -> ((eventCal.timeInMillis - todayCal.timeInMillis) / (24 * 60 * 60 * 1000L)).toInt()
+    }
     state.date.time = eventMillis
 
     return PlatformAiringInfo(
@@ -105,3 +126,5 @@ actual fun platformCurrentWeekdayIndex(): Int {
     state.calA.timeInMillis = System.currentTimeMillis()
     return state.calA.get(Calendar.DAY_OF_WEEK) - Calendar.SUNDAY
 }
+
+actual fun platformCurrentTimeMillis(): Long = System.currentTimeMillis()

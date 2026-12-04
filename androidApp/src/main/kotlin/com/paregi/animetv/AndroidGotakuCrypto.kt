@@ -2,6 +2,7 @@ package com.paregi.animetv
 
 import android.util.Base64
 import android.util.LruCache
+import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
@@ -78,28 +79,33 @@ internal object AndroidGotakuCrypto {
             val v = firstByte.toInt() and 0xFF
             return v == versionInt || (isDefaultSeed && (v == 8 || v == 10))
         }
-        val blob = if (matchesVersion(body[0])) {
-            body
-        } else {
-            decodeUrlSafe(String(body, StandardCharsets.UTF_8)) ?: return null
+        fun decryptBlob(blob: ByteArray): String? {
+            if (blob.size <= 29 || !matchesVersion(blob[0])) return null
+            val blobVersion = blob[0].toInt() and 0xFF
+            val seed = when {
+                isDefaultSeed && blobVersion == 8 -> apiSeedV8
+                isDefaultSeed && blobVersion == 10 -> apiSeedV10
+                else -> apiSeed
+            }
+            val iv = blob.copyOfRange(1, 13)
+            val key = cachedApiKey(blobVersion, seed, hkdfInfo) ?: return null
+            val compressed = gcmSlice(Cipher.DECRYPT_MODE, key, iv, blob, 13, blob.size - 13) ?: return null
+            return inflate(compressed)
         }
-        if (blob.size <= 29 || !matchesVersion(blob[0])) return null
-        val blobVersion = blob[0].toInt() and 0xFF
-        val seed = when {
-            isDefaultSeed && blobVersion == 8 -> apiSeedV8
-            isDefaultSeed && blobVersion == 10 -> apiSeedV10
-            else -> apiSeed
+        if (matchesVersion(body[0])) {
+            decryptBlob(body)?.let { return it }
         }
-        val iv = blob.copyOfRange(1, 13)
-        val key = cachedApiKey(blobVersion, seed, hkdfInfo) ?: return null
-        val compressed = gcmSlice(Cipher.DECRYPT_MODE, key, iv, blob, 13, blob.size - 13) ?: return null
-        return inflate(compressed)
+        val decoded = decodeUrlSafe(String(body, StandardCharsets.UTF_8)) ?: return null
+        return decryptBlob(decoded)
     }
 
     fun newNonce(): ByteArray = ByteArray(16).also { requireNotNull(secureRandom.get()).nextBytes(it) }
 
     fun encryptManifest(stamp: String, nonce: ByteArray): String? {
-        val payload = """{"nonce":"${encodeUrlSafe(nonce)}","stamp":"$stamp"}"""
+        val payload = JSONObject()
+            .put("nonce", encodeUrlSafe(nonce))
+            .put("stamp", stamp)
+            .toString()
         val iv = ByteArray(12).also { requireNotNull(secureRandom.get()).nextBytes(it) }
         val encrypted = gcm(Cipher.ENCRYPT_MODE, manifestSeed, iv, payload.toByteArray(StandardCharsets.UTF_8)) ?: return null
         return encodeUrlSafe(iv + encrypted)

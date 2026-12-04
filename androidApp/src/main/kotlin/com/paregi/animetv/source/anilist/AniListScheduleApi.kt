@@ -7,6 +7,7 @@ import com.paregi.animetv.source.shared.*
 import android.net.Uri
 import com.paregi.animetv.domain.AiringEntry
 import com.paregi.animetv.domain.Anime
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -45,15 +46,19 @@ internal class AniListScheduleApi(private val client: AniListGraphQlClient) {
                 }
             """.trimIndent()
             val body = JSONObject().put("query", query).toString()
-            val response = runCatching {
-                client.request(
+            val pageObj = try {
+                val response = client.request(
                     "https://graphql.anilist.co",
                     body = body,
                     contentType = "application/json",
                     referer = "https://anilist.co/graphiql"
                 )
-            }.getOrNull() ?: break
-            val pageObj = JSONObject(response).optJSONObject("data")?.optJSONObject("Page") ?: break
+                JSONObject(response).optJSONObject("data")?.optJSONObject("Page")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            } ?: break
             hasNext = pageObj.optJSONObject("pageInfo")?.optBoolean("hasNextPage") ?: false
             val data = pageObj.optJSONArray("airingSchedules") ?: JSONArray()
             (0 until data.length()).forEach { index ->

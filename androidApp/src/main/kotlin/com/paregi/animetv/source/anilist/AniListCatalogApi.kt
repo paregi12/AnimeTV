@@ -107,51 +107,51 @@ internal class AniListCatalogApi(private val client: AniListGraphQlClient) {
         val featured = if (includeFeatured) {
             data?.optJSONObject("featured")?.optJSONArray("media")
                 ?.let { parseTrendingMedia(it, highResolutionImages, source) }
-                ?: runCatching { fetchTrending(highResolutionImages, source) }.getOrNull()
+                ?: safeShelfFetch { fetchTrending(highResolutionImages, source) }
         } else null
         val recent = data?.optJSONObject("alrecent")?.optJSONArray("airingSchedules")
             ?.let { parseRecentSchedules(it, highResolutionImages, source) }
-            ?: runCatching { fetchRecentReleases(highResolutionImages, source) }.getOrNull()
+            ?: safeShelfFetch { fetchRecentReleases(highResolutionImages, source) }
         val top = data?.optJSONObject("altop")?.optJSONArray("media")
             ?.toHomeAnimeList(highResolutionImages, source)
-            ?: runCatching {
+            ?: safeShelfFetch {
                 fetchHomeMediaSection(
                     sort = "SCORE_DESC",
                     extraArgs = "status_not_in: [HIATUS, CANCELLED, NOT_YET_RELEASED]",
                     highResolutionImages = highResolutionImages,
                     source = source
                 )
-            }.getOrNull()
+            }
         val popular = data?.optJSONObject("alpopular")?.optJSONArray("media")
             ?.toHomeAnimeList(highResolutionImages, source)
-            ?: runCatching {
+            ?: safeShelfFetch {
                 fetchHomeMediaSection(
                     sort = "POPULARITY_DESC",
                     extraArgs = "status_not_in: [HIATUS, CANCELLED, NOT_YET_RELEASED]",
                     highResolutionImages = highResolutionImages,
                     source = source
                 )
-            }.getOrNull()
+            }
         val yearList = data?.optJSONObject("alyear")?.optJSONArray("media")
             ?.toHomeAnimeList(highResolutionImages, source)
-            ?: runCatching {
+            ?: safeShelfFetch {
                 fetchHomeMediaSection(
                     sort = "SCORE_DESC",
                     extraArgs = "seasonYear: $year, status_not_in: [HIATUS, CANCELLED, NOT_YET_RELEASED]",
                     highResolutionImages = highResolutionImages,
                     source = source
                 )
-            }.getOrNull()
+            }
         val upcoming = data?.optJSONObject("alupcoming")?.optJSONArray("media")
             ?.toHomeAnimeList(highResolutionImages, source)
-            ?: runCatching {
+            ?: safeShelfFetch {
                 fetchHomeMediaSection(
                     sort = "START_DATE",
                     extraArgs = "status: NOT_YET_RELEASED, startDate_greater: $startDate",
                     highResolutionImages = highResolutionImages,
                     source = source
                 )
-            }.getOrNull()
+            }
 
         return AniListHomeShelves(
             featured = featured,
@@ -328,7 +328,7 @@ internal class AniListCatalogApi(private val client: AniListGraphQlClient) {
         val results = media.toHomeAnimeList(highResolutionImages = false, source = source, includeDescription = true)
         return SearchPage(
             results = results,
-            page = page,
+            page = safePage,
             hasNextPage = pageData.optJSONObject("pageInfo")?.optBoolean("hasNextPage")
                 ?: (results.size >= 12)
         )
@@ -462,18 +462,33 @@ internal class AniListCatalogApi(private val client: AniListGraphQlClient) {
         )
     }
 
+    private suspend fun <T> safeShelfFetch(block: suspend () -> T): T? = try {
+        block()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+
     private suspend fun postGraphQl(query: String, variables: JSONObject? = null): JSONObject {
         val payload = JSONObject().put("query", query)
         if (variables != null) payload.put("variables", variables)
         val body = payload.toString()
         for (attempt in 0..2) {
             try {
-                return client.requestJson(
+                val json = client.requestJson(
                     ANILIST_ENDPOINT,
                     body = body,
                     referer = ANILIST_REFERER,
                     origin = ANILIST_ORIGIN
                 )
+                if (json.optJSONObject("data") == null && json.has("errors")) {
+                    val firstError = json.optJSONArray("errors")?.optJSONObject(0)
+                    val errStatus = firstError?.optInt("status", 0) ?: 0
+                    val errMessage = firstError?.optString("message").orEmpty().ifBlank { "AniList GraphQL error" }
+                    error(if (errStatus > 0) "HTTP $errStatus: $errMessage" else errMessage)
+                }
+                return json
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {

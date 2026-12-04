@@ -30,45 +30,54 @@ class AndroidLibraryRepository(context: Context, private val namespace: ProfileN
         var cachedJson: String? = null
     )
 
-    override suspend fun loadWatchlist(sourceIndex: Int?): List<Anime> = withContext(Dispatchers.IO) {
-        val all = lock.withLock { loadWatchlistInternal() }
-        if (sourceIndex == null) all else all.filter { it.sourceIndex == sourceIndex }
+    override suspend fun loadWatchlist(sourceIndex: Int?): List<Anime> {
+        val prefix = namespace.prefix
+        return withContext(Dispatchers.IO) {
+            val all = lock.withLock { loadWatchlistInternal(prefix) }
+            if (sourceIndex == null) all else all.filter { it.sourceIndex == sourceIndex }
+        }
     }
 
     override suspend fun addToWatchlist(anime: Anime) {
+        val prefix = namespace.prefix
         withContext(Dispatchers.IO) {
             lock.withLock {
-                val entries = loadWatchlistInternal().associateBy { it.id to it.sourceIndex }.toMutableMap()
+                val entries = loadWatchlistInternal(prefix).associateBy { it.id to it.sourceIndex }.toMutableMap()
                 entries[anime.id to anime.sourceIndex] = anime
-                saveWatchlistInternal(entries.values)
+                saveWatchlistInternal(prefix, entries.values)
             }
         }
     }
 
     override suspend fun removeFromWatchlist(animeId: String, sourceIndex: Int) {
+        val prefix = namespace.prefix
         withContext(Dispatchers.IO) {
             lock.withLock {
-                val remaining = loadWatchlistInternal().filterNot {
+                val remaining = loadWatchlistInternal(prefix).filterNot {
                     it.id == animeId && it.sourceIndex == sourceIndex
                 }
-                saveWatchlistInternal(remaining)
+                saveWatchlistInternal(prefix, remaining)
             }
         }
     }
 
-    override suspend fun loadHistory(sourceIndex: Int?): List<WatchProgress> = withContext(Dispatchers.IO) {
-        val records = lock.withLock { loadHistoryRecords() }
-        val filtered = if (sourceIndex == null) records else records.filter { it.sourceIndex == sourceIndex }
-        filtered.map { it.progress }
+    override suspend fun loadHistory(sourceIndex: Int?): List<WatchProgress> {
+        val prefix = namespace.prefix
+        return withContext(Dispatchers.IO) {
+            val records = lock.withLock { loadHistoryRecords(prefix) }
+            val filtered = if (sourceIndex == null) records else records.filter { it.sourceIndex == sourceIndex }
+            filtered.map { it.progress }
+        }
     }
 
     override suspend fun saveProgress(progress: WatchProgress) {
+        val prefix = namespace.prefix
         withContext(Dispatchers.IO) {
             lock.withLock {
                 val now = System.currentTimeMillis()
                 val targetSource = progress.anime?.sourceIndex ?: SourceCatalog.GOTAKU_INDEX
                 val preserveTimestamp = progress.updatedAtEpochMs > 0L
-                val existing = loadHistoryRecords()
+                val existing = loadHistoryRecords(prefix)
                 val previous = existing.firstOrNull {
                     it.progress.animeId == progress.animeId &&
                         it.progress.episodeId == progress.episodeId &&
@@ -90,42 +99,43 @@ class AndroidLibraryRepository(context: Context, private val namespace: ProfileN
                 } else {
                     listOf(StoredHistoryRecord(updated, targetSource)) + remaining
                 }
-                saveHistoryRecords(records.take(500))
+                saveHistoryRecords(prefix, records.take(500))
             }
         }
     }
 
     override suspend fun removeAnimeHistory(animeId: String, sourceIndex: Int) {
+        val prefix = namespace.prefix
         withContext(Dispatchers.IO) {
             lock.withLock {
-                val remaining = loadHistoryRecords().filterNot {
+                val remaining = loadHistoryRecords(prefix).filterNot {
                     it.progress.animeId == animeId && it.sourceIndex == sourceIndex
                 }
-                saveHistoryRecords(remaining)
+                saveHistoryRecords(prefix, remaining)
             }
         }
     }
 
     override suspend fun clearHistory(sourceIndex: Int?) {
+        val prefix = namespace.prefix
         withContext(Dispatchers.IO) {
             lock.withLock {
                 if (sourceIndex == null) {
-                    val key = namespace.key(KEY_HISTORY)
+                    val key = namespace.key(prefix, KEY_HISTORY)
                     preferences.edit().putString(key, "[]").apply()
-                    cachedHistoryPrefix = namespace.prefix
+                    cachedHistoryPrefix = prefix
                     cachedHistory = emptyList()
                     cachedHistoryHadKey = true
                 } else {
-                    val remaining = loadHistoryRecords().filterNot { it.sourceIndex == sourceIndex }
-                    saveHistoryRecords(remaining)
+                    val remaining = loadHistoryRecords(prefix).filterNot { it.sourceIndex == sourceIndex }
+                    saveHistoryRecords(prefix, remaining)
                 }
             }
         }
     }
 
-    private fun loadWatchlistInternal(): List<Anime> {
-        val prefix = namespace.prefix
-        val key = namespace.key(KEY_WATCHLIST)
+    private fun loadWatchlistInternal(prefix: String): List<Anime> {
+        val key = namespace.key(prefix, KEY_WATCHLIST)
         val cached = cachedWatchlist
         if (cachedWatchlistPrefix == prefix && cached != null &&
             (!cachedWatchlistHadKey || preferences.contains(key))
@@ -143,20 +153,19 @@ class AndroidLibraryRepository(context: Context, private val namespace: ProfileN
         return loaded
     }
 
-    private fun saveWatchlistInternal(items: Collection<Anime>) {
+    private fun saveWatchlistInternal(prefix: String, items: Collection<Anime>) {
         val list = items.toList()
-        val key = namespace.key(KEY_WATCHLIST)
+        val key = namespace.key(prefix, KEY_WATCHLIST)
         preferences.edit().putString(key, JSONArray().apply {
             list.forEach { put(it.toJson()) }
         }.toString()).apply()
-        cachedWatchlistPrefix = namespace.prefix
+        cachedWatchlistPrefix = prefix
         cachedWatchlist = list
         cachedWatchlistHadKey = true
     }
 
-    private fun loadHistoryRecords(): List<StoredHistoryRecord> {
-        val prefix = namespace.prefix
-        val key = namespace.key(KEY_HISTORY)
+    private fun loadHistoryRecords(prefix: String): List<StoredHistoryRecord> {
+        val key = namespace.key(prefix, KEY_HISTORY)
         val cached = cachedHistory
         if (cachedHistoryPrefix == prefix && cached != null &&
             (!cachedHistoryHadKey || preferences.contains(key))
@@ -192,7 +201,7 @@ class AndroidLibraryRepository(context: Context, private val namespace: ProfileN
         return loaded
     }
 
-    private fun saveHistoryRecords(records: List<StoredHistoryRecord>) {
+    private fun saveHistoryRecords(prefix: String, records: List<StoredHistoryRecord>) {
         val serialized = buildString(records.size * 256) {
             append('[')
             records.forEachIndexed { index, record ->
@@ -202,9 +211,9 @@ class AndroidLibraryRepository(context: Context, private val namespace: ProfileN
             }
             append(']')
         }
-        val key = namespace.key(KEY_HISTORY)
+        val key = namespace.key(prefix, KEY_HISTORY)
         preferences.edit().putString(key, serialized).apply()
-        cachedHistoryPrefix = namespace.prefix
+        cachedHistoryPrefix = prefix
         cachedHistory = records
         cachedHistoryHadKey = true
     }
@@ -234,6 +243,7 @@ class AndroidLibraryRepository(context: Context, private val namespace: ProfileN
         put("synopsis", synopsis)
         put("genres", JSONArray(genres))
         put("year", year)
+        put("startMonth", startMonth)
         put("score", score)
         put("status", status)
         put("duration", duration)
@@ -246,6 +256,7 @@ class AndroidLibraryRepository(context: Context, private val namespace: ProfileN
         put("malId", malId)
         put("aniListId", aniListId)
         put("sourceIndex", sourceIndex)
+        put("nextAiringEpisode", nextAiringEpisode)
     }
 
     private fun JSONObject.toAnime(defaultSourceIndex: Int = SourceCatalog.GOTAKU_INDEX) = Anime(
@@ -263,6 +274,7 @@ class AndroidLibraryRepository(context: Context, private val namespace: ProfileN
             (0 until values.length()).map { values.optString(it) }
         }.orEmpty(),
         year = optInt("year").takeIf { it > 0 },
+        startMonth = optInt("startMonth").takeIf { it > 0 },
         score = if (isNull("score")) null else optDouble("score").toFloat(),
         status = optString("status").takeIf { it.isNotBlank() },
         duration = optString("duration").takeIf { it.isNotBlank() },
@@ -274,7 +286,8 @@ class AndroidLibraryRepository(context: Context, private val namespace: ProfileN
         latestDubEpisode = optInt("latestDubEpisode"),
         malId = optString("malId").takeIf { it.isNotBlank() },
         aniListId = optString("aniListId").takeIf { it.isNotBlank() },
-        sourceIndex = optSourceIndex(defaultSourceIndex)
+        sourceIndex = optSourceIndex(defaultSourceIndex),
+        nextAiringEpisode = optInt("nextAiringEpisode").takeIf { it > 0 }
     )
 
     private fun JSONObject.optSourceIndex(fallback: Int): Int =

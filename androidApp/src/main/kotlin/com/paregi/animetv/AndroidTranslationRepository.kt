@@ -9,9 +9,12 @@ import com.paregi.animetv.domain.TranslationRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 
 /** Uses the same Google Translate service as the original app for summaries and soft subtitles. */
 class AndroidTranslationRepository(
@@ -21,13 +24,22 @@ class AndroidTranslationRepository(
     private val appContext = context.applicationContext
     private val translatedSubtitleDirectory =
         appContext.cacheDir.resolve("translated-subtitles")
+    private val subtitleKeyLocks = ConcurrentHashMap<String, Mutex>()
+    private val pruneLock = Any()
 
     override suspend fun translateText(text: String, targetLanguage: String): String =
         withContext(Dispatchers.IO) {
             if (text.isBlank() || targetLanguage.isBlank()) return@withContext text
             val translations = mutableListOf<String>()
             for (chunk in splitAtWordBoundaries(text, 450)) {
-                translations += translateChunk(chunk, targetLanguage)
+                val leadingWs = chunk.takeWhile { it.isWhitespace() }
+                val trailingWs = chunk.takeLastWhile { it.isWhitespace() }
+                val core = chunk.trim()
+                if (core.isEmpty()) {
+                    translations += chunk
+                } else {
+                    translations += leadingWs + translateChunk(core, targetLanguage) + trailingWs
+                }
             }
             translations.joinToString("")
         }
@@ -45,24 +57,38 @@ class AndroidTranslationRepository(
         val cacheKey = sha256("${track.url}\n$targetLanguage")
         val outputExtension = if (extension == "srt") "vtt" else extension
         val subtitleFile = translatedSubtitleDirectory.resolve("$cacheKey.$outputExtension")
-        if (subtitleFile.isFile && subtitleFile.length() > 0L) {
-            subtitleFile.setLastModified(System.currentTimeMillis())
-        } else {
-            val requestHeaders = headers + mapOf(
-                "Accept" to "text/vtt, application/x-subrip, text/plain, */*",
-                "User-Agent" to "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36"
-            )
-            val document = networkStack.execute(track.url, headers = requestHeaders).use { response ->
-                check(response.responseCode in 200..299) { "Subtitle request failed (${response.responseCode})" }
-                response.inputStream?.use {
-                    it.readBoundedBytes(MAX_SUBTITLE_BYTES).toString(Charsets.UTF_8)
-                } ?: error("Subtitle response was empty")
+        val keyMutex = subtitleKeyLocks.getOrPut(cacheKey) { Mutex() }
+        val ready = keyMutex.withLock {
+            if (subtitleFile.isFile && subtitleFile.length() > 0L) {
+                subtitleFile.setLastModified(System.currentTimeMillis())
+                true
+            } else {
+                val requestHeaders = headers + mapOf(
+                    "Accept" to "text/vtt, application/x-subrip, text/plain, */*",
+                    "User-Agent" to "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36"
+                )
+                val document = networkStack.execute(track.url, headers = requestHeaders).use { response ->
+                    check(response.responseCode in 200..299) { "Subtitle request failed (${response.responseCode})" }
+                    response.inputStream?.use {
+                        it.readBoundedBytes(MAX_SUBTITLE_BYTES).toString(Charsets.UTF_8)
+                    } ?: error("Subtitle response was empty")
+                }
+                val translatedDocument = translateSubtitleDocument(document, extension, targetLanguage)
+                    ?: return@withLock false
+                val tempFile = translatedSubtitleDirectory.resolve("$cacheKey.$outputExtension.tmp")
+                try {
+                    tempFile.writeText(translatedDocument, Charsets.UTF_8)
+                    if (!tempFile.renameTo(subtitleFile)) {
+                        tempFile.copyTo(subtitleFile, overwrite = true)
+                    }
+                } finally {
+                    runCatching { tempFile.delete() }
+                }
+                pruneSubtitleCache()
+                true
             }
-            val translatedDocument = translateSubtitleDocument(document, extension, targetLanguage)
-                ?: return@withContext null
-            subtitleFile.writeText(translatedDocument, Charsets.UTF_8)
-            pruneSubtitleCache()
         }
+        if (!ready) return@withContext null
         val languageLabel = SubtitleLanguageCatalog.all.firstOrNull { it.code == targetLanguage }?.label
             ?: targetLanguage
         track.copy(
@@ -224,7 +250,7 @@ class AndroidTranslationRepository(
     private suspend fun translateChunk(text: String, targetLanguage: String): String {
         val url = Uri.parse("https://translate.google.com/m").buildUpon()
             .appendQueryParameter("tl", targetLanguage)
-            .appendQueryParameter("sl", "en")
+            .appendQueryParameter("sl", "auto")
             .appendQueryParameter("q", text)
             .build()
             .toString()
@@ -286,34 +312,38 @@ class AndroidTranslationRepository(
     }
 
     private fun pruneSubtitleCache() {
-        runCatching {
-            val cacheSizeMb = appContext
-                .getSharedPreferences("SERVER", Context.MODE_PRIVATE)
-                .getInt("cache-size", 100)
-                .coerceIn(5, 150)
-            val maxBytes = (cacheSizeMb * 5L / 100L).coerceAtLeast(1L) * 1024L * 1024L
-            val maxFiles = (cacheSizeMb * 30 / 100).coerceIn(5, 45)
-            val now = System.currentTimeMillis()
-            val files = translatedSubtitleDirectory.listFiles()?.filter(File::isFile).orEmpty()
-            val kept = ArrayList<File>(files.size)
-            var totalBytes = 0L
-            for (file in files) {
-                if (now - file.lastModified() > MAX_SUBTITLE_CACHE_AGE_MS) {
-                    file.delete()
-                } else {
-                    kept += file
-                    totalBytes += file.length()
+        synchronized(pruneLock) {
+            runCatching {
+                val cacheSizeMb = appContext
+                    .getSharedPreferences("SERVER", Context.MODE_PRIVATE)
+                    .getInt("cache-size", 100)
+                    .coerceIn(5, 150)
+                val maxBytes = (cacheSizeMb * 5L / 100L).coerceAtLeast(1L) * 1024L * 1024L
+                val maxFiles = (cacheSizeMb * 30 / 100).coerceIn(5, 45)
+                val now = System.currentTimeMillis()
+                val files = translatedSubtitleDirectory.listFiles()
+                    ?.filter { it.isFile && !it.name.endsWith(".tmp") }
+                    .orEmpty()
+                val kept = ArrayList<File>(files.size)
+                var totalBytes = 0L
+                for (file in files) {
+                    if (now - file.lastModified() > MAX_SUBTITLE_CACHE_AGE_MS) {
+                        file.delete()
+                    } else {
+                        kept += file
+                        totalBytes += file.length()
+                    }
                 }
-            }
-            if (kept.size <= maxFiles && totalBytes <= maxBytes) return
-            kept.sortBy(File::lastModified)
-            var remainingCount = kept.size
-            for (file in kept) {
-                if (remainingCount <= maxFiles && totalBytes <= maxBytes) break
-                val size = file.length()
-                if (file.delete()) {
-                    remainingCount--
-                    totalBytes -= size
+                if (kept.size <= maxFiles && totalBytes <= maxBytes) return
+                kept.sortBy(File::lastModified)
+                var remainingCount = kept.size
+                for (file in kept) {
+                    if (remainingCount <= maxFiles && totalBytes <= maxBytes) break
+                    val size = file.length()
+                    if (file.delete()) {
+                        remainingCount--
+                        totalBytes -= size
+                    }
                 }
             }
         }

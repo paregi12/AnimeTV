@@ -20,5 +20,6 @@ internal typealias SourceRequestBytes = suspend (
     url: String,
     body: String?,
     contentType: String?,
-    headers: Map<String, String>
+    headers: Map<String, String>,
+    source: CatalogSource
 ) -> ByteArray

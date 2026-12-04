@@ -22,7 +22,25 @@ private val SYNOPSIS_SPACES_REGEX = Regex("[ \\t]+")
 private val SYNOPSIS_NEWLINES_REGEX = Regex("\\n{2,}")
 private val SYNOPSIS_PARAGRAPH_NEWLINES_REGEX = Regex("\\n{3,}")
 private val DIGITS_REGEX = Regex("\\d+")
+private val DURATION_HOUR_REGEX = Regex("""(\d+)\s*(?:hr|hrs|hour|hours|h)\b""", RegexOption.IGNORE_CASE)
+private val DURATION_MIN_REGEX = Regex("""(\d+)\s*(?:min|mins|minute|minutes|m)\b""", RegexOption.IGNORE_CASE)
+private val DURATION_SEC_REGEX = Regex("""(\d+)\s*(?:sec|secs|second|seconds|s)\b""", RegexOption.IGNORE_CASE)
 private val UPCOMING_MONTH_NAMES = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+internal fun formatAnimeDuration(raw: String?): String? {
+    val trimmed = raw?.trim()?.takeIf { it.isNotBlank() } ?: return null
+    val hours = DURATION_HOUR_REGEX.find(trimmed)?.groupValues?.getOrNull(1)?.toIntOrNull()
+    val mins = DURATION_MIN_REGEX.find(trimmed)?.groupValues?.getOrNull(1)?.toIntOrNull()
+    return when {
+        hours != null -> {
+            val extraMins = mins ?: 0
+            "${hours * 60 + extraMins} min"
+        }
+        mins != null -> "$mins min"
+        DURATION_SEC_REGEX.containsMatchIn(trimmed) -> trimmed.lowercase()
+        else -> DIGITS_REGEX.find(trimmed)?.value?.let { "$it min" } ?: trimmed.lowercase()
+    }
+}
 
 internal fun imageCdnUrl(url: String?, enabled: Boolean): String? {
     if (url.isNullOrBlank() || !enabled || url.contains("wsrv.nl", ignoreCase = true)) return url
@@ -173,9 +191,7 @@ internal fun resolveCardBadges(
             } else {
                 val allowBottom = showBottomBadges
                 val durationFormatted = if (allowBottom) {
-                    anime.duration?.let { dur ->
-                        DIGITS_REGEX.find(dur)?.value?.let { "$it min" } ?: dur.lowercase()
-                    }
+                    formatAnimeDuration(anime.duration)?.lowercase()
                 } else null
                 val scoreVal = if (allowBottom) {
                     anime.score?.takeIf { it > 0f }?.let { if (it > 10f) it / 10f else it }

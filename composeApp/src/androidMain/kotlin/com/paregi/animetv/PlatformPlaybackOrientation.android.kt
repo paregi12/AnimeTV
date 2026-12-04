@@ -16,30 +16,35 @@ import androidx.compose.ui.platform.LocalContext
 @Composable
 actual fun PlatformPlaybackOrientation(landscape: Boolean) {
     val activity = LocalContext.current.findActivity()
-    var forcedLandscape by remember(activity) { mutableStateOf(false) }
+    var previousOrientation by remember(activity) { mutableStateOf<Int?>(null) }
 
     LaunchedEffect(activity, landscape) {
         if (activity == null) return@LaunchedEffect
         if (landscape) {
+            if (previousOrientation == null) {
+                previousOrientation = activity.requestedOrientation
+            }
             if (activity.requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) {
                 activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             }
-            forcedLandscape = true
-        } else if (forcedLandscape) {
-            if (activity.requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_USER) {
-                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER
+        } else {
+            val saved = previousOrientation
+            if (saved != null) {
+                if (activity.requestedOrientation != saved) {
+                    activity.requestedOrientation = saved
+                }
+                previousOrientation = null
             }
-            forcedLandscape = false
         }
     }
 
     DisposableEffect(activity) {
         onDispose {
-            if (activity != null && forcedLandscape &&
-                activity.requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_USER
-            ) {
-                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER
+            val saved = previousOrientation
+            if (activity != null && saved != null && activity.requestedOrientation != saved) {
+                activity.requestedOrientation = saved
             }
+            previousOrientation = null
         }
     }
 }

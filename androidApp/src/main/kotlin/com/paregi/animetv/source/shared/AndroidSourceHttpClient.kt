@@ -20,14 +20,23 @@ internal class AndroidSourceHttpClient(
         url: String,
         body: String? = null,
         referer: String,
-        origin: String? = null
+        origin: String? = null,
+        source: CatalogSource? = null
     ): JSONObject {
         val headers = mutableMapOf(
             "Accept" to "application/json, text/plain, */*",
             "Referer" to referer
         )
         origin?.let { headers["Origin"] = it }
-        return JSONObject(requestBytes(url, body, "application/json", headers).toString(StandardCharsets.UTF_8))
+        return JSONObject(
+            requestBytes(
+                url = url,
+                body = body,
+                contentType = "application/json",
+                headers = headers,
+                source = source ?: sourceSnapshot()
+            ).toString(StandardCharsets.UTF_8)
+        )
     }
 
     suspend fun request(
@@ -39,45 +48,52 @@ internal class AndroidSourceHttpClient(
         referer: String = if (source.isReAnime) source.root + "/home" else source.root + "/",
         origin: String? = null
     ): String = requestBytes(
-        url,
-        body,
-        contentType,
-        buildMap {
+        url = url,
+        body = body,
+        contentType = contentType,
+        headers = buildMap {
             put("Accept", accept)
             put("Referer", referer)
             origin?.let { put("Origin", it) }
-        }
+        },
+        source = source
     ).toString(StandardCharsets.UTF_8)
 
     suspend fun requestBytes(
         url: String,
         body: String? = null,
         contentType: String? = null,
-        headers: Map<String, String> = emptyMap()
+        headers: Map<String, String> = emptyMap(),
+        source: CatalogSource = sourceSnapshot()
     ): ByteArray = withContext(Dispatchers.IO) {
+        fun Map<String, String>.hasHeader(name: String): Boolean =
+            keys.any { it.equals(name, ignoreCase = true) }
+
         val requestHeaders = buildMap {
             putAll(headers)
             put("User-Agent", USER_AGENT)
-            val currentSource = sourceSnapshot()
             val host = Uri.parse(url).host?.lowercase(Locale.ROOT)
-            val activeHost = currentSource.domain.lowercase(Locale.ROOT)
-            val isCurrentSource = host != null && (host == activeHost || host in KNOWN_SOURCE_HOSTS)
+            val activeHost = source.domain.lowercase(Locale.ROOT)
+            val sourceMirrors = SourceCatalog.find(source.index)?.mirrors.orEmpty()
+                .map { it.trim().lowercase(Locale.ROOT) }
+                .filter { it.isNotEmpty() }
+            val isCurrentSource = host != null && (host == activeHost || host in sourceMirrors)
             if (isCurrentSource) {
-                val providerRoot = "https://${currentSource.domain}"
+                val providerRoot = "https://${source.domain}"
                 put("X-Org-Prox", providerRoot)
-                put("X-Ref-Prox", providerRoot + if (currentSource.isReAnime) "/home" else "/")
-                if (!containsKey("Sec-Fetch-Dest")) put("Sec-Fetch-Dest", "empty")
-                if (!containsKey("Sec-Fetch-Mode")) put("Sec-Fetch-Mode", "cors")
-                if (!containsKey("Sec-Fetch-Site")) put("Sec-Fetch-Site", "same-origin")
+                put("X-Ref-Prox", providerRoot + if (source.isReAnime) "/home" else "/")
+                if (!hasHeader("Sec-Fetch-Dest")) put("Sec-Fetch-Dest", "empty")
+                if (!hasHeader("Sec-Fetch-Mode")) put("Sec-Fetch-Mode", "cors")
+                if (!hasHeader("Sec-Fetch-Site")) put("Sec-Fetch-Site", "same-origin")
             } else if (
                 (host != null && (host == "flixcloud.cc" || host.endsWith(".flixcloud.cc"))) ||
-                this["Origin"] == "https://flixcloud.cc"
+                entries.firstOrNull { it.key.equals("Origin", ignoreCase = true) }?.value == "https://flixcloud.cc"
             ) {
-                if (!containsKey("Origin")) put("Origin", "https://flixcloud.cc")
-                if (!containsKey("Referer")) put("Referer", "https://flixcloud.cc/")
-                if (!containsKey("Sec-Fetch-Dest")) put("Sec-Fetch-Dest", "empty")
-                if (!containsKey("Sec-Fetch-Mode")) put("Sec-Fetch-Mode", "cors")
-                if (!containsKey("Sec-Fetch-Site")) {
+                if (!hasHeader("Origin")) put("Origin", "https://flixcloud.cc")
+                if (!hasHeader("Referer")) put("Referer", "https://flixcloud.cc/")
+                if (!hasHeader("Sec-Fetch-Dest")) put("Sec-Fetch-Dest", "empty")
+                if (!hasHeader("Sec-Fetch-Mode")) put("Sec-Fetch-Mode", "cors")
+                if (!hasHeader("Sec-Fetch-Site")) {
                     put("Sec-Fetch-Site", if (host == "flixcloud.cc") "same-origin" else "same-site")
                 }
             }
@@ -103,10 +119,5 @@ internal class AndroidSourceHttpClient(
     private companion object {
         const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/136.0.0.0 Mobile Safari/537.36"
-        val KNOWN_SOURCE_HOSTS: Set<String> = SourceCatalog.sources
-            .flatMap { listOf(it.domain) + it.mirrors }
-            .map { it.trim().lowercase(Locale.ROOT) }
-            .filter { it.isNotEmpty() }
-            .toSet()
     }
 }

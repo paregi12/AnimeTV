@@ -80,6 +80,22 @@ private const val TRAILER_OBSERVER_JS = """
   var hasPlayed = false;
   var isEnded = false;
   var findAttempts = 0;
+  var findTimer = null;
+  var pollTimer = null;
+
+  function cleanupTimers() {
+    if (findTimer) {
+      clearTimeout(findTimer);
+      findTimer = null;
+    }
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  }
+  window.__animetvCleanup = cleanupTimers;
+  window.addEventListener('pagehide', cleanupTimers);
+  window.addEventListener('beforeunload', cleanupTimers);
 
   function emit(state) {
     if (!state || state === lastState) return;
@@ -178,6 +194,10 @@ private const val TRAILER_OBSERVER_JS = """
     if (mapped === 'yt-play') {
       isEnded = false;
       hideError();
+      if (!vid) {
+        findAttempts = 0;
+        findVid();
+      }
       emit('yt-play');
     } else if (mapped === 'yt-end') {
       isEnded = true;
@@ -263,7 +283,8 @@ private const val TRAILER_OBSERVER_JS = """
       emit('yt-play');
     }
     setTimeout(checkVid, 1500);
-    setInterval(function() {
+    if (pollTimer) clearInterval(pollTimer);
+    pollTimer = setInterval(function() {
       if (hasYtpError()) {
         showError();
         return;
@@ -305,11 +326,12 @@ private const val TRAILER_OBSERVER_JS = """
       return;
     }
     findAttempts++;
-    if (findAttempts >= 40) {
+    if (findAttempts >= 75) {
       showError();
       return;
     }
-    setTimeout(findVid, 200);
+    if (findTimer) clearTimeout(findTimer);
+    findTimer = setTimeout(findVid, 200);
   }
   findVid();
 })();
@@ -342,6 +364,7 @@ actual fun PlatformTrailer(
     val destroyed = remember(youtubeId) { AtomicBoolean(false) }
     val pausedByLifecycle = remember(youtubeId) { AtomicBoolean(false) }
     val initialMuted = remember(youtubeId) { muted }
+    val desiredMutedState = remember(youtubeId) { AtomicBoolean(initialMuted) }
 
     val webView = remember(youtubeId) {
         WebView(context).apply {
@@ -409,6 +432,12 @@ actual fun PlatformTrailer(
             var mainFrameFailed = false
             var injectedUrl: String? = null
 
+            fun muteSyncScript(): String {
+                val desiredMuted = desiredMutedState.get()
+                val jsCmd = if (desiredMuted) "'mute-on'" else "'mute-off'"
+                return "window.__animetvDesiredMuted=$desiredMuted;window.__animetvTrailerCmd&&window.__animetvTrailerCmd($jsCmd);"
+            }
+
             fun handleMainFrameFailure(targetView: WebView?) {
                 if (destroyed.get()) return
                 mainFrameFailed = true
@@ -417,7 +446,7 @@ actual fun PlatformTrailer(
                     "window.__animetvShowError && window.__animetvShowError();"
                 } else {
                     injectedUrl = targetUrl
-                    "$TRAILER_OBSERVER_JS\nwindow.__animetvShowError && window.__animetvShowError();"
+                    "${muteSyncScript()}\n$TRAILER_OBSERVER_JS\nwindow.__animetvShowError && window.__animetvShowError();"
                 }
                 targetView?.evaluateJavascript(script, null)
                 applyState("yt-error")
@@ -481,6 +510,7 @@ actual fun PlatformTrailer(
                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                     super.onPageStarted(view, url, favicon)
                     if (!destroyed.get() && url != null && url != "about:blank") {
+                        mainFrameFailed = false
                         injectedUrl = null
                     }
                 }
@@ -488,17 +518,18 @@ actual fun PlatformTrailer(
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
                     if (!destroyed.get() && url != null && url != "about:blank") {
+                        val muteSync = muteSyncScript()
                         val script = when {
                             injectedUrl != url -> {
                                 injectedUrl = url
                                 if (mainFrameFailed) {
-                                    "$TRAILER_OBSERVER_JS\nwindow.__animetvShowError && window.__animetvShowError();"
+                                    "$muteSync\n$TRAILER_OBSERVER_JS\nwindow.__animetvShowError && window.__animetvShowError();"
                                 } else {
-                                    TRAILER_OBSERVER_JS
+                                    "$muteSync\n$TRAILER_OBSERVER_JS"
                                 }
                             }
-                            mainFrameFailed -> "window.__animetvShowError && window.__animetvShowError();"
-                            else -> "window.__animetvCheckTrailer && window.__animetvCheckTrailer();"
+                            mainFrameFailed -> "$muteSync\nwindow.__animetvShowError && window.__animetvShowError();"
+                            else -> "$muteSync\nwindow.__animetvCheckTrailer && window.__animetvCheckTrailer();"
                         }
                         view?.evaluateJavascript(script, null)
                     }
@@ -538,7 +569,10 @@ actual fun PlatformTrailer(
                         injectedUrl != currentUrl
                     ) {
                         injectedUrl = currentUrl
-                        view.evaluateJavascript(TRAILER_OBSERVER_JS, null)
+                        view.evaluateJavascript(
+                            "window.__animetvDesiredMuted=${desiredMutedState.get()};\n$TRAILER_OBSERVER_JS",
+                            null
+                        )
                     }
                 }
 
@@ -564,6 +598,7 @@ actual fun PlatformTrailer(
 
     var appliedMuted by remember(webView) { mutableStateOf(initialMuted) }
     LaunchedEffect(webView, muted) {
+        desiredMutedState.set(muted)
         if (!destroyed.get() && muted != appliedMuted) {
             appliedMuted = muted
             val jsCmd = if (muted) "'mute-on'" else "'mute-off'"
@@ -588,12 +623,10 @@ actual fun PlatformTrailer(
                 Lifecycle.Event.ON_PAUSE -> {
                     pausedByLifecycle.set(true)
                     webView.onPause()
-                    webView.pauseTimers()
                 }
                 Lifecycle.Event.ON_RESUME -> {
                     if (pausedByLifecycle.compareAndSet(true, false)) {
                         webView.onResume()
-                        webView.resumeTimers()
                     }
                 }
                 else -> Unit
@@ -627,9 +660,8 @@ actual fun PlatformTrailer(
     DisposableEffect(webView) {
         onDispose {
             destroyed.set(true)
-            if (pausedByLifecycle.compareAndSet(true, false)) {
-                webView.resumeTimers()
-            }
+            pausedByLifecycle.set(false)
+            webView.evaluateJavascript("window.__animetvCleanup&&window.__animetvCleanup();", null)
             (webView.parent as? ViewGroup)?.removeView(webView)
             webView.removeJavascriptInterface(TRAILER_BRIDGE_NAME)
             webView.onPause()

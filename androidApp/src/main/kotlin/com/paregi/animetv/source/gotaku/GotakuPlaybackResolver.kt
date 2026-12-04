@@ -99,7 +99,7 @@ internal class GotakuPlaybackResolver(
         val segmentBytes = json.optJSONObject("obf")?.optInt("segmentBytes", 0) ?: 0
 
         return PlaybackChoice(
-            url = streamProxy.createPlaylistUrl(streamSource, keySeed, segmentBytes),
+            url = streamProxy.createPlaylistUrl(streamSource, keySeed, segmentBytes, referer = "${source.root}/"),
             headers = mapOf("Referer" to "${source.root}/"),
             subtitles = GotakuSource.subtitles(json.optJSONArray("subtitles")),
             skipRanges = embedData.optJSONObject("skip")?.toSkipRanges().orEmpty(),

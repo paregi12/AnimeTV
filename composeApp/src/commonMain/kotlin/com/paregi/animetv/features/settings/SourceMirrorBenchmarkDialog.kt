@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.paregi.animetv.core.theme.LocalAppToast
 import com.paregi.animetv.core.ui.AboutPopupDialog
 import com.paregi.animetv.core.ui.ConfirmDialog
 import com.paregi.animetv.core.ui.ListOrderDialog
@@ -84,46 +85,52 @@ internal fun SourceMirrorBenchmarkDialog(
         return
     }
 
-    val fastestIndex = remember(candidates, benchmarkResults) {
-        var bestIdx = 0
-        var bestLatency = Long.MAX_VALUE
-        candidates.forEachIndexed { idx, domain ->
-            val result = benchmarkResults[domain]
-            if (result != null && result.success && result.latencyMs < bestLatency) {
-                bestLatency = result.latencyMs
-                bestIdx = idx
+    val activeDomain = SourceCatalog.activeDomain(sourceIndex, settings.sourceDomains[sourceIndex])
+    val activeIndex = remember(candidates, activeDomain) {
+        candidates.indexOfFirst { it.equals(activeDomain, ignoreCase = true) }.coerceAtLeast(0)
+    }
+    val fastestDomain = remember(candidates, benchmarkResults) {
+        candidates
+            .mapNotNull { domain ->
+                benchmarkResults[domain]?.takeIf { it.success }?.let { domain to it.latencyMs }
             }
-        }
-        bestIdx
+            .minByOrNull { it.second }
+            ?.first
     }
 
-    val items = remember(candidates, benchmarkResults, fastestIndex) {
+    val items = remember(candidates, benchmarkResults, activeIndex, fastestDomain) {
         candidates.mapIndexed { idx, domain ->
             val result = benchmarkResults[domain]
             val valueText = when {
                 result == null -> "Testing..."
-                result.success -> "OK - ${result.latencyMs}ms"
+                result.success -> {
+                    val base = "OK - ${result.latencyMs}ms"
+                    if (domain == fastestDomain) "$base (Fastest)" else base
+                }
                 else -> "ERROR"
             }
             ListOrderItem(
                 id = domain,
                 title = domain,
                 value = valueText,
-                selected = idx == fastestIndex
+                selected = idx == activeIndex
             )
         }
     }
 
+    val toast = LocalAppToast.current
     val benchmarking = benchmarkResults.size < candidates.size
     ListOrderDialog(
         title = if (benchmarking) "Select Source Domain (Benchmarking...)" else "Select Source Domain",
         items = items,
         mode = ListOrderMode.LIST,
-        initialSelectedIndex = fastestIndex,
+        initialSelectedIndex = activeIndex,
         onDismiss = onDismiss,
         onSelect = { _, item ->
             val result = benchmarkResults[item.id]
-            if (result != null && !result.success) {
+            if (result == null) {
+                toast("Still testing ${item.title}...")
+            } else if (!result.success) {
                 warningDomain = item.id
             } else {
                 onSelectDomain(item.id)

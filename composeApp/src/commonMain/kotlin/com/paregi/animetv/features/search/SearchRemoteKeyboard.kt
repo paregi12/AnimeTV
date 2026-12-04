@@ -2,7 +2,6 @@ package com.paregi.animetv.features.search
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -184,12 +183,11 @@ private fun SearchRemotePadKey(
                 if (active && !focused && !muted) playClickSound()
                 focused = active
             }
+            .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
             .clickable {
                 if (!muted || playSoundOnClickEvenIfMuted) playClickSound()
                 onClick()
-            }
-            .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
-            .focusable(),
+            },
         contentAlignment = Alignment.Center
     ) {
         val keyFontSize = fsSp(minOf(tokens.fs17, tokens.vw * 2.5f))

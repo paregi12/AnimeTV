@@ -58,17 +58,17 @@ internal class GotakuCatalogApi(
         }
         if (safePage > 1) refererBuilder.appendQueryParameter("page", safePage.toString())
 
-        val root = requestPlainOrDecrypt(builder.build().toString(), refererBuilder.build().toString())
+        val root = requestPlainOrDecrypt(builder.build().toString(), refererBuilder.build().toString(), source)
         val items = root.optJSONArray("data") ?: JSONArray()
         val meta = root.optJSONObject("meta")
         val hasNextPage = when {
             meta != null && meta.has("has_more") && !meta.isNull("has_more") -> meta.optBoolean("has_more")
-            else -> root.optJSONObject("pagination")?.optInt("last_page", page + 1)?.let { page < it }
+            else -> root.optJSONObject("pagination")?.optInt("last_page", safePage + 1)?.let { safePage < it }
                 ?: (items.length() >= PAGE_SIZE)
         }
         return SearchPage(
             results = items.toAnimeList(),
-            page = page,
+            page = safePage,
             hasNextPage = hasNextPage
         )
     }
@@ -82,14 +82,14 @@ internal class GotakuCatalogApi(
         val referer = Uri.parse(source.root + "/browse").buildUpon()
             .appendQueryParameter("sort", sort)
             .build().toString()
-        return requestPlainOrDecrypt(url, referer).optJSONArray("data").toAnimeList()
+        return requestPlainOrDecrypt(url, referer, source).optJSONArray("data").toAnimeList()
     }
 
     override suspend fun loadAnime(sourceId: String, source: CatalogSource): Anime? {
         val encodedId = Uri.encode(sourceId)
         val url = source.root + "/api/v1/titles/" + encodedId
         val referer = source.root + "/title/" + encodedId
-        val root = requestPlainOrDecrypt(url, referer)
+        val root = requestPlainOrDecrypt(url, referer, source)
         val data = root.optJSONObject("data") ?: root
         return GotakuSource.anime(data.optJSONObject("title") ?: data, sourceId)
     }
@@ -107,7 +107,7 @@ internal class GotakuCatalogApi(
         return if (isEncryptedUrl(url)) {
             decryptCall(url, source, referer)
         } else {
-            requestPlainOrDecrypt(url, referer)
+            requestPlainOrDecrypt(url, referer, source)
         }
     }
 
@@ -132,7 +132,7 @@ internal class GotakuCatalogApi(
         )
         val finalUrl = withApiVersion(url, creds.version)
         val bytes = try {
-            requestBytes(finalUrl, null, null, apiHeaders(referer))
+            requestBytes(finalUrl, null, null, apiHeaders(referer), source)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -161,11 +161,14 @@ internal class GotakuCatalogApi(
         error("Could not decrypt source response")
     }
 
-    private suspend fun requestPlainOrDecrypt(url: String, referer: String): JSONObject {
-        val bytes = requestBytes(url, null, null, apiHeaders(referer))
+    private suspend fun requestPlainOrDecrypt(url: String, referer: String, source: CatalogSource): JSONObject {
+        val bytes = requestBytes(url, null, null, apiHeaders(referer), source)
         val key = Uri.parse(url).getQueryParameter("k") ?: AndroidGotakuCrypto.DEFAULT_API_VERSION
         val plain = bytes.toString(StandardCharsets.UTF_8).takeIf { it.trimStart().startsWith("{") }
             ?: AndroidGotakuCrypto.decryptApi(bytes, key)
+            ?: sync?.current(source.root)?.let { creds ->
+                AndroidGotakuCrypto.decryptApi(bytes, creds.version, creds.seed, creds.info)
+            }
             ?: error("Could not decrypt source response")
         return JSONObject(plain)
     }

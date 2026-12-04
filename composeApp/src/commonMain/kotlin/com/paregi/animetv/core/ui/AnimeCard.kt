@@ -39,6 +39,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
@@ -96,7 +97,6 @@ import com.paregi.animetv.core.theme.fsSp
 import com.paregi.animetv.domain.Anime
 import com.paregi.animetv.domain.displayRPlusRating
 import com.paregi.animetv.navigationClickable
-import com.paregi.animetv.navigationFocusable
 import com.paregi.animetv.platformImagePainter
 
 @Immutable
@@ -336,9 +336,8 @@ internal fun FocusCard(
                 focused = active
                 if (becameFocused) onFocused?.invoke()
             }
-            .navigationClickable(onClick = onClick)
             .then(if (firstItemFocusRequester != null) Modifier.focusRequester(firstItemFocusRequester) else Modifier)
-            .navigationFocusable()
+            .navigationClickable(onClick = onClick)
     ) {
         if (isActive) {
             val backplateWidth = if (scaleEnabled) cardWidth else cardWidth + u * 0.2f
@@ -750,12 +749,11 @@ private fun SegmentedBadgePill(
                             .background(Color.White.copy(alpha = 0.2f))
                     )
                 }
-                val startPadding = if (index > 0 && segment.icon != null) 0.dp else horizontalPadding
                 Row(
                     modifier = Modifier
                         .background(segment.background)
                         .padding(
-                            start = startPadding,
+                            start = horizontalPadding,
                             end = horizontalPadding,
                             top = verticalPadding,
                             bottom = verticalPadding
@@ -955,6 +953,24 @@ internal fun AnimeTvShelfLoadMoreCard(
             color = colors.primary1,
             strokeWidth = (tokens.u * 0.35f).coerceAtLeast(2.dp)
         )
+    }
+}
+
+@Composable
+internal fun RegisterShelfScrollState(
+    shelfStates: MutableMap<String, LazyListState>?,
+    key: String,
+    rowState: LazyListState
+) {
+    if (shelfStates != null) {
+        DisposableEffect(key, rowState) {
+            shelfStates[key] = rowState
+            onDispose {
+                if (shelfStates[key] === rowState) {
+                    shelfStates.remove(key)
+                }
+            }
+        }
     }
 }
 
@@ -1174,10 +1190,17 @@ private fun InlineTabsLazyRow(
 ) {
     val tokens = LocalAnimeTvTokens.current
     val colors = LocalAnimeTvColors.current
+    var stripHasFocus by remember { mutableStateOf(false) }
+    var stripWasFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(stripHasFocus) {
+        stripWasFocused = stripHasFocus
+    }
 
     LazyRow(
         state = rowState,
-        modifier = modifier.pbMenuEdgeFadeMask(rowState, enabled = maskEnabled),
+        modifier = modifier
+            .onFocusChanged { stripHasFocus = it.hasFocus }
+            .pbMenuEdgeFadeMask(rowState, enabled = maskEnabled),
         contentPadding = contentPadding,
         horizontalArrangement = Arrangement.spacedBy(itemSpacing),
         verticalAlignment = Alignment.CenterVertically
@@ -1236,12 +1259,13 @@ private fun InlineTabsLazyRow(
                         tabFocused = active
                         if (becameFocused) {
                             onTabFocused()
-                            onTabSelected(tabId)
+                            if (stripWasFocused) {
+                                onTabSelected(tabId)
+                            }
                         }
                     }
-                    .navigationClickable { onTabSelected(tabId) }
                     .then(if (attachedRequester != null) Modifier.focusRequester(attachedRequester) else Modifier)
-                    .navigationFocusable()
+                    .navigationClickable { onTabSelected(tabId) }
                     .padding(
                         horizontal = if (transparentTabs) tokens.u * 0.9f else tokens.u * 0.8f,
                         vertical = if (transparentTabs) tokens.u * 0.38f else tokens.u * 0.35f

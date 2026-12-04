@@ -19,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import java.util.WeakHashMap
 
 @Composable
 actual fun platformIsTelevision(): Boolean {
@@ -43,20 +44,18 @@ actual fun platformIsTouchDevice(): Boolean {
     }
     val window = remember(context) { context.findActivity()?.window }
 
-    DisposableEffect(window, view) {
+    DisposableEffect(window, view, hasTouchscreenFeature) {
         if (window != null) {
-            val originalCallback = window.callback
-            if (originalCallback != null) {
-                val wrapper = TouchObservingWindowCallback(
-                    delegate = originalCallback,
-                    onTouchDetected = { if (!isTouch) isTouch = true },
-                    onDpadDetected = { if (isTouch) isTouch = false }
-                )
-                window.callback = wrapper
-                return@DisposableEffect onDispose {
-                    if (window.callback === wrapper) {
-                        window.callback = originalCallback
-                    }
+            val listener = TouchObserverListener(
+                onTouchDetected = { if (!isTouch) isTouch = true },
+                onDpadDetected = { if (isTouch) isTouch = false }
+            )
+            val dispatcher = windowDispatchers.getOrPut(window) { WindowTouchDispatcher(window) }
+            dispatcher.attach(listener)
+            return@DisposableEffect onDispose {
+                dispatcher.detach(listener)
+                if (dispatcher.isEmpty()) {
+                    windowDispatchers.remove(window)
                 }
             }
         }
@@ -88,6 +87,49 @@ actual fun platformIsLowRamDevice(): Boolean {
         val am = context.applicationContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         am?.isLowRamDevice == true
     }
+}
+
+private class TouchObserverListener(
+    val onTouchDetected: () -> Unit,
+    val onDpadDetected: () -> Unit
+)
+
+private val windowDispatchers = WeakHashMap<Window, WindowTouchDispatcher>()
+
+private class WindowTouchDispatcher(private val window: Window) {
+    private val listeners = LinkedHashSet<TouchObserverListener>()
+    private var installedWrapper: TouchObservingWindowCallback? = null
+    private var originalCallback: Window.Callback? = null
+
+    fun attach(listener: TouchObserverListener) {
+        listeners.add(listener)
+        if (installedWrapper == null) {
+            val current = window.callback ?: return
+            val wrapper = TouchObservingWindowCallback(
+                delegate = current,
+                onTouchDetected = { listeners.toList().forEach { it.onTouchDetected() } },
+                onDpadDetected = { listeners.toList().forEach { it.onDpadDetected() } }
+            )
+            originalCallback = current
+            installedWrapper = wrapper
+            window.callback = wrapper
+        }
+    }
+
+    fun detach(listener: TouchObserverListener) {
+        listeners.remove(listener)
+        if (listeners.isEmpty()) {
+            val wrapper = installedWrapper
+            val original = originalCallback
+            installedWrapper = null
+            originalCallback = null
+            if (wrapper != null && original != null && window.callback === wrapper) {
+                window.callback = original
+            }
+        }
+    }
+
+    fun isEmpty(): Boolean = listeners.isEmpty()
 }
 
 private class TouchObservingWindowCallback(

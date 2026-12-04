@@ -99,6 +99,7 @@ import com.paregi.animetv.core.theme.LocalPerformanceEffects
 import com.paregi.animetv.core.theme.performanceEffectDisabled
 import com.paregi.animetv.core.theme.blendColors
 import com.paregi.animetv.core.theme.fsSp
+import com.paregi.animetv.core.ui.AnimeTvShelfLoadMoreCard
 import com.paregi.animetv.core.ui.ConfirmDialog
 import com.paregi.animetv.core.ui.FilterChip
 import com.paregi.animetv.core.ui.FocusCard
@@ -110,7 +111,6 @@ import com.paregi.animetv.domain.SearchFilters
 import com.paregi.animetv.domain.SearchHistoryRepository
 import com.paregi.animetv.domain.allowedForRating
 import com.paregi.animetv.navigationClickable
-import com.paregi.animetv.navigationFocusable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -167,6 +167,8 @@ internal fun SearchScreen(
     var kwFocused by remember { mutableStateOf(false) }
     var genresFocused by remember { mutableStateOf(false) }
     var resultsFocused by remember { mutableStateOf(false) }
+    var remoteKeyboardFocused by remember { mutableStateOf(false) }
+    var remoteKeypadFocused by remember { mutableStateOf(false) }
 
     val searchFocusRequester = remember { FocusRequester() }
     val remoteKeyboardRequester = remember { FocusRequester() }
@@ -324,7 +326,7 @@ internal fun SearchScreen(
             )
         }.onFailure { errorMessage = it.message ?: "Search failed" }.getOrNull()
         if (response != null) {
-            results = if (page == 1) response.results else (results + response.results).distinctBy { it.id }
+            results = if (page == 1) response.results.distinctBy { it.id } else (results + response.results).distinctBy { it.id }
             hasNextPage = response.hasNextPage
             if (page == 1 && trimmedQuery.isNotBlank() && response.results.isNotEmpty()) {
                 recordSearch(trimmedQuery)
@@ -363,18 +365,25 @@ internal fun SearchScreen(
         }
     }
 
-    LaunchedEffect(resultsListState, allowedResults.size, hasNextPage, loading) {
+    LaunchedEffect(resultsListState, allowedResults.size, hasNextPage, loading, errorMessage) {
         snapshotFlow {
             val info = resultsListState.layoutInfo
+            val isEmpty = info.visibleItemsInfo.isEmpty()
             val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
-            lastVisible to info.totalItemsCount
+            Triple(isEmpty, lastVisible, info.totalItemsCount)
         }
             .distinctUntilChanged()
-            .collect { (lastVisible, total) ->
-                if (hasNextPage && !loading && total > 0 && page < 60 && lastVisible >= total - 4) {
+            .collect { (isEmpty, lastVisible, total) ->
+                if (!isEmpty && hasNextPage && !loading && errorMessage == null && total > 0 && page < 60 && lastVisible >= total - 4) {
                     page += 1
                 }
             }
+    }
+
+    LaunchedEffect(allowedResults.size, hasNextPage, loading, errorMessage, page, remoteTypingActive) {
+        if (allowedResults.isEmpty() && hasNextPage && !loading && errorMessage == null && !remoteTypingActive && page < 5) {
+            page += 1
+        }
     }
 
     val matchingHistory = remember(history, query) {
@@ -424,7 +433,9 @@ internal fun SearchScreen(
                     onBack()
                     return@onPreviewKeyEvent true
                 }
+                val remotePadFocused = remoteKeyboardFocused || remoteKeypadFocused
                 if (isTouch || kwFocused ||
+                    (!remotePadFocused && hasAnySearchFocus) ||
                     event.isCtrlPressed || event.isAltPressed || event.isMetaPressed
                 ) {
                     return@onPreviewKeyEvent false
@@ -507,6 +518,7 @@ internal fun SearchScreen(
                         onResult = { voiceText ->
                             remoteTypingActive = false
                             val normalized = voiceText.trim()
+                            page = 1
                             onVoiceSearchResult(normalized)
                             if (normalized.isNotBlank()) {
                                 recordSearch(normalized)
@@ -670,6 +682,7 @@ internal fun SearchScreen(
                         initialFocusRequester = remoteKeyboardRequester,
                         modifier = Modifier
                             .width(tokens.vw * 45f)
+                            .onFocusChanged { remoteKeyboardFocused = it.hasFocus }
                             .focusGroup()
                     )
 
@@ -681,6 +694,7 @@ internal fun SearchScreen(
                         onToggleMute = onToggleRemoteMute,
                         modifier = Modifier
                             .width(tokens.vw * 13f)
+                            .onFocusChanged { remoteKeypadFocused = it.hasFocus }
                             .focusGroup()
                     )
                 }
@@ -858,7 +872,7 @@ internal fun SearchScreen(
                         ) {
                             itemsIndexed(
                                 allowedResults,
-                                key = { _, anime -> anime.id },
+                                key = { idx, anime -> "${anime.id}_$idx" },
                                 contentType = { _, _ -> "anime_card" }
                             ) { idx, anime ->
                                 FocusCard(
@@ -873,6 +887,14 @@ internal fun SearchScreen(
                                     firstItemFocusRequester = resultsRowRequester.takeIf { idx == 0 },
                                     onClick = { onAnimeSelected(anime) }
                                 )
+                            }
+                            if (loading && page > 1) {
+                                item(key = "load-more", contentType = "load_more") {
+                                    AnimeTvShelfLoadMoreCard(
+                                        cardWidth = cardDims.cardWidth,
+                                        cardHeight = cardDims.cardHeight
+                                    )
+                                }
                             }
                         }
                     } else {
@@ -983,7 +1005,6 @@ private fun SearchLogoButton(
             .hoverable(interactionSource = interactionSource)
             .onFocusChanged { focused = it.hasFocus }
             .navigationClickable(onClick = onClick)
-            .navigationFocusable()
             .padding(
                 horizontal = if (portrait) 0.dp else tokens.vw * 0.2f,
                 vertical = if (portrait) 0.dp else tokens.vw * 0.2f
@@ -1035,7 +1056,6 @@ private fun SearchHeaderKbdButton(
             .hoverable(interactionSource = interactionSource)
             .onFocusChanged { focused = it.hasFocus }
             .navigationClickable(onClick = onClick)
-            .navigationFocusable()
             .padding(horizontal = tokens.vw * 1f, vertical = tokens.vw * 0.3f),
         contentAlignment = Alignment.Center
     ) {
@@ -1084,7 +1104,6 @@ private fun SearchAniListToggleButton(
             .hoverable(interactionSource = interactionSource)
             .onFocusChanged { focused = it.hasFocus }
             .navigationClickable(onClick = onClick)
-            .navigationFocusable()
             .padding(
                 horizontal = if (portrait) tokens.vh * 1f else tokens.vw * 1f,
                 vertical = if (portrait) tokens.vh * 0.5f else tokens.vw * 0.3f
@@ -1331,7 +1350,6 @@ private fun SearchHistoryColumn(
                         .navigationClickable {
                             if (deleteArmed) onRequestDelete(term) else onSelect(term)
                         }
-                        .navigationFocusable()
                         .padding(horizontal = tokens.vw * 1f, vertical = tokens.vw * 0.25f),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1376,7 +1394,6 @@ private fun SearchHistoryColumn(
                         .hoverable(interactionSource = clearInteraction)
                         .onFocusChanged { clearFocused = it.hasFocus }
                         .navigationClickable(onClick = onRequestClearAll)
-                        .navigationFocusable()
                         .padding(horizontal = tokens.vw * 1f, vertical = tokens.vw * 0.25f),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1456,7 +1473,6 @@ private fun TouchHistoryStrip(
                                 .hoverable(interactionSource = interactionSource)
                                 .onFocusChanged { focused = it.hasFocus }
                                 .navigationClickable(onClick = onReset)
-                                .navigationFocusable()
                                 .padding(horizontal = tokens.u * 1.2f, vertical = tokens.u * 0.5f),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.4f)
@@ -1495,7 +1511,6 @@ private fun TouchHistoryStrip(
                                 } else false
                             }
                             .navigationClickable { onSelect(term) }
-                            .navigationFocusable()
                             .padding(horizontal = tokens.u * 1.2f, vertical = tokens.u * 0.5f),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.5f)
@@ -1536,7 +1551,6 @@ private fun TouchHistoryStrip(
                                 .hoverable(interactionSource = interactionSource)
                                 .onFocusChanged { focused = it.hasFocus }
                                 .navigationClickable(onClick = onRequestClearAll)
-                                .navigationFocusable()
                                 .padding(horizontal = tokens.u * 1.2f, vertical = tokens.u * 0.5f),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.5f)
@@ -1560,9 +1574,6 @@ private fun TouchHistoryStrip(
     }
 }
 
-private val NON_WORD_REGEX = Regex("[^\\w]+")
-private val MULTI_SPACE_REGEX = Regex(" {2,}")
-
 private fun resolveSearchFilterKey(raw: String, options: List<SearchFilterOption>): String? {
     val trimmed = raw.trim()
     if (trimmed.isEmpty()) return null
@@ -1577,10 +1588,23 @@ private fun resolveSearchFilterKey(raw: String, options: List<SearchFilterOption
         ?: options.firstOrNull { it.key.startsWith("_") && matches(it, isFormat = true) }?.key
 }
 
-private fun sanitizeRemoteQuery(raw: String): String = raw
-    .lowercase()
-    .replace(NON_WORD_REGEX, " ")
-    .replace(MULTI_SPACE_REGEX, " ")
+private fun sanitizeRemoteQuery(raw: String): String {
+    val sb = StringBuilder(raw.length)
+    var prevSpace = false
+    for (ch in raw.lowercase()) {
+        val allowed = ch.isLetterOrDigit() || ch == '_' || ch == '-' || ch == ':' || ch == '\'' || ch == '?'
+        if (allowed) {
+            sb.append(ch)
+            prevSpace = false
+        } else if (ch.isWhitespace() || !ch.isISOControl()) {
+            if (!prevSpace) {
+                sb.append(' ')
+                prevSpace = true
+            }
+        }
+    }
+    return sb.toString()
+}
 
 private fun hardwareKeyChar(key: Key): Char? = when (key) {
     Key.A -> 'a'; Key.B -> 'b'; Key.C -> 'c'; Key.D -> 'd'; Key.E -> 'e'

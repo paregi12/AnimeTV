@@ -79,10 +79,12 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -99,12 +101,13 @@ import com.paregi.animetv.core.theme.LocalPerformanceEffects
 import com.paregi.animetv.core.theme.fsSp
 import com.paregi.animetv.core.theme.performanceEffectDisabled
 import com.paregi.animetv.core.ui.displayAnimeTitle
+import com.paregi.animetv.core.ui.formatAnimeDuration
 import com.paregi.animetv.core.ui.imageCdnUrl
 import com.paregi.animetv.domain.Anime
 import com.paregi.animetv.domain.displayRPlusRating
 import com.paregi.animetv.domain.normalizeAgeRating
 import com.paregi.animetv.navigationClickable
-import com.paregi.animetv.navigationFocusable
+import com.paregi.animetv.platformCurrentTimeMillis
 import com.paregi.animetv.platformIsLowRamDevice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -128,13 +131,6 @@ private val HeroShape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.d
 private val HeroMetaBadgeShape = RoundedCornerShape(6.dp)
 private val HeroWatchNowShape = RoundedCornerShape(40.dp)
 private val HeroScoreYellow = Color(0xFFF5C518)
-private val HERO_DURATION_DIGITS_REGEX = Regex("\\d+")
-
-private data class HeroPageLayer(
-    val itemIndex: Int,
-    val visibility: Float,
-    val offset: Float
-)
 
 @Composable
 internal fun HomeHeroSection(
@@ -203,7 +199,7 @@ internal fun HomeHeroSection(
         if (!isActiveSection || items.size <= 1 || featuredFocused) return@LaunchedEffect
         delay(HERO_AUTO_SCROLL_INTERVAL_MS)
         while (true) {
-            val elapsedSinceTouch = System.currentTimeMillis() - lastHeroTouchMs
+            val elapsedSinceTouch = platformCurrentTimeMillis() - lastHeroTouchMs
             if (pagerState.isScrollInProgress) {
                 delay(100L)
             } else if (elapsedSinceTouch < HERO_TOUCH_COOLDOWN_MS) {
@@ -218,27 +214,21 @@ internal fun HomeHeroSection(
         }
     }
 
-    val currentPage = pagerState.currentPage
-    val visiblePages = listOf(
-        currentPage,
-        (currentPage - 1).coerceAtLeast(0),
-        (currentPage + 1).coerceAtMost(pagerState.pageCount - 1)
-    ).distinct()
-        .mapNotNull { index ->
-            val pageOffset = heroPageOffset(pagerState, index)
-            val visibility = (1f - abs(pageOffset)).coerceIn(0f, 1f)
-            if (visibility <= 0f) {
-                null
-            } else {
-                HeroPageLayer(
-                    itemIndex = index % items.size,
-                    visibility = visibility,
-                    offset = pageOffset
-                )
+    val activeItemIndex by remember(pagerState, items.size) {
+        derivedStateOf { pagerState.currentPage % items.size }
+    }
+    val visiblePages by remember(pagerState, items.size) {
+        derivedStateOf {
+            val cur = pagerState.currentPage
+            val frac = pagerState.currentPageOffsetFraction
+            val neighbor = when {
+                items.size <= 1 || abs(frac) <= 0.001f -> null
+                frac > 0f -> (cur + 1).takeIf { it < pagerState.pageCount }
+                else -> (cur - 1).takeIf { it >= 0 }
             }
+            listOfNotNull(neighbor, cur)
         }
-        .sortedBy(HeroPageLayer::visibility)
-    val activeItemIndex = visiblePages.lastOrNull()?.itemIndex ?: (currentPage % items.size)
+    }
     val currentItem = items[activeItemIndex]
 
     var mountTrailer by remember { mutableStateOf(false) }
@@ -294,7 +284,7 @@ internal fun HomeHeroSection(
                 pagerState = pagerState,
                 itemCount = items.size,
                 coroutineScope = coroutineScope,
-                onTouch = { lastHeroTouchMs = System.currentTimeMillis() }
+                onTouch = { lastHeroTouchMs = platformCurrentTimeMillis() }
             )
             .hoverable(interactionSource)
             .onPreviewKeyEvent { event ->
@@ -309,7 +299,7 @@ internal fun HomeHeroSection(
                         val delta = if (event.key == Key.DirectionRight) 1 else -1
                         val nextPage = (basePage + delta).coerceIn(0, pagerState.pageCount - 1)
                         keyTargetPage = nextPage
-                        lastHeroTouchMs = System.currentTimeMillis()
+                        lastHeroTouchMs = platformCurrentTimeMillis()
                         playClickSound()
                         coroutineScope.launch {
                             pagerState.animateScrollToPage(nextPage)
@@ -341,9 +331,8 @@ internal fun HomeHeroSection(
                 featuredFocused = active
                 latestOnFocusChanged.value(active)
             }
-            .navigationClickable { latestOnAnimeSelected.value(latestCurrentItem.value) }
             .focusRequester(heroFocusRequester)
-            .navigationFocusable()
+            .navigationClickable { latestOnAnimeSelected.value(latestCurrentItem.value) }
     ) {
         val heroWidth = maxWidth
         val heroWidthPx = with(density) { heroWidth.toPx().coerceAtLeast(1f) }
@@ -397,9 +386,13 @@ internal fun HomeHeroSection(
         }
 
         Box(modifier = visualModifier) {
-            visiblePages.forEach { layer ->
-                key(layer.itemIndex) {
-                    val layerAnime = items[layer.itemIndex]
+            visiblePages.forEach { page ->
+                val itemIndex = page % items.size
+                key(itemIndex) {
+                    val layerAnime = items[itemIndex]
+                    val titleDesc = remember(layerAnime.id, layerAnime.title, layerAnime.originalTitle, japaneseTitles) {
+                        displayAnimeTitle(layerAnime, japaneseTitles)
+                    }
                     val rawUrl = layerAnime.bannerUrl ?: layerAnime.posterUrl
                     val resolvedUrl = remember(rawUrl, imageCdn) { imageCdnUrl(rawUrl, imageCdn) }
                     val heroImageRequest = remember(resolvedUrl, heroWidth, heroHeight, portrait, isLowRam, platformContext) {
@@ -425,7 +418,7 @@ internal fun HomeHeroSection(
                     }
                     AsyncImage(
                         model = heroImageRequest,
-                        contentDescription = displayAnimeTitle(layerAnime, japaneseTitles),
+                        contentDescription = titleDesc,
                         contentScale = ContentScale.Crop,
                         alignment = backdropAlignment,
                         onSuccess = {
@@ -438,11 +431,13 @@ internal fun HomeHeroSection(
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
+                                val pageOffset = heroPageOffset(pagerState, page)
+                                val visibility = (1f - abs(pageOffset)).coerceIn(0f, 1f)
                                 val offset = scrollOffsetPx
                                 val scrollScale = heroBackgroundScrollScale(offset)
-                                val trailerFade = if (layer.itemIndex == activeItemIndex) 1f - trailerCrossfadeAlpha else 1f
-                                alpha = layer.visibility * imageLoadAlpha * trailerFade
-                                translationX = -layer.offset * heroWidthPx * HERO_BACKGROUND_PARALLAX
+                                val trailerFade = if (itemIndex == activeItemIndex) 1f - trailerCrossfadeAlpha else 1f
+                                alpha = visibility * imageLoadAlpha * trailerFade
+                                translationX = -pageOffset * heroWidthPx * HERO_BACKGROUND_PARALLAX
                                 translationY = heroBackgroundScrollTranslationY(offset)
                                 scaleX = HERO_BACKGROUND_SCALE * scrollScale
                                 scaleY = HERO_BACKGROUND_SCALE * scrollScale
@@ -459,7 +454,7 @@ internal fun HomeHeroSection(
                         onPlaybackState = { state ->
                             when (state) {
                                 "yt-play" -> ytPlaying = true
-                                "yt-pause", "yt-end" -> {
+                                "yt-pause", "yt-end", "yt-error" -> {
                                     ytPlaying = false
                                     mountTrailer = false
                                 }
@@ -538,13 +533,16 @@ internal fun HomeHeroSection(
                     .widthIn(max = if (portrait) 480.dp else 640.dp),
                 contentAlignment = if (portrait) Alignment.BottomCenter else Alignment.BottomStart
             ) {
-                visiblePages.forEach { layer ->
-                    key(layer.itemIndex) {
-                        val item = items[layer.itemIndex]
+                visiblePages.forEach { page ->
+                    val itemIndex = page % items.size
+                    key(itemIndex) {
+                        val item = items[itemIndex]
                         Box(
                             modifier = Modifier.graphicsLayer {
-                                alpha = layer.visibility
-                                translationX = -layer.offset * heroWidthPx * HERO_CONTENT_PARALLAX
+                                val pageOffset = heroPageOffset(pagerState, page)
+                                val visibility = (1f - abs(pageOffset)).coerceIn(0f, 1f)
+                                alpha = visibility
+                                translationX = -pageOffset * heroWidthPx * HERO_CONTENT_PARALLAX
                             }
                         ) {
                             HeroContentBlock(
@@ -573,9 +571,9 @@ internal fun HomeHeroSection(
                 Spacer(modifier = Modifier.height(10.dp))
                 HeroPagerDots(
                     itemCount = items.size,
-                    visiblePages = visiblePages,
+                    pagerState = pagerState,
                     onSelectIndex = { index ->
-                        lastHeroTouchMs = System.currentTimeMillis()
+                        lastHeroTouchMs = platformCurrentTimeMillis()
                         playClickSound()
                         coroutineScope.launch {
                             pagerState.animateScrollToPage(
@@ -638,9 +636,7 @@ private fun HomeHeroMetaRows(
     val typeLabel = remember(anime.format) { formatHeroType(anime.format) }
     val genre = anime.genres.firstOrNull()?.trim()?.takeIf { it.isNotBlank() }
     val durationText = remember(anime.duration) {
-        anime.duration?.trim()?.takeIf { it.isNotBlank() }?.let { raw ->
-            HERO_DURATION_DIGITS_REGEX.find(raw)?.value?.let { "$it min" } ?: raw
-        }
+        formatAnimeDuration(anime.duration)
     }
     val yearText = anime.year?.takeIf { it > 0 }?.toString()
 
@@ -911,7 +907,7 @@ private fun HeroWatchNowButton(
 @Composable
 private fun HeroPagerDots(
     itemCount: Int,
-    visiblePages: List<HeroPageLayer>,
+    pagerState: PagerState,
     onSelectIndex: (Int) -> Unit
 ) {
     Row(
@@ -919,22 +915,40 @@ private fun HeroPagerDots(
         verticalAlignment = Alignment.CenterVertically
     ) {
         repeat(itemCount) { index ->
-            val activeFraction = visiblePages
-                .firstOrNull { it.itemIndex == index }
-                ?.visibility ?: 0f
             Box(
                 modifier = Modifier
                     .pointerInput(index, itemCount) {
                         detectTapGestures { onSelectIndex(index) }
                     }
+                    .layout { measurable, _ ->
+                        val activeFraction = heroItemVisibility(pagerState, index, itemCount)
+                        val widthPx = (8.dp + 24.dp * activeFraction).roundToPx()
+                        val heightPx = 8.dp.roundToPx()
+                        val placeable = measurable.measure(Constraints.fixed(widthPx, heightPx))
+                        layout(widthPx, heightPx) {
+                            placeable.placeRelative(0, 0)
+                        }
+                    }
                     .clip(CircleShape)
                     .background(Color.White)
-                    .graphicsLayer { alpha = 0.35f + (0.57f * activeFraction) }
-                    .width(8.dp + (24.dp * activeFraction))
-                    .height(8.dp)
+                    .graphicsLayer {
+                        val activeFraction = heroItemVisibility(pagerState, index, itemCount)
+                        alpha = 0.35f + (0.57f * activeFraction)
+                    }
             )
         }
     }
+}
+
+private fun heroItemVisibility(pagerState: PagerState, itemIndex: Int, itemCount: Int): Float {
+    val cur = pagerState.currentPage
+    val frac = pagerState.currentPageOffsetFraction
+    val curVis = if (cur % itemCount == itemIndex) (1f - abs(frac)).coerceIn(0f, 1f) else 0f
+    val neighborVis = if (itemCount > 1 && abs(frac) > 0.001f) {
+        val neighborPage = if (frac > 0f) cur + 1 else (cur - 1).coerceAtLeast(0)
+        if (neighborPage % itemCount == itemIndex) abs(frac).coerceIn(0f, 1f) else 0f
+    } else 0f
+    return maxOf(curVis, neighborVis)
 }
 
 private fun formatHeroType(raw: String?): String? {

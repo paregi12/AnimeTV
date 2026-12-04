@@ -28,7 +28,7 @@ You can select any source that suit your needs, easy to install, contains alot o
   - All Releases: **[https://github.com/paregi12/AnimeTV/releases](https://github.com/paregi12/AnimeTV/releases)**
 - **DEBUG APK (TESTING)**
   - Github Actions: **[https://github.com/paregi12/AnimeTV/actions](https://github.com/paregi12/AnimeTV/actions)**
-  - Nightly.link: **[https://nightly.link/paregi12/AnimeTV/workflows/build-debug/master?preview](https://nightly.link/paregi12/AnimeTV/workflows/build-debug/master?preview)**
+  - Nightly.link: **[https://nightly.link/paregi12/AnimeTV/workflows/build-debug/kmp?preview](https://nightly.link/paregi12/AnimeTV/workflows/build-debug/kmp?preview)**
 
 # Screenshot
 ![Homescreen](https://github.com/amarullz/AnimeTV/assets/1386831/d05c7e5d-8abc-4fed-9183-0c58aa815c44)

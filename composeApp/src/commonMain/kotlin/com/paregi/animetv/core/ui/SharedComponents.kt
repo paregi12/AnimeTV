@@ -30,7 +30,6 @@ import com.paregi.animetv.core.theme.LocalIconFont
 import com.paregi.animetv.core.theme.LocalTransparentTabs
 import com.paregi.animetv.core.theme.fsSp
 import com.paregi.animetv.navigationClickable
-import com.paregi.animetv.navigationFocusable
 
 internal val FloatingPillBg = Color(0xE6141416)
 internal val FloatingPillHairline = Color.White.copy(alpha = 0.10f)
@@ -85,9 +84,8 @@ internal fun FilterChip(
             .background(chipBackground)
             .then(borderModifier)
             .onFocusChanged { focused = it.hasFocus }
-            .navigationClickable(onClick = onClick)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-            .navigationFocusable()
+            .navigationClickable(onClick = onClick)
             .padding(
                 horizontal = if (transparentTabs) tokens.u * 1.0f else tokens.u * 0.8f,
                 vertical = if (transparentTabs) tokens.u * 0.4f else tokens.u * 0.25f

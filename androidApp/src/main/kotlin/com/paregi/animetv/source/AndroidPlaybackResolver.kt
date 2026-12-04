@@ -20,10 +20,11 @@ internal class AndroidPlaybackResolver(
     catalogApi: AndroidCatalogApi,
     requestText: SourceRequestText,
     requestJsonCall: SourceRequestJson,
-    private val translationRepository: TranslationRepository
+    private val translationRepository: TranslationRepository,
+    cacheGeneration: () -> Long = { 0L }
 ) {
     private val gotakuResolver = GotakuPlaybackResolver(streamProxy, catalogApi, requestText)
-    private val reAnimeResolver = ReAnimePlaybackResolver(streamProxy, catalogApi, requestText, requestJsonCall)
+    private val reAnimeResolver = ReAnimePlaybackResolver(streamProxy, catalogApi, requestText, requestJsonCall, cacheGeneration)
 
     suspend fun resolvePlayback(
         episodeId: String,

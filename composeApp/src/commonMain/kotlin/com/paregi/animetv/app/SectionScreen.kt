@@ -103,6 +103,7 @@ internal fun SectionScreen(
                     onScrollOffsetChange = onScrollOffsetChange,
                     onRefreshRequested = onRefreshHome,
                     onAboutFooterClick = onAboutFooterClick,
+                    wallpaperUrl = settings.wallpaperUrl,
                     sourceName = SourceCatalog.find(settings.selectedSource)?.displayName ?: "Gotaku",
                     isActiveSection = isActiveSection,
                     heroFocusRequester = homeHeroFocusRequester,

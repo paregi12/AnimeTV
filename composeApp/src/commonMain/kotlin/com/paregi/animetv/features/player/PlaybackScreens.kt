@@ -62,6 +62,7 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
@@ -167,6 +168,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -198,6 +200,7 @@ private enum class PlaybackQuickDialog {
     STREAM_SERVER,
     AUDIO_LANGUAGE,
     QUALITY,
+    VIDEO_SCALE,
     SUBTITLES
 }
 
@@ -256,7 +259,7 @@ internal fun PlaybackScreen(
     startPositionMs: Long,
     seekSeconds: Int,
     videoScale: Int,
-    @Suppress("UNUSED_PARAMETER") onVideoScaleChange: (Int) -> Unit = {},
+    onVideoScaleChange: (Int) -> Unit = {},
     videoBuffer: Int,
     progressiveCache: Boolean,
     cacheSizeMb: Int,
@@ -282,7 +285,7 @@ internal fun PlaybackScreen(
     autoClearPlaybackCache: Boolean = true
 ) {
     var activeDialog by remember(selectedEpisodeId, choice.url) { mutableStateOf<PlaybackQuickDialog?>(null) }
-    var subtitleStyleDialogOpen by remember { mutableStateOf(false) }
+    var subtitleStyleDialogOpen by remember(selectedEpisodeId, choice.url) { mutableStateOf(false) }
     var dialogSubtitleIndex by remember(selectedEpisodeId, choice.url) { mutableIntStateOf(-1) }
     var selectedSubtitleOverride by remember(selectedEpisodeId, choice.url, subtitleLanguage, choice.subtitles) {
         mutableStateOf<Int?>(null)
@@ -351,7 +354,7 @@ internal fun PlaybackScreen(
                 startPositionMs = startPositionMs,
                 seekSeconds = seekSeconds,
                 videoScale = videoScale,
-                onVideoScaleDialogRequest = null,
+                onVideoScaleDialogRequest = { activeDialog = PlaybackQuickDialog.VIDEO_SCALE },
                 videoBuffer = videoBuffer,
                 progressiveCache = progressiveCache,
                 cacheSizeMb = cacheSizeMb,
@@ -411,6 +414,8 @@ internal fun PlaybackScreen(
                 playbackQuality = playbackQuality,
                 detectedVideoHeights = detectedVideoHeights,
                 onPlaybackQualityChange = onPlaybackQualityChange,
+                videoScale = videoScale,
+                onVideoScaleChange = onVideoScaleChange,
                 subtitles = choice.subtitles,
                 subtitleLanguage = subtitleLanguage,
                 dialogSubtitleIndex = dialogSubtitleIndex,
@@ -451,6 +456,8 @@ private fun PlaybackQuickOptionDialogs(
     playbackQuality: Int,
     detectedVideoHeights: List<Int>,
     onPlaybackQualityChange: (Int) -> Unit,
+    videoScale: Int = 0,
+    onVideoScaleChange: (Int) -> Unit = {},
     subtitles: List<SubtitleTrack> = emptyList(),
     subtitleLanguage: String = "",
     dialogSubtitleIndex: Int = -1,
@@ -568,7 +575,14 @@ private fun PlaybackQuickOptionDialogs(
             ListOrderDialog(
                 title = "Video Quality",
                 items = qualityNames.mapIndexed { index, name ->
-                    val heightHint = if (index > 0) detectedVideoHeights.getOrNull(index - 1) else null
+                    val heightHint = if (detectedVideoHeights.isNotEmpty()) {
+                        when (index) {
+                            1 -> detectedVideoHeights.first()
+                            2 -> detectedVideoHeights.firstOrNull { it <= 720 } ?: detectedVideoHeights.last()
+                            3 -> detectedVideoHeights.firstOrNull { it <= 480 } ?: detectedVideoHeights.last()
+                            else -> null
+                        }
+                    } else null
                     ListOrderItem(
                         id = "quality_$index",
                         title = name,
@@ -582,6 +596,27 @@ private fun PlaybackQuickOptionDialogs(
                 onDismiss = onDismiss,
                 onSelect = { index, _ ->
                     onPlaybackQualityChange(index)
+                    onDismiss()
+                }
+            )
+        }
+        PlaybackQuickDialog.VIDEO_SCALE -> {
+            val scaleOptions = listOf("Normal", "Cover", "Stretch")
+            val selectedIndex = videoScale.coerceIn(0, scaleOptions.lastIndex)
+            ListOrderDialog(
+                title = "Video Scaling",
+                items = scaleOptions.mapIndexed { index, name ->
+                    ListOrderItem(
+                        id = "scale_$index",
+                        title = name,
+                        selected = index == selectedIndex
+                    )
+                },
+                mode = ListOrderMode.LIST,
+                initialSelectedIndex = selectedIndex,
+                onDismiss = onDismiss,
+                onSelect = { index, _ ->
+                    onVideoScaleChange(index)
                     onDismiss()
                 }
             )
@@ -625,14 +660,17 @@ private fun PlaybackQuickOptionDialogs(
 }
 
 private val SUBTITLE_MATCH_LANG_ALIASES = mapOf(
-    "it" to listOf("ita"),
-    "es" to listOf("esp", "spa"),
-    "ar" to listOf("ara"),
-    "fr" to listOf("fra", "fre"),
-    "ru" to listOf("rus"),
-    "de" to listOf("deu", "ger"),
-    "pt" to listOf("por", "bra")
+    "en" to setOf("en", "eng", "english"),
+    "it" to setOf("it", "ita", "italian"),
+    "es" to setOf("es", "esp", "spa", "spanish"),
+    "ar" to setOf("ar", "ara", "arabic"),
+    "fr" to setOf("fr", "fra", "fre", "french"),
+    "ru" to setOf("ru", "rus", "russian"),
+    "de" to setOf("de", "deu", "ger", "german"),
+    "pt" to setOf("pt", "por", "bra", "portuguese", "brazilian")
 )
+
+private val SUBTITLE_WORD_SPLIT_REGEX = Regex("[^a-z0-9]+")
 
 private fun targetSubtitleLanguageCode(subtitleLanguage: String): String =
     if (subtitleLanguage.isBlank() || subtitleLanguage.equals("hard", ignoreCase = true)) "en"
@@ -648,31 +686,24 @@ private fun resolveSubVariants(
     subtitleLanguage: String
 ): List<Pair<Int, SubtitleTrack>> {
     if (subtitles.size <= 1 || subtitleLanguage.equals("nosub", ignoreCase = true)) return emptyList()
-    val targetLang = targetSubtitleLanguageCode(subtitleLanguage).lowercase()
-    val aliases = SUBTITLE_MATCH_LANG_ALIASES[targetLang]
-    val matches = mutableListOf<Pair<Int, SubtitleTrack>>()
-    if (aliases != null) {
-        subtitles.forEachIndexed { idx, track ->
-            val labelLower = track.label.lowercase()
-            val langLower = track.language.lowercase()
-            if (aliases.any { alias -> labelLower.contains(alias) || langLower.contains(alias) }) {
-                matches += idx to track
-            }
-        }
+    val targetLang = targetSubtitleLanguageCode(subtitleLanguage).lowercase().substringBefore('-')
+    val aliases = SUBTITLE_MATCH_LANG_ALIASES[targetLang].orEmpty()
+    val langNameWords = targetSubtitleLanguageName(subtitleLanguage)
+        ?.lowercase()
+        ?.split(SUBTITLE_WORD_SPLIT_REGEX)
+        ?.filter { it.isNotEmpty() }
+        .orEmpty()
+    return subtitles.mapIndexedNotNull { idx, track ->
+        val langPrimary = track.language.trim().lowercase().replace('_', '-').substringBefore('-')
+        val labelWords = track.label.lowercase()
+            .split(SUBTITLE_WORD_SPLIT_REGEX)
+            .filter { it.isNotEmpty() }
+            .toSet()
+        val langMatches = langPrimary == targetLang || langPrimary in aliases
+        val labelAliasMatches = aliases.any { it in labelWords }
+        val langNameMatches = langNameWords.isNotEmpty() && langNameWords.all { it in labelWords }
+        if (langMatches || labelAliasMatches || langNameMatches) idx to track else null
     }
-    if (matches.isEmpty()) {
-        val langName = targetSubtitleLanguageName(subtitleLanguage)?.lowercase()
-        subtitles.forEachIndexed { idx, track ->
-            val labelLower = track.label.lowercase()
-            val langLower = track.language.lowercase()
-            val isMatch = (langName != null && (labelLower == langName || labelLower.contains(langName))) ||
-                langLower == targetLang ||
-                langLower.substringBefore('-') == targetLang.substringBefore('-') ||
-                (targetLang == "en" && (labelLower.contains("eng") || langLower.startsWith("en")))
-            if (isMatch) matches += idx to track
-        }
-    }
-    return matches
 }
 
 private fun formatVariantName(name: String, langName: String?): String {
@@ -817,7 +848,10 @@ internal fun PlaybackOsdContent(
     subtitles: List<SubtitleTrack> = emptyList(),
     positionMsProvider: () -> Long = { positionMs },
     durationMsProvider: () -> Long = { durationMs },
-    bufferedPositionMsProvider: () -> Long = { bufferedPositionMs }
+    bufferedPositionMsProvider: () -> Long = { bufferedPositionMs },
+    videoScale: Int = 0,
+    onVideoScaleDialogRequest: (() -> Unit)? = null,
+    onSubtitleStyleDialogRequest: (() -> Unit)? = null
 ) {
     val tokens = LocalAnimeTvTokens.current
     val colors = LocalAnimeTvColors.current
@@ -835,9 +869,13 @@ internal fun PlaybackOsdContent(
     val readBufferedPositionMs by rememberReferentialUpdatedState(bufferedPositionMsProvider)
 
     val hasError = !errorMessage.isNullOrBlank()
-    val menuZones = remember(episodes.isNotEmpty(), seasons.isNotEmpty(), related.isNotEmpty(), recommendations.isNotEmpty()) {
+    val hasGenresZone = onToggleWatchlist != null ||
+        onTrackingClick != null ||
+        !metadataFormat.isNullOrBlank() ||
+        metadataGenres.isNotEmpty()
+    val menuZones = remember(hasGenresZone, episodes.isNotEmpty(), seasons.isNotEmpty(), related.isNotEmpty(), recommendations.isNotEmpty()) {
         buildList {
-            add(PlaybackMenuZone.GENRES)
+            if (hasGenresZone) add(PlaybackMenuZone.GENRES)
             add(PlaybackMenuZone.SETTINGS)
             add(PlaybackMenuZone.TRACKS)
             if (episodes.isNotEmpty()) add(PlaybackMenuZone.EPISODES)
@@ -864,9 +902,9 @@ internal fun PlaybackOsdContent(
             }
         }
     }
-    LaunchedEffect(osdVisible, hasError) {
+    LaunchedEffect(osdVisible, hasError, menuZones) {
         if (!osdVisible && !hasError) {
-            activeZone = PlaybackMenuZone.GENRES
+            activeZone = menuZones.firstOrNull() ?: PlaybackMenuZone.SETTINGS
         }
     }
 
@@ -943,6 +981,7 @@ internal fun PlaybackOsdContent(
         return false
     }
 
+    val autoSkippedRanges = remember(selectedEpisodeId, skipRanges) { mutableSetOf<SkipRange>() }
     val activeSkip by remember(hasError, skipRanges) {
         derivedStateOf {
             if (hasError) null
@@ -965,8 +1004,9 @@ internal fun PlaybackOsdContent(
 
     LaunchedEffect(activeSkip, osdVisible, autoSkipIntro) {
         val range = activeSkip ?: return@LaunchedEffect
-        if (!osdVisible && autoSkipIntro) {
+        if (!osdVisible && autoSkipIntro && range !in autoSkippedRanges) {
             delay(1_800L)
+            autoSkippedRanges.add(range)
             currentImmediateSeek(((range.endSeconds + 1.0) * 1000.0).toLong())
         }
     }
@@ -1008,7 +1048,9 @@ internal fun PlaybackOsdContent(
     var gestureSeekMs by remember(selectedEpisodeId) { mutableStateOf<Long?>(null) }
     LaunchedEffect(gestureSeekMs) {
         val target = gestureSeekMs ?: return@LaunchedEffect
-        snapshotFlow { readPositionMs() }.first { abs(it - target) < 1_000L }
+        withTimeoutOrNull(2_000L) {
+            snapshotFlow { readPositionMs() }.first { abs(it - target) < 1_000L }
+        }
         gestureSeekMs = null
     }
     fun performDeltaSeek(direction: Int) {
@@ -1016,6 +1058,8 @@ internal fun PlaybackOsdContent(
         val base = gestureSeekMs ?: readPositionMs()
         val deltaMs = direction * currentSeekSeconds.coerceAtLeast(1) * 1_000L
         val target = (base + deltaMs).let { if (end > 0L) it.coerceIn(0L, end) else it.coerceAtLeast(0L) }
+        val targetSec = target / 1000.0
+        autoSkippedRanges.removeAll { targetSec < it.startSeconds || targetSec >= it.endSeconds }
         gestureSeekMs = target
         currentDebouncedSeek(target)
         if (!currentOsdVisible) {
@@ -1036,6 +1080,19 @@ internal fun PlaybackOsdContent(
     var lastTapTime by remember { mutableStateOf(0L) }
     var lastTapSide by remember { mutableIntStateOf(0) }
     var pendingTapJob by remember { mutableStateOf<Job?>(null) }
+
+    LaunchedEffect(osdVisible, settingsOverlayOpen, hasError) {
+        if (osdVisible || settingsOverlayOpen || hasError) {
+            pendingTapJob?.cancel()
+            pendingTapJob = null
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            pendingTapJob?.cancel()
+            pendingTapJob = null
+        }
+    }
 
     var localRippleSide by remember { mutableStateOf<Int?>(null) }
     var localRippleNonce by remember { mutableIntStateOf(0) }
@@ -1070,7 +1127,7 @@ internal fun PlaybackOsdContent(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .onFocusChanged { hasPlayerFocus = it.hasFocus }
+            .onFocusChanged { hasPlayerFocus = it.isFocused }
             .focusRequester(rootFocusRequester)
             .onPreviewKeyEvent { event ->
                 if (currentSettingsOverlayOpen || event.type != KeyEventType.KeyDown) {
@@ -1418,7 +1475,7 @@ internal fun PlaybackOsdContent(
                                 downX > size.width * 0.8f -> 2
                                 else -> 0
                             }
-                            if (tapSide == 0 || hasError) {
+                            if (tapSide == 0 || hasError || disableTouchGestures) {
                                 pendingTapJob?.cancel()
                                 pendingTapJob = null
                                 lastTapTime = 0L
@@ -1442,8 +1499,10 @@ internal fun PlaybackOsdContent(
                                     pendingTapJob?.cancel()
                                     pendingTapJob = coroutineScope.launch {
                                         delay(300L)
-                                        currentBumpInteraction()
-                                        currentOpenOsdZone(PlaybackMenuZone.TRACKS)
+                                        if (!currentSettingsOverlayOpen && !currentReadOsdVisible() && !hasError) {
+                                            currentBumpInteraction()
+                                            currentOpenOsdZone(PlaybackMenuZone.TRACKS)
+                                        }
                                         lastTapTime = 0L
                                         lastTapSide = 0
                                     }
@@ -1552,6 +1611,9 @@ internal fun PlaybackOsdContent(
             onPlaybackSpeedDialogRequest = onPlaybackSpeedDialogRequest,
             onStreamServerDialogRequest = onStreamServerDialogRequest,
             onPlaybackQualityDialogRequest = onPlaybackQualityDialogRequest,
+            videoScale = videoScale,
+            onVideoScaleDialogRequest = onVideoScaleDialogRequest,
+            onSubtitleStyleDialogRequest = onSubtitleStyleDialogRequest,
             onStreamTypeDialogRequest = onStreamTypeDialogRequest,
             onSubtitlesDialogRequest = onSubtitlesDialogRequest,
             onAudioLanguageDialogRequest = onAudioLanguageDialogRequest,
@@ -1603,6 +1665,8 @@ internal fun PlaybackOsdContent(
             onMoveZone = { d -> moveZone(d) },
             onSeekDelta = { direction -> currentPerformDeltaSeek(direction) },
             onSeekTarget = { target ->
+                val targetSec = target / 1000.0
+                autoSkippedRanges.removeAll { targetSec < it.startSeconds || targetSec >= it.endSeconds }
                 gestureSeekMs = target
                 currentDebouncedSeek(target)
                 bumpInteraction()
@@ -1639,67 +1703,69 @@ internal fun PlaybackOsdContent(
                     .fillMaxSize()
                     .graphicsLayer { alpha = touchActionsAlpha }
             ) {
-                if (showTouchActions) {
-                    PlaybackTouchCircleButton(
-                        icon = IconGlyphs.Back,
-                        buttonSize = tokens.fs25 + tokens.u * 2f,
-                        iconSize = fsSp(tokens.fs25),
-                        onClick = onBack,
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(
-                                start = tokens.u * 3f,
-                                top = tokens.u * 3f + (if (tokens.portrait) tokens.sysStatHeight else 0.dp)
-                            )
-                    )
-                    val hasDuration by remember { derivedStateOf { readDurationMs() > 0L } }
-                    val showCenterTouchControls = !(isLoading && !hasDuration) && !hasError
-                    if (showCenterTouchControls) {
-                        val sideButtonSize = tokens.fs30 + tokens.u * 3f
-                        Row(
-                            modifier = Modifier.align(Alignment.Center),
-                            horizontalArrangement = Arrangement.spacedBy(tokens.vw * 8f),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (hasPrevious) {
-                                PlaybackTouchCircleButton(
-                                    icon = IconGlyphs.Previous,
-                                    buttonSize = sideButtonSize,
-                                    iconSize = fsSp(tokens.fs30),
-                                    onClick = {
-                                        onPreviousEpisode()
-                                        bumpInteraction()
-                                    }
-                                )
-                            } else {
-                                Spacer(Modifier.size(sideButtonSize))
-                            }
+                PlaybackTouchCircleButton(
+                    icon = IconGlyphs.Back,
+                    buttonSize = tokens.fs25 + tokens.u * 2f,
+                    iconSize = fsSp(tokens.fs25),
+                    enabled = showTouchActions,
+                    onClick = onBack,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(
+                            start = tokens.u * 3f,
+                            top = tokens.u * 3f + (if (tokens.portrait) tokens.sysStatHeight else 0.dp)
+                        )
+                )
+                val hasDuration by remember { derivedStateOf { readDurationMs() > 0L } }
+                val showCenterTouchControls = !(isLoading && !hasDuration) && !hasError
+                if (showCenterTouchControls) {
+                    val sideButtonSize = tokens.fs30 + tokens.u * 3f
+                    Row(
+                        modifier = Modifier.align(Alignment.Center),
+                        horizontalArrangement = Arrangement.spacedBy(tokens.vw * 8f),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (hasPrevious) {
                             PlaybackTouchCircleButton(
-                                icon = when {
-                                    isEnded -> IconGlyphs.Replay
-                                    isPlaying -> IconGlyphs.Pause
-                                    else -> IconGlyphs.Play
-                                },
-                                buttonSize = tokens.fs60 + tokens.u * 6f,
-                                iconSize = fsSp(tokens.fs60),
+                                icon = IconGlyphs.Previous,
+                                buttonSize = sideButtonSize,
+                                iconSize = fsSp(tokens.fs30),
+                                enabled = showTouchActions,
                                 onClick = {
-                                    onTogglePlay(true)
-                                    if (!isPlaying) osdVisible = false
+                                    onPreviousEpisode()
+                                    bumpInteraction()
                                 }
                             )
-                            if (hasNext) {
-                                PlaybackTouchCircleButton(
-                                    icon = IconGlyphs.Next,
-                                    buttonSize = sideButtonSize,
-                                    iconSize = fsSp(tokens.fs30),
-                                    onClick = {
-                                        onNextEpisode()
-                                        bumpInteraction()
-                                    }
-                                )
-                            } else {
-                                Spacer(Modifier.size(sideButtonSize))
+                        } else {
+                            Spacer(Modifier.size(sideButtonSize))
+                        }
+                        PlaybackTouchCircleButton(
+                            icon = when {
+                                isEnded -> IconGlyphs.Replay
+                                isPlaying -> IconGlyphs.Pause
+                                else -> IconGlyphs.Play
+                            },
+                            buttonSize = tokens.fs60 + tokens.u * 6f,
+                            iconSize = fsSp(tokens.fs60),
+                            enabled = showTouchActions,
+                            onClick = {
+                                onTogglePlay(true)
+                                if (!isPlaying) osdVisible = false
                             }
+                        )
+                        if (hasNext) {
+                            PlaybackTouchCircleButton(
+                                icon = IconGlyphs.Next,
+                                buttonSize = sideButtonSize,
+                                iconSize = fsSp(tokens.fs30),
+                                enabled = showTouchActions,
+                                onClick = {
+                                    onNextEpisode()
+                                    bumpInteraction()
+                                }
+                            )
+                        } else {
+                            Spacer(Modifier.size(sideButtonSize))
                         }
                     }
                 }
@@ -1957,7 +2023,10 @@ private fun PlaybackMetaLayer(
     onStreamTypeDialogRequest: () -> Unit,
     onSubtitlesDialogRequest: (() -> Unit)?,
     onAudioLanguageDialogRequest: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    videoScale: Int = 0,
+    onVideoScaleDialogRequest: (() -> Unit)? = null,
+    onSubtitleStyleDialogRequest: (() -> Unit)? = null
 ) {
     val tokens = LocalAnimeTvTokens.current
     val colors = LocalAnimeTvColors.current
@@ -2277,6 +2346,14 @@ private fun PlaybackMetaLayer(
             if (onPlaybackQualityDialogRequest != null) {
                 add(PlaybackChipSpec("quality", qualityIcon, qualityLabel) { onPlaybackQualityDialogRequest() })
             }
+            if (onVideoScaleDialogRequest != null) {
+                val scaleLabel = when (videoScale.coerceIn(0, 2)) {
+                    1 -> "Cover"
+                    2 -> "Stretch"
+                    else -> "Normal"
+                }
+                add(PlaybackChipSpec("vscale", IconGlyphs.AspectRatio, scaleLabel) { onVideoScaleDialogRequest() })
+            }
             if (hasSubStream || hasDubStream) {
                 val streamTypeIcon = when (currentStreamType) {
                     PlaybackStreamType.SUB -> ICON_SUBTITLES
@@ -2299,6 +2376,9 @@ private fun PlaybackMetaLayer(
                         subTrackChipLabel
                     ) { onSubtitlesDialogRequest() }
                 )
+            }
+            if (onSubtitleStyleDialogRequest != null) {
+                add(PlaybackChipSpec("substyle", IconGlyphs.BrandFamily, "Sub Style") { onSubtitleStyleDialogRequest() })
             }
             add(
                 PlaybackChipSpec(
@@ -2435,11 +2515,9 @@ private fun PbMenuChip(
                 focused = active
                 if (active) onFocused()
             }
-            .focusProperties { canFocus = focusEnabled }
-            .navigationClickable(enabled = clickEnabled, onClick = onClick)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .focusProperties { canFocus = focusEnabled }
-            .navigationFocusable(enabled = focusEnabled)
+            .navigationClickable(enabled = clickEnabled, onClick = onClick)
             .padding(horizontal = tokens.u * 0.8f, vertical = tokens.u * 0.2f),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.4f)
@@ -3399,7 +3477,7 @@ private fun PlaybackEpisodesSection(
                     }
                 }
         ) {
-            itemsIndexed(pageEpisodes, key = { _, ep -> ep.id }) { idx, ep ->
+            itemsIndexed(pageEpisodes, key = { idx, ep -> "${ep.id}_$idx" }) { idx, ep ->
                 val isPlaying = ep.id == selectedEpisodeId
                 var focused by remember(ep.id) { mutableStateOf(false) }
                 val interactionSource = remember { MutableInteractionSource() }
@@ -3453,13 +3531,11 @@ private fun PlaybackEpisodesSection(
                                     else -> false
                                 }
                             }
+                            .then(if (idx == activeFocusTileIdx) Modifier.focusRequester(focusRequester) else Modifier)
                             .focusProperties { canFocus = active && focusEnabled }
                             .navigationClickable(enabled = focusEnabled) {
                                 onEpisodeSelected(ep)
-                            }
-                            .then(if (idx == activeFocusTileIdx) Modifier.focusRequester(focusRequester) else Modifier)
-                            .focusProperties { canFocus = active && focusEnabled }
-                            .navigationFocusable(enabled = active && focusEnabled),
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         val thumbModel = remember(ep.imageUrl, imageCdn, epThumbW, epThumbH, platformContext) {
@@ -3716,7 +3792,8 @@ private fun PlaybackTouchCircleButton(
     buttonSize: Dp,
     iconSize: TextUnit,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
     val colors = LocalAnimeTvColors.current
     val playClickSound = LocalNavigationSound.current
@@ -3737,7 +3814,7 @@ private fun PlaybackTouchCircleButton(
             .background(bgColor)
             .hoverable(interactionSource)
             .focusProperties { canFocus = false }
-            .clickable(interactionSource = interactionSource, indication = null) {
+            .clickable(interactionSource = interactionSource, indication = null, enabled = enabled) {
                 playClickSound()
                 onClick()
             },
@@ -3927,7 +4004,6 @@ private fun PlaybackSkipEventPill(
             .hoverable(interactionSource)
             .onFocusChanged { focused = it.hasFocus }
             .navigationClickable(enabled = interactive, onClick = onSkip)
-            .navigationFocusable(enabled = interactive)
     ) {
         if (autoSkip) {
             Box(

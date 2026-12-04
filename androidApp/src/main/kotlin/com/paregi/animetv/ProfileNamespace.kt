@@ -10,7 +10,11 @@ class ProfileNamespace {
         this.prefix = prefix
     }
 
-    fun key(name: String): String = prefix + name
+    fun key(name: String): String = key(prefix, name)
 
-    fun storeKey(name: String): String = "viewstorage_" + prefix + name
+    fun storeKey(name: String): String = storeKey(prefix, name)
+
+    fun key(prefix: String, name: String): String = prefix + name
+
+    fun storeKey(prefix: String, name: String): String = "viewstorage_" + prefix + name
 }

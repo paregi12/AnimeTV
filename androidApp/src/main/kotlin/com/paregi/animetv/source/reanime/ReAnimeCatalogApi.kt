@@ -20,10 +20,12 @@ import java.util.Locale
 
 /** ReAnime catalog endpoints, filters, response decoding, and offset pagination. */
 internal class ReAnimeCatalogApi(
-    private val requestBytes: SourceRequestBytes
+    private val requestBytes: SourceRequestBytes,
+    private val cacheGeneration: () -> Long = { 0L }
 ) : SourceCatalogApi {
+    private data class DetailCacheKey(val cacheGen: Long, val root: String, val sourceId: String)
     private data class CachedDetail(val root: JSONObject, val timestampMs: Long)
-    private val animeDetailCache = LruCache<String, CachedDetail>(32)
+    private val animeDetailCache = LruCache<DetailCacheKey, CachedDetail>(32)
     override suspend fun search(filters: SearchFilters, page: Int, source: CatalogSource): SearchPage {
         val safePage = page.coerceAtLeast(1)
         val offset = (safePage - 1) * PAGE_SIZE
@@ -55,7 +57,7 @@ internal class ReAnimeCatalogApi(
         }
         return SearchPage(
             results = items.toAnimeList(),
-            page = page,
+            page = safePage,
             hasNextPage = hasNextPage
         )
     }
@@ -147,7 +149,7 @@ internal class ReAnimeCatalogApi(
     }
 
     private suspend fun fetchAnimeDetailRoot(sourceId: String, source: CatalogSource): JSONObject {
-        val cacheKey = "${source.root}|$sourceId"
+        val cacheKey = DetailCacheKey(cacheGeneration(), source.root, sourceId)
         val now = SystemClock.elapsedRealtime()
         animeDetailCache.get(cacheKey)?.takeIf { now - it.timestampMs < DETAIL_CACHE_TTL_MS }?.let {
             return it.root
@@ -165,7 +167,8 @@ internal class ReAnimeCatalogApi(
             mapOf(
                 "Accept" to "application/json, text/plain, */*",
                 "Referer" to "${source.root}/home"
-            )
+            ),
+            source
         )
         return JSONObject(bytes.toString(StandardCharsets.UTF_8))
     }

@@ -17,6 +17,7 @@ import com.paregi.animetv.AndroidNetworkStack
 import com.paregi.animetv.readBoundedBytes
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import kotlinx.coroutines.CancellationException
 import java.io.ByteArrayInputStream
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
@@ -90,7 +91,7 @@ internal class GotakuSync(private val networkStack: AndroidNetworkStack) {
 
     fun current(baseUrl: String): Credentials {
         ensureSync(baseUrl)
-        return readStoredCredentials() ?: Credentials(
+        return readStoredCredentials(baseUrl) ?: Credentials(
             AndroidGotakuCrypto.DEFAULT_API_VERSION,
             AndroidGotakuCrypto.DEFAULT_API_SEED,
             AndroidGotakuCrypto.DEFAULT_HKDF_INFO,
@@ -99,14 +100,25 @@ internal class GotakuSync(private val networkStack: AndroidNetworkStack) {
 
     private fun ensureSync(baseUrl: String) {
         val normalized = baseUrl.trimEnd('/')
-        if (normalized.isEmpty() || initialSyncBaseUrl == normalized) return
+        if (normalized.isEmpty()) return
         synchronized(this) {
             if (initialSyncBaseUrl == normalized) return
             initialSyncBaseUrl = normalized
         }
-        if (readStoredCredentials() != null) return
+        if (readStoredCredentials(normalized) != null) return
         Thread({
-            runCatching { sync(normalized, force = false, replaceStored = false) }
+            val result = try {
+                sync(normalized, force = false, replaceStored = false)
+            } catch (_: CancellationException) {
+                null
+            } catch (_: Exception) {
+                null
+            }
+            if (result == null) {
+                synchronized(this) {
+                    if (initialSyncBaseUrl == normalized) initialSyncBaseUrl = null
+                }
+            }
         }, "GotakuCredSync").apply {
             isDaemon = true
             start()
@@ -116,11 +128,11 @@ internal class GotakuSync(private val networkStack: AndroidNetworkStack) {
     fun sync(baseUrl: String, force: Boolean = false, replaceStored: Boolean = force): Credentials? {
         val normalizedBaseUrl = baseUrl.trimEnd('/')
         if (!force) {
-            readStoredCredentials()?.let { return it }
+            readStoredCredentials(normalizedBaseUrl)?.let { return it }
         }
         val parsedBase = runCatching { normalizedBaseUrl.toHttpUrl() }.getOrNull()
         if (parsedBase == null || parsedBase.scheme != "https" || parsedBase.host.isEmpty()) {
-            return readStoredCredentials()
+            return readStoredCredentials(normalizedBaseUrl)
         }
         val trustedHost = parsedBase.host
 
@@ -136,8 +148,13 @@ internal class GotakuSync(private val networkStack: AndroidNetworkStack) {
         }
 
         if (waitLatch != null) {
-            runCatching { waitLatch.await(TIMEOUT_SEC, TimeUnit.SECONDS) }
-            return readStoredCredentials()
+            try {
+                waitLatch.await(TIMEOUT_SEC, TimeUnit.SECONDS)
+            } catch (interrupted: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw CancellationException("Gotaku credential sync interrupted", interrupted)
+            }
+            return readStoredCredentials(normalizedBaseUrl)
         }
 
         val sessionId = syncSessionCounter.incrementAndGet()
@@ -179,7 +196,7 @@ internal class GotakuSync(private val networkStack: AndroidNetworkStack) {
         try {
             if (Looper.myLooper() == Looper.getMainLooper()) {
                 Log.w(TAG, "Skipping blocking WebView sync on main thread")
-                return readStoredCredentials()
+                return readStoredCredentials(normalizedBaseUrl)
             }
 
             val bridge = JsBridge(
@@ -227,7 +244,12 @@ internal class GotakuSync(private val networkStack: AndroidNetworkStack) {
                 }
             }
 
-            captureLatch.await(TIMEOUT_SEC, TimeUnit.SECONDS)
+            try {
+                captureLatch.await(TIMEOUT_SEC, TimeUnit.SECONDS)
+            } catch (interrupted: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw CancellationException("Gotaku credential sync interrupted", interrupted)
+            }
 
             val seed: ByteArray?
             val version: String?
@@ -243,14 +265,15 @@ internal class GotakuSync(private val networkStack: AndroidNetworkStack) {
             if (seed != null && version != null && infoOk && seed.size == 32 && version.all { it.isDigit() }) {
                 val creds = Credentials(version, seed, info)
                 if (verifyCredentials(normalizedBaseUrl, creds)) {
-                    return promoteCapture(creds, replaceAny = replaceStored)
+                    return promoteCapture(creds, trustedHost, replaceAny = replaceStored)
                 }
                 Log.w(TAG, "Captured credentials failed the API decrypt oracle — discarded")
-                return readStoredCredentials()
+                return readStoredCredentials(normalizedBaseUrl)
             }
 
-            return readStoredCredentials()
+            return readStoredCredentials(normalizedBaseUrl)
         } finally {
+            currentPageUrl = null
             handler.post {
                 runCatching {
                     webViewRef.getAndSet(null)?.apply {
@@ -412,25 +435,37 @@ internal class GotakuSync(private val networkStack: AndroidNetworkStack) {
         }
     }
 
-    private fun promoteCapture(creds: Credentials, replaceAny: Boolean): Credentials {
+    private fun promoteCapture(creds: Credentials, host: String, replaceAny: Boolean): Credentials {
         val stored = readStoredCredentials()
+        val storedHost = preferences.getString(PREF_API_HOST_KEY, null)
+        val hostChanged = storedHost != null && !storedHost.equals(host, ignoreCase = true)
         val credsVer = creds.version.toLongOrNull() ?: 0L
         val storedVer = stored?.version?.toLongOrNull() ?: -1L
         val better = replaceAny ||
+            hostChanged ||
             stored == null ||
             credsVer > storedVer ||
             (creds.version == stored.version && creds != stored)
         if (better) {
-            saveStoredCredentials(creds)
+            saveStoredCredentials(creds, host)
             return creds
         }
         return stored
     }
 
-    fun readStoredCredentials(): Credentials? {
+    fun readStoredCredentials(): Credentials? = readStoredCredentials(expectedBaseUrl = null)
+
+    private fun readStoredCredentials(expectedBaseUrl: String?): Credentials? {
         val prefs = preferences
         if (!prefs.contains(PREF_API_SEED_KEY) || !prefs.contains(PREF_API_VERSION_KEY)) {
             return null
+        }
+        if (expectedBaseUrl != null) {
+            val expectedHost = runCatching { expectedBaseUrl.trimEnd('/').toHttpUrl().host }.getOrNull()
+            val storedHost = prefs.getString(PREF_API_HOST_KEY, null)
+            if (expectedHost != null && storedHost != null && !storedHost.equals(expectedHost, ignoreCase = true)) {
+                return null
+            }
         }
         val ver = prefs.getString(PREF_API_VERSION_KEY, null) ?: AndroidGotakuCrypto.DEFAULT_API_VERSION
         val seedStr = prefs.getString(PREF_API_SEED_KEY, null) ?: return null
@@ -443,12 +478,13 @@ internal class GotakuSync(private val networkStack: AndroidNetworkStack) {
         return Credentials(ver, seed, info)
     }
 
-    private fun saveStoredCredentials(creds: Credentials) {
+    private fun saveStoredCredentials(creds: Credentials, host: String) {
         val seedStr = creds.seed.joinToString(",") { it.toInt().toString() }
         preferences.edit()
             .putString(PREF_API_SEED_KEY, seedStr)
             .putString(PREF_API_VERSION_KEY, creds.version)
             .putString(PREF_HKDF_INFO_KEY, creds.info)
+            .putString(PREF_API_HOST_KEY, host)
             .apply()
         Log.d(TAG, "Saved Gotaku credentials: version=${creds.version}, info=${creds.info}")
     }
@@ -460,6 +496,7 @@ internal class GotakuSync(private val networkStack: AndroidNetworkStack) {
         const val PREF_API_SEED_KEY = "gotaku_api_seed"
         const val PREF_API_VERSION_KEY = "gotaku_api_version"
         const val PREF_HKDF_INFO_KEY = "gotaku_hkdf_info"
+        const val PREF_API_HOST_KEY = "gotaku_api_host"
         const val USER_AGENT = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/136.0.0.0 Mobile Safari/537.36"
         val BLOCKED_FETCH_DESTS = setOf("image", "style", "font", "media", "audio", "video", "track", "manifest")
         val BLOCKED_ASSET_EXTENSIONS = listOf(

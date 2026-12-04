@@ -29,7 +29,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -64,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.paregi.animetv.LocalNavigationSound
+import com.paregi.animetv.PlatformQrCode
 import com.paregi.animetv.core.theme.ANIME_TV_THEME_IDS
 import com.paregi.animetv.core.theme.IconGlyphs
 import com.paregi.animetv.core.theme.LocalAnimeTvColors
@@ -205,18 +205,9 @@ internal fun SettingsScreen(
     val inputModeManager = LocalInputModeManager.current
     val firstItemRequester = remember { FocusRequester() }
     var panelHasFocus by remember { mutableStateOf(false) }
+    var lastFocusedRequester by remember { mutableStateOf<FocusRequester?>(null) }
 
-    var needReload by remember { mutableStateOf(false) }
     val currentOnReloadNeeded by rememberUpdatedState(onReloadNeeded)
-    fun flushReloadIfNeeded() {
-        if (needReload) {
-            needReload = false
-            currentOnReloadNeeded()
-        }
-    }
-    DisposableEffect(Unit) {
-        onDispose { flushReloadIfNeeded() }
-    }
 
     var activeValuePicker by remember { mutableStateOf<ValuePickerType?>(null) }
     var performanceDialog by remember { mutableStateOf(false) }
@@ -261,7 +252,14 @@ internal fun SettingsScreen(
             !panelHasFocus
         ) {
             yield()
-            runCatching { firstItemRequester.requestFocus() }
+            val targetRequester = lastFocusedRequester ?: firstItemRequester
+            val restored = runCatching { targetRequester.requestFocus() }.getOrDefault(false)
+            if (!restored && targetRequester !== firstItemRequester) {
+                val groupRestored = runCatching { groupRequesters[focusedGroupIndex].requestFocus() }.getOrDefault(false)
+                if (!groupRestored) {
+                    runCatching { firstItemRequester.requestFocus() }
+                }
+            }
         }
     }
 
@@ -284,7 +282,7 @@ internal fun SettingsScreen(
                     loginDialog = loginDialog?.copy(authorizing = true)
                 }
                 is LoginPollResult.Complete -> {
-                    onAccountStateChange(accountRepository.readAccounts())
+                    runCatching { accountRepository.readAccounts() }.onSuccess(onAccountStateChange)
                     loginDialog = null
                     showToast(
                         if (session.provider == AccountProvider.ANILIST) "AniList login successful"
@@ -435,9 +433,18 @@ internal fun SettingsScreen(
     val groupHeaderIndices = remember { listOf(0, 2, 4, 6, 8, 10, 12, 14) }
     val sectionSpacing = tokens.u * 1.0f
 
-    fun groupRowModifier(groupIndex: Int, requester: FocusRequester? = null): Modifier =
-        (if (requester != null) Modifier.focusRequester(requester) else Modifier)
-            .onFocusChanged { if (it.hasFocus) focusedGroupIndex = groupIndex }
+    @Composable
+    fun groupRowModifier(groupIndex: Int, requester: FocusRequester? = null): Modifier {
+        val rowRequester = requester ?: remember { FocusRequester() }
+        return Modifier
+            .focusRequester(rowRequester)
+            .onFocusChanged {
+                if (it.hasFocus) {
+                    focusedGroupIndex = groupIndex
+                    lastFocusedRequester = rowRequester
+                }
+            }
+    }
 
     var groupJumpJob by remember { mutableStateOf<Job?>(null) }
     fun jumpToSettingsGroup(delta: Int) {
@@ -471,7 +478,6 @@ internal fun SettingsScreen(
                     }
                     Key.Escape -> if (onClose != null) {
                         playClickSound()
-                        flushReloadIfNeeded()
                         onClose()
                         true
                     } else false
@@ -483,7 +489,6 @@ internal fun SettingsScreen(
         SettingsPanelHeader(
             onBack = if (tokens.portrait && onClose != null) {
                 {
-                    flushReloadIfNeeded()
                     onClose()
                 }
             } else null
@@ -722,15 +727,15 @@ internal fun SettingsScreen(
                     items = listOf(
                         SettingsCardItem.Toggle(
                             item = SettingToggle("AniList Slideshow", settings.aniListSlideshow) {
-                                needReload = true
                                 onChange(settings.copy(aniListSlideshow = it))
+                                currentOnReloadNeeded()
                             },
                             modifier = groupRowModifier(4, groupRequesters[4])
                         ),
                         SettingsCardItem.Toggle(
                             item = SettingToggle("HiRes AniList Banner", settings.highResolutionBanners) {
-                                needReload = true
                                 onChange(settings.copy(highResolutionBanners = it))
+                                currentOnReloadNeeded()
                             },
                             modifier = groupRowModifier(4)
                         ),
@@ -742,8 +747,8 @@ internal fun SettingsScreen(
                         ),
                         SettingsCardItem.Toggle(
                             item = SettingToggle("Chinese Anime", settings.includeChineseAnime) {
-                                needReload = true
                                 onChange(settings.copy(includeChineseAnime = it))
+                                currentOnReloadNeeded()
                             },
                             modifier = groupRowModifier(4)
                         ),
@@ -875,8 +880,9 @@ internal fun SettingsScreen(
                         }
                     },
                     onLogoutRequest = { logoutConfirmation = it },
-                    firstRowModifier = Modifier.focusRequester(groupRequesters[6]),
-                    rowFocusChanged = { if (it) focusedGroupIndex = 6 },
+                    rowModifier = { isFirst ->
+                        groupRowModifier(6, if (isFirst) groupRequesters[6] else null)
+                    },
                     showTitle = false,
                     modifier = Modifier.padding(bottom = sectionSpacing)
                 )
@@ -1158,7 +1164,14 @@ internal fun SettingsScreen(
         }
         AboutPopupDialog(
             visible = true,
-            qrImageUrl = "https://api.qrserver.com/v1/create-qr-code/?size=256x256&data=${encodeUrlParam(uri)}",
+            qrContent = {
+                Box(
+                    modifier = Modifier.size(tokens.u * 20f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    PlatformQrCode(uri)
+                }
+            },
             caption = caption,
             onClick = {
                 runCatching { uriHandler.openUri(uri) }
@@ -1285,8 +1298,7 @@ private fun SettingsPanelHeader(onBack: (() -> Unit)?) {
                     .background(backHighlight)
                     .hoverable(interactionSource = interactionSource)
                     .onFocusChanged { backFocused = it.hasFocus }
-                    .navigationClickable(onClick = onBack)
-                    .navigationFocusable(),
+                    .navigationClickable(onClick = onBack),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -1322,11 +1334,13 @@ private fun DiagnosticLogsDialog(
     onDismiss: () -> Unit
 ) {
     val tokens = LocalAnimeTvTokens.current
+    val colors = LocalAnimeTvColors.current
     val playClickSound = LocalNavigationSound.current
     val shadowsDisabled = LocalPerformanceEffects.current.performanceEffectDisabled(2)
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val closeFocusRequester = remember { FocusRequester() }
+    var logsFocused by remember { mutableStateOf(false) }
     val logLines = remember(logs, loading) {
         if (loading) emptyList() else logs.lines()
     }
@@ -1383,14 +1397,6 @@ private fun DiagnosticLogsDialog(
                                 onDismiss()
                                 true
                             }
-                            Key.DirectionUp -> {
-                                scope.launch { listState.scrollBy(-180f) }
-                                true
-                            }
-                            Key.DirectionDown -> {
-                                scope.launch { listState.scrollBy(180f) }
-                                true
-                            }
                             Key.PageUp -> {
                                 scope.launch { listState.scrollBy(-600f) }
                                 true
@@ -1445,7 +1451,28 @@ private fun DiagnosticLogsDialog(
                             .fillMaxWidth()
                             .clip(logSurfaceShape)
                             .background(Color(0xFF141418))
-                            .border(1.dp, ModalBorderColor, logSurfaceShape)
+                            .border(
+                                if (logsFocused) 1.5.dp else 1.dp,
+                                if (logsFocused) colors.accent1 else ModalBorderColor,
+                                logSurfaceShape
+                            )
+                            .focusProperties { canFocus = !loading }
+                            .onFocusChanged { logsFocused = it.hasFocus }
+                            .navigationFocusable(enabled = !loading)
+                            .onPreviewKeyEvent { event ->
+                                if (event.type != KeyEventType.KeyDown || loading) return@onPreviewKeyEvent false
+                                when (event.key) {
+                                    Key.DirectionUp -> if (listState.canScrollBackward) {
+                                        scope.launch { listState.scrollBy(-180f) }
+                                        true
+                                    } else false
+                                    Key.DirectionDown -> if (listState.canScrollForward) {
+                                        scope.launch { listState.scrollBy(180f) }
+                                        true
+                                    } else false
+                                    else -> false
+                                }
+                            }
                     ) {
                         if (loading) {
                             Box(
@@ -1472,7 +1499,7 @@ private fun DiagnosticLogsDialog(
                             ) {
                                 itemsIndexed(
                                     logLines,
-                                    key = { idx, _ -> idx },
+                                    key = { idx, line -> "${idx}_${line.hashCode()}" },
                                     contentType = { _, _ -> "log_line" }
                                 ) { _, line ->
                                     Text(
@@ -1540,9 +1567,8 @@ private fun LogcatButton(
             )
             .hoverable(interactionSource = interactionSource)
             .onFocusChanged { focused = it.hasFocus }
-            .navigationClickable(onClick = onClick)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-            .navigationFocusable()
+            .navigationClickable(onClick = onClick)
             .padding(horizontal = tokens.u * 1.2f, vertical = tokens.u * 0.65f),
         horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.4f),
         verticalAlignment = Alignment.CenterVertically
@@ -1565,19 +1591,5 @@ private fun LogcatButton(
             softWrap = false,
             overflow = TextOverflow.Ellipsis
         )
-    }
-}
-
-private fun encodeUrlParam(value: String): String = buildString {
-    val hex = "0123456789ABCDEF"
-    value.encodeToByteArray().forEach { byte ->
-        val code = byte.toInt() and 0xFF
-        val safe = code in 0x41..0x5A || code in 0x61..0x7A || code in 0x30..0x39 ||
-            code == 0x2D || code == 0x5F || code == 0x2E || code == 0x7E
-        if (safe) append(code.toChar()) else {
-            append('%')
-            append(hex[code shr 4])
-            append(hex[code and 0x0F])
-        }
     }
 }

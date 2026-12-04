@@ -32,11 +32,13 @@ internal val animeStateSaver = listSaver<Anime?, String>(
             anime.latestDubEpisode.toString(),
             anime.malId.orEmpty(),
             anime.aniListId.orEmpty(),
-            anime.sourceIndex.toString()
+            anime.sourceIndex.toString(),
+            anime.startMonth?.toString().orEmpty(),
+            anime.nextAiringEpisode?.toString().orEmpty()
         )
     },
     restore = { values ->
-        if (values.firstOrNull() != "anime" || values.size != 23) null else Anime(
+        if (values.firstOrNull() != "anime" || values.size != 25) null else Anime(
             id = values[1],
             title = values[2],
             originalTitle = values[3].takeIf(String::isNotEmpty),
@@ -47,6 +49,7 @@ internal val animeStateSaver = listSaver<Anime?, String>(
             synopsis = values[8].takeIf(String::isNotEmpty),
             genres = values[9].split(SAVER_SEPARATOR).filter(String::isNotEmpty),
             year = values[10].toIntOrNull(),
+            startMonth = values[23].toIntOrNull(),
             score = values[11].toFloatOrNull(),
             status = values[12].takeIf(String::isNotEmpty),
             duration = values[13].takeIf(String::isNotEmpty),
@@ -58,7 +61,8 @@ internal val animeStateSaver = listSaver<Anime?, String>(
             latestDubEpisode = values[19].toIntOrNull() ?: 0,
             malId = values[20].takeIf(String::isNotEmpty),
             aniListId = values[21].takeIf(String::isNotEmpty),
-            sourceIndex = values[22].toIntOrNull() ?: SourceCatalog.GOTAKU_INDEX
+            sourceIndex = values[22].toIntOrNull() ?: SourceCatalog.GOTAKU_INDEX,
+            nextAiringEpisode = values[24].toIntOrNull()
         )
     }
 )
@@ -75,11 +79,12 @@ internal val episodeStateSaver = listSaver<Episode?, String>(
             episode.durationMs.toString(),
             episode.hasSub.toString(),
             episode.hasDub.toString(),
-            episode.filler.toString()
+            episode.filler.toString(),
+            episode.imageUrl.orEmpty()
         )
     },
     restore = { values ->
-        if (values.firstOrNull() != "episode" || values.size != 10) null else Episode(
+        if (values.firstOrNull() != "episode" || values.size != 11) null else Episode(
             id = values[1],
             animeId = values[2],
             number = values[3],
@@ -88,7 +93,8 @@ internal val episodeStateSaver = listSaver<Episode?, String>(
             durationMs = values[6].toLongOrNull() ?: 0L,
             hasSub = values[7] == "true",
             hasDub = values[8] == "true",
-            filler = values[9] == "true"
+            filler = values[9] == "true",
+            imageUrl = values[10].takeIf(String::isNotEmpty)
         )
     }
 )

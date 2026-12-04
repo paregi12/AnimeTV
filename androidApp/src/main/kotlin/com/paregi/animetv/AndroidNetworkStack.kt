@@ -23,6 +23,8 @@ import java.net.InetAddress
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /** Applies the original HTTP client, DNS, and cache preferences to Android network requests. */
@@ -85,34 +87,44 @@ class AndroidNetworkStack(
         readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS,
         bypassDiskCache: Boolean = false
     ): AndroidNetworkResponse {
-        val initialConfig = activeConfig
-        var resolvedConfig = initialConfig
-        val network = clients[initialConfig] ?: synchronized(clients) {
-            resolvedConfig = activeConfig
-            clients.getOrPut(resolvedConfig) { createClients(resolvedConfig) }
+        var resolvedConfig: NetworkConfig
+        var network: NetworkClients
+        while (true) {
+            val initialConfig = activeConfig
+            resolvedConfig = initialConfig
+            network = clients[initialConfig] ?: synchronized(clients) {
+                resolvedConfig = activeConfig
+                clients.getOrPut(resolvedConfig) { createClients(resolvedConfig) }
+            }
+            if (network.tryAcquire()) break
         }
-        return if (resolvedConfig.httpClient == 0) {
-            executeWithOkHttp(
-                network = network,
-                url = url,
-                method = method,
-                headers = headers,
-                body = body,
-                connectTimeoutMs = connectTimeoutMs,
-                readTimeoutMs = readTimeoutMs,
-                bypassDiskCache = bypassDiskCache
-            )
-        } else {
-            executeWithUrlConnection(
-                network = network,
-                url = url,
-                method = method,
-                headers = headers,
-                body = body,
-                connectTimeoutMs = connectTimeoutMs,
-                readTimeoutMs = readTimeoutMs,
-                bypassDiskCache = bypassDiskCache
-            )
+        return try {
+            if (resolvedConfig.httpClient == 0) {
+                executeWithOkHttp(
+                    network = network,
+                    url = url,
+                    method = method,
+                    headers = headers,
+                    body = body,
+                    connectTimeoutMs = connectTimeoutMs,
+                    readTimeoutMs = readTimeoutMs,
+                    bypassDiskCache = bypassDiskCache
+                )
+            } else {
+                executeWithUrlConnection(
+                    network = network,
+                    url = url,
+                    method = method,
+                    headers = headers,
+                    body = body,
+                    connectTimeoutMs = connectTimeoutMs,
+                    readTimeoutMs = readTimeoutMs,
+                    bypassDiskCache = bypassDiskCache
+                )
+            }
+        } catch (t: Throwable) {
+            network.release()
+            throw t
         }
     }
 
@@ -226,7 +238,7 @@ class AndroidNetworkStack(
         }.build()
         val client = network.clientFor(connectTimeoutMs, readTimeoutMs, bypassDiskCache)
         val response = client.newCall(request).execute()
-        return AndroidNetworkResponse(response)
+        return AndroidNetworkResponse(response, onClose = network::release)
     }
 
     private fun executeWithUrlConnection(
@@ -245,17 +257,22 @@ class AndroidNetworkStack(
         } else {
             URL(url).openConnection() as HttpURLConnection
         }
-        connection.useCaches = !bypassDiskCache
-        connection.requestMethod = method
-        connection.connectTimeout = connectTimeoutMs
-        connection.readTimeout = readTimeoutMs
-        headers.forEach { (name, value) -> connection.setRequestProperty(name, value) }
-        if (body != null) {
-            connection.doOutput = true
-            connection.outputStream.use { it.write(body) }
+        try {
+            connection.useCaches = !bypassDiskCache
+            connection.requestMethod = method
+            connection.connectTimeout = connectTimeoutMs
+            connection.readTimeout = readTimeoutMs
+            headers.forEach { (name, value) -> connection.setRequestProperty(name, value) }
+            if (body != null) {
+                connection.doOutput = true
+                connection.outputStream.use { it.write(body) }
+            }
+            val status = connection.responseCode
+            return AndroidNetworkResponse(connection, status, onClose = network::release)
+        } catch (t: Throwable) {
+            runCatching { connection.disconnect() }
+            throw t
         }
-        val status = connection.responseCode
-        return AndroidNetworkResponse(connection, status)
     }
 
     private data class NetworkConfig(
@@ -277,6 +294,27 @@ class AndroidNetworkStack(
     ) : Closeable {
         private val uncachedOkHttp: OkHttpClient = okHttp.newBuilder().cache(null).build()
         private val timeoutClients = ConcurrentHashMap<TimeoutClientKey, OkHttpClient>()
+        private val activeCalls = AtomicInteger(0)
+        private val retired = AtomicBoolean(false)
+        private val closedResources = AtomicBoolean(false)
+
+        fun tryAcquire(): Boolean {
+            while (true) {
+                if (retired.get()) return false
+                val current = activeCalls.get()
+                if (activeCalls.compareAndSet(current, current + 1)) {
+                    if (!retired.get()) return true
+                    release()
+                    return false
+                }
+            }
+        }
+
+        fun release() {
+            if (activeCalls.decrementAndGet() == 0 && retired.get()) {
+                closeNow()
+            }
+        }
 
         fun clientFor(
             connectTimeoutMs: Int,
@@ -301,6 +339,13 @@ class AndroidNetworkStack(
         }
 
         override fun close() {
+            if (retired.compareAndSet(false, true) && activeCalls.get() == 0) {
+                closeNow()
+            }
+        }
+
+        private fun closeNow() {
+            if (!closedResources.compareAndSet(false, true)) return
             runCatching { okHttp.dispatcher.executorService.shutdown() }
             runCatching { okHttp.connectionPool.evictAll() }
             runCatching { okHttpCache?.close() }
@@ -340,11 +385,15 @@ internal fun InputStream.readBoundedBytes(maxBytes: Int = 16 * 1024 * 1024): Byt
 class AndroidNetworkResponse internal constructor(
     private val connection: HttpURLConnection? = null,
     val responseCode: Int,
-    private val okHttpResponse: Response? = null
+    private val okHttpResponse: Response? = null,
+    private val onClose: () -> Unit = {}
 ) : Closeable {
-    internal constructor(response: Response) : this(
+    private val closed = AtomicBoolean(false)
+
+    internal constructor(response: Response, onClose: () -> Unit = {}) : this(
         responseCode = response.code,
-        okHttpResponse = response
+        okHttpResponse = response,
+        onClose = onClose
     )
 
     val inputStream: InputStream?
@@ -363,7 +412,12 @@ class AndroidNetworkResponse internal constructor(
         getHeaderField(name)?.toLongOrNull() ?: defaultValue
 
     override fun close() {
-        okHttpResponse?.close()
-        connection?.disconnect()
+        if (!closed.compareAndSet(false, true)) return
+        try {
+            okHttpResponse?.close()
+            connection?.disconnect()
+        } finally {
+            onClose()
+        }
     }
 }

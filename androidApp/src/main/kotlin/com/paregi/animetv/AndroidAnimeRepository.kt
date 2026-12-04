@@ -37,6 +37,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
 import java.nio.charset.StandardCharsets
 import java.util.Calendar
@@ -49,23 +50,33 @@ class AndroidAnimeRepository(
 ) : AnimeRepository {
     private val sourceSelector = CatalogSourceSelector()
     private val sourceHttpClient = AndroidSourceHttpClient(networkStack, ::sourceSnapshot)
-    private val catalogApi = AndroidCatalogApi(sourceHttpClient::requestBytes, GotakuSync(networkStack))
+    private val catalogApi = AndroidCatalogApi(
+        requestBytes = { url, body, contentType, headers, source ->
+            sourceHttpClient.requestBytes(url, body, contentType, headers, source)
+        },
+        gotakuSync = GotakuSync(networkStack),
+        cacheGeneration = networkStack.cacheGeneration::get
+    )
     private val sourceAnimeLookup = SourceAnimeLookup(catalogApi)
     private val aniListClient = AniListGraphQlClient(
-        requestJsonCall = sourceHttpClient::requestJson,
+        requestJsonCall = { url, body, referer, origin ->
+            sourceHttpClient.requestJson(url, body, referer, origin)
+        },
         requestTextCall = { url, body, contentType, referer ->
             sourceHttpClient.request(url, body, contentType, referer = referer)
         }
     )
     private val aniListCatalogApi = AniListCatalogApi(aniListClient)
     private val aniListApi = AndroidAniListApi(
-        requestJsonCall = sourceHttpClient::requestJson,
+        requestJsonCall = { url, body, referer, origin ->
+            sourceHttpClient.requestJson(url, body, referer, origin)
+        },
         requestTextCall = { url, body, contentType, referer ->
             sourceHttpClient.request(url, body, contentType, referer = referer)
         }
     )
     @Volatile
-    private var cachedAniListHome: AniListHomeShelves? = null
+    private var cachedAniListHome: CachedAniListHome? = null
     private val homeCache = LruCache<HomeCacheKey, TimedValue<HomeFeed>>(4)
     private val aniListHomeCache = LruCache<AniListHomeCacheKey, TimedValue<AniListHomeShelves>>(4)
     private val detailsCache = LruCache<ScopedCacheKey, TimedValue<AnimeDetails>>(32)
@@ -76,8 +87,11 @@ class AndroidAnimeRepository(
         streamProxy = streamProxy,
         catalogApi = catalogApi,
         requestText = sourceHttpClient::request,
-        requestJsonCall = sourceHttpClient::requestJson,
-        translationRepository = translationRepository
+        requestJsonCall = { url, body, referer, origin, source ->
+            sourceHttpClient.requestJson(url, body, referer, origin, source ?: sourceSnapshot())
+        },
+        translationRepository = translationRepository,
+        cacheGeneration = networkStack.cacheGeneration::get
     )
 
     private fun sourceSnapshot() = sourceSelector.snapshot()
@@ -98,7 +112,29 @@ class AndroidAnimeRepository(
         val sourceDef = SourceCatalog.find(sourceIndex) ?: SourceCatalog.defaultSource
         val path = sourceDef.benchmarkPath
         val checkKey = sourceDef.benchmarkKey
-        val testUrl = "https://$cleanDomain$path"
+        val parsedTestUrl = if (
+            cleanDomain.isEmpty() ||
+            cleanDomain.any { it.isWhitespace() || it in setOf('/', '?', '#', '@', '\\') }
+        ) {
+            null
+        } else {
+            "https://$cleanDomain$path".toHttpUrlOrNull()?.takeIf { parsed ->
+                val host = parsed.host.lowercase()
+                host.isNotEmpty() &&
+                    host != "localhost" &&
+                    !host.endsWith(".localhost") &&
+                    !host.startsWith("127.") &&
+                    host != "0.0.0.0" &&
+                    host != "::1" &&
+                    host != "::"
+            }
+        }
+        val testUrl = parsedTestUrl?.toString() ?: return@withContext DomainBenchmarkResult(
+            domain = cleanDomain,
+            latencyMs = 0L,
+            success = false,
+            errorMessage = "Invalid domain"
+        )
         val t0 = System.currentTimeMillis()
         try {
             val headers = mapOf(
@@ -129,7 +165,12 @@ class AndroidAnimeRepository(
                 }.orEmpty()
                 if (text.isNotBlank()) {
                     val json = runCatching { JSONObject(text) }.getOrNull()
-                    if (json != null && (json.has(checkKey) || json.has("data") || json.has("results"))) {
+                    val validSchema = json != null && if (checkKey.isNotBlank()) {
+                        json.has(checkKey)
+                    } else {
+                        json.has("data") || json.has("results")
+                    }
+                    if (validSchema) {
                         DomainBenchmarkResult(
                             domain = cleanDomain,
                             latencyMs = latency,
@@ -154,6 +195,8 @@ class AndroidAnimeRepository(
             } finally {
                 response.close()
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             val latency = System.currentTimeMillis() - t0
             DomainBenchmarkResult(
@@ -234,7 +277,7 @@ class AndroidAnimeRepository(
             val trending = trendingDeferred.await()
             val recent = recentDeferred.await()
             val popular = popularDeferred.await()
-            val alShelves = mergeAniListHome(aniListDeferred.await(), source)
+            val alShelves = mergeAniListHome(aniListDeferred.await(), source, cacheGen)
 
             val featured = if (useAniListTrending) {
                 alShelves.featured.orEmpty().ifEmpty { trending.take(6) }.ifEmpty { recent.take(6) }
@@ -327,9 +370,10 @@ class AndroidAnimeRepository(
 
     private fun mergeAniListHome(
         fresh: AniListHomeShelves?,
-        source: CatalogSource
+        source: CatalogSource,
+        cacheGen: Long
     ): AniListHomeShelves {
-        val prev = cachedAniListHome
+        val prev = cachedAniListHome?.takeIf { it.cacheGen == cacheGen }?.shelves
         val merged = AniListHomeShelves(
             featured = fresh?.featured ?: prev?.featured?.withSource(source),
             recent = fresh?.recent ?: prev?.recent?.withSource(source),
@@ -339,7 +383,7 @@ class AndroidAnimeRepository(
             upcoming = fresh?.upcoming ?: prev?.upcoming?.withSource(source)
         )
         if (fresh != null && listOfNotNull(fresh.recent, fresh.top, fresh.popular, fresh.year, fresh.upcoming).isNotEmpty()) {
-            cachedAniListHome = merged
+            cachedAniListHome = CachedAniListHome(cacheGen, merged)
         }
         return merged
     }
@@ -381,15 +425,16 @@ class AndroidAnimeRepository(
             val externalTitle = Uri.decode(animeId.substringAfter('|', "").substringBefore('|'))
 
             val prefetchedRelated = aniListId?.let { id ->
-                async { runCatching { aniListApi.loadRelatedTitles(id, source) }.getOrNull() }
+                async { safeNullableFetch { aniListApi.loadRelatedTitles(id, source) } }
             }
             val titleMetadata = if (aniListId != null || malId != null) {
-                runCatching { aniListApi.loadTitleMetadata(aniListId, malId) }.getOrNull()
+                safeNullableFetch { aniListApi.loadTitleMetadata(aniListId, malId) }
             } else null
+            val lookupTitle = externalTitle.ifBlank { titleMetadata?.aliases?.firstOrNull().orEmpty() }
             val sourceId = if (aniListId != null || malId != null) {
                 sourceAnimeLookup.resolveSourceId(
                     aniListId.orEmpty(),
-                    externalTitle,
+                    lookupTitle,
                     malId ?: titleMetadata?.malId,
                     titleMetadata?.aliases.orEmpty(),
                     titleMetadata?.year,
@@ -421,10 +466,10 @@ class AndroidAnimeRepository(
             val resolvedAniListId = anime.aniListId ?: titleMetadata?.aniListId ?: aniListId
             val resolvedMalId = anime.malId ?: titleMetadata?.malId ?: malId
             val trailerDeferred = if (titleMetadata?.trailerId == null && anime.trailerId == null && resolvedAniListId != null) {
-                async { runCatching { aniListApi.loadTrailer(resolvedAniListId) }.getOrNull() }
+                async { safeNullableFetch { aniListApi.loadTrailer(resolvedAniListId) } }
             } else null
             val relatedDeferred = prefetchedRelated ?: resolvedAniListId?.let { id ->
-                async { runCatching { aniListApi.loadRelatedTitles(id, source) }.getOrNull() }
+                async { safeNullableFetch { aniListApi.loadRelatedTitles(id, source) } }
             }
 
             val episodes = activeEpisodesDeferred.await()
@@ -485,6 +530,15 @@ class AndroidAnimeRepository(
         }
     }
 
+    private suspend fun <T> safeNullableFetch(block: suspend () -> T): T? = try {
+        block()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+
+    private data class CachedAniListHome(val cacheGen: Long, val shelves: AniListHomeShelves)
     private data class TimedValue<T>(val value: T, val cachedAtMs: Long)
     private data class HomeCacheKey(
         val cacheGen: Long,

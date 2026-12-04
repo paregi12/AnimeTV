@@ -1,6 +1,7 @@
 package com.paregi.animetv.source.reanime
 
 import android.net.Uri
+import android.os.SystemClock
 import android.util.LruCache
 import com.paregi.animetv.AndroidStreamProxy
 import com.paregi.animetv.domain.PlaybackChoice
@@ -10,6 +11,7 @@ import com.paregi.animetv.source.AndroidCatalogApi
 import com.paregi.animetv.source.CatalogSource
 import com.paregi.animetv.source.shared.SourceRequestJson
 import com.paregi.animetv.source.shared.SourceRequestText
+import com.paregi.animetv.source.shared.optSourceFlag
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -22,8 +24,14 @@ internal class ReAnimePlaybackResolver(
     private val streamProxy: AndroidStreamProxy,
     private val catalogApi: AndroidCatalogApi,
     private val requestText: SourceRequestText,
-    private val requestJsonCall: SourceRequestJson
+    private val requestJsonCall: SourceRequestJson,
+    private val cacheGeneration: () -> Long = { 0L }
 ) {
+    private data class MetaCacheKey(val cacheGen: Long, val root: String, val animeId: String)
+    private data class CachedMeta(val meta: AnimeMeta, val timestampMs: Long)
+    private data class MaskCacheKey(val cacheGen: Long, val scriptUrl: String)
+    private data class CachedMask(val mask: ByteArray, val timestampMs: Long)
+
     private data class AnimeMeta(
         val anilistId: Int,
         val malId: Int,
@@ -33,8 +41,8 @@ internal class ReAnimePlaybackResolver(
         val dubbed: Int
     )
 
-    private val metaCache = LruCache<String, AnimeMeta>(64)
-    private val maskCache = LruCache<String, ByteArray>(16)
+    private val metaCache = LruCache<MetaCacheKey, CachedMeta>(64)
+    private val maskCache = LruCache<MaskCacheKey, CachedMask>(16)
 
     suspend fun resolvePlayback(
         episodeId: String,
@@ -43,9 +51,11 @@ internal class ReAnimePlaybackResolver(
         requestedStreamType: PlaybackStreamType? = null,
         source: CatalogSource
     ): PlaybackChoice = coroutineScope {
-        val parts = episodeId.split('|')
-        val animeId = parts.getOrNull(0).orEmpty()
-        val episodeNumber = parts.getOrNull(1).orEmpty()
+        val splitIndex = episodeId.lastIndexOf('|')
+        val animeId = if (splitIndex > 0) episodeId.substring(0, splitIndex) else ""
+        val episodeNumber = if (splitIndex > 0 && splitIndex < episodeId.lastIndex) {
+            episodeId.substring(splitIndex + 1)
+        } else ""
         require(animeId.isNotBlank() && episodeNumber.isNotBlank()) { "Invalid ReAnime episode id" }
 
         val meta = resolveAnimeMeta(animeId, episodeNumber, source)
@@ -60,7 +70,7 @@ internal class ReAnimePlaybackResolver(
             }
         }.build().toString()
         val flixReferer = "${source.root}/watch/${Uri.encode(animeId)}?ep=${Uri.encode(episodeNumber)}"
-        val flixRoot = requestJson(flixUrl, referer = flixReferer)
+        val flixRoot = requestJson(flixUrl, referer = flixReferer, source = source)
         val flixData = flixRoot.optJSONObject("data") ?: flixRoot
         check(flixData.optBoolean("success", flixRoot.optBoolean("success", false))) {
             "ReAnime did not return any stream servers"
@@ -73,10 +83,19 @@ internal class ReAnimePlaybackResolver(
             PlaybackStreamType.SUB, PlaybackStreamType.SOFTSUB -> false
             null -> preferDub
         }
-        val preferredServers = allServers.filter {
+        val audioServers = allServers.filter {
             val type = it.optString("dataType")
             if (wantDub) type.equals("dub", ignoreCase = true)
             else !type.equals("dub", ignoreCase = true)
+        }
+        val preferredServers = when (requestedStreamType) {
+            PlaybackStreamType.SUB -> audioServers.filter { it.optSourceFlag("hardsub") }
+                .ifEmpty { audioServers.filter { !it.optSourceFlag("softsub") } }
+                .ifEmpty { audioServers }
+            PlaybackStreamType.SOFTSUB -> audioServers.filter { it.optSourceFlag("softsub") }
+                .ifEmpty { audioServers.filter { !it.optSourceFlag("hardsub") } }
+                .ifEmpty { audioServers }
+            else -> audioServers
         }
         val candidates = preferredServers.ifEmpty { allServers }
         val selectedServerIndex = mirrorIndex.coerceIn(0, candidates.lastIndex.coerceAtLeast(0))
@@ -97,11 +116,7 @@ internal class ReAnimePlaybackResolver(
 
         val rawEmbed = EMBED_DATA_REGEX.find(html)?.groupValues?.get(1)
             ?: error("FlixCloud embed data was not found")
-        val normalizedEmbed = rawEmbed
-            .replace(JSON5_KEY_REGEX, "$1\"$2\"$3")
-            .replace(JSON5_TRAILING_COMMA_REGEX, "$1")
-            .replace(JSON5_UNDEFINED_REGEX, ": null")
-        val embedData = JSONObject(normalizedEmbed)
+        val embedData = JSONObject(normalizeJsObjectToJson(rawEmbed))
         val subtitles = ReAnimeSource.subtitles(embedData.optJSONArray("subtitles"))
         val skipRanges = mutableListOf<SkipRange>()
         embedData.optJSONObject("intro_chapter")?.let {
@@ -151,9 +166,9 @@ internal class ReAnimePlaybackResolver(
         val streamUrl = streamResult.optString("stream").takeIf { it.isNotBlank() }
             ?: error("FlixCloud did not return a stream URL")
         val wPayload = streamResult.optJSONObject("context")?.optString("w_payload").orEmpty()
-        maskDeferred.await()?.let(streamProxy::updateReAnimeMask)
+        val resolvedMask = maskDeferred.await()
         PlaybackChoice(
-            url = streamProxy.createReAnimePlaylistUrl(streamUrl, wPayload),
+            url = streamProxy.createReAnimePlaylistUrl(streamUrl, wPayload, resolvedMask),
             headers = mapOf("Referer" to FLIXCLOUD_REFERER),
             subtitles = subtitles,
             skipRanges = skipRanges,
@@ -172,8 +187,9 @@ internal class ReAnimePlaybackResolver(
         episodeNumber: String,
         source: CatalogSource
     ): AnimeMeta {
-        val cacheKey = "${source.root}|$animeId"
-        metaCache.get(cacheKey)?.let { return it }
+        val cacheKey = MetaCacheKey(cacheGeneration(), source.root, animeId)
+        val now = SystemClock.elapsedRealtime()
+        metaCache.get(cacheKey)?.takeIf { now - it.timestampMs < META_CACHE_TTL_MS }?.let { return it.meta }
 
         val encodedId = Uri.encode(animeId)
         val detail = try {
@@ -202,7 +218,7 @@ internal class ReAnimePlaybackResolver(
                 subbed = detail.optPositiveInt("subbed"),
                 dubbed = detail.optPositiveInt("dubbed")
             )
-            metaCache.put(cacheKey, meta)
+            metaCache.put(cacheKey, CachedMeta(meta, SystemClock.elapsedRealtime()))
             return meta
         }
 
@@ -232,23 +248,31 @@ internal class ReAnimePlaybackResolver(
         val dubbed = DUBBED_REGEX.find(html)?.groupValues?.get(1)?.toIntOrNull() ?: 0
         val meta = AnimeMeta(anilistId, malId, tmdbId, seasonNum, subbed, dubbed)
         if (anilistId > 0 || malId > 0 || tmdbId > 0) {
-            metaCache.put(cacheKey, meta)
+            metaCache.put(cacheKey, CachedMeta(meta, SystemClock.elapsedRealtime()))
         }
         return meta
     }
 
     private fun isMovieRecord(html: String, slug: String): Boolean {
-        val index = html.indexOf(slug)
+        val index = html.indexOf("\"$slug\"").takeIf { it >= 0 }
+            ?: html.indexOf("'$slug'").takeIf { it >= 0 }
+            ?: html.indexOf(slug)
         if (index == -1) return false
-        val start = (index - 500).coerceAtLeast(0)
-        val end = (index + 500).coerceAtMost(html.length)
-        val snippet = html.substring(start, end)
-        return FORMAT_MOVIE_REGEX.containsMatchIn(snippet) || snippet.contains("\"format\":\"MOVIE\"", true)
+        val openBrace = html.lastIndexOf('{', index).coerceAtLeast(0)
+        val closeBrace = html.indexOf('}', index).let { if (it == -1) html.length else it + 1 }
+        val snippet = if (closeBrace - openBrace in 1..2000) {
+            html.substring(openBrace, closeBrace)
+        } else {
+            val start = (index - 250).coerceAtLeast(0)
+            val end = (index + 250).coerceAtMost(html.length)
+            html.substring(start, end)
+        }
+        return FORMAT_MOVIE_REGEX.containsMatchIn(snippet)
     }
 
     private fun formatServerLabel(server: JSONObject, fallbackIndex: Int): String {
-        val hardsub = server.optBoolean("hardsub", false)
-        val softsub = server.optBoolean("softsub", false)
+        val hardsub = server.optSourceFlag("hardsub")
+        val softsub = server.optSourceFlag("softsub")
         val dataType = if (server.isNull("dataType")) "" else server.optString("dataType").trim()
         val audioTag = when {
             hardsub -> "[Hard Sub]"
@@ -272,10 +296,13 @@ internal class ReAnimePlaybackResolver(
     }
 
     private suspend fun extractXorMask(html: String, embedUrl: String, source: CatalogSource): ByteArray? {
+        val now = SystemClock.elapsedRealtime()
+        val cacheGen = cacheGeneration()
         HLS_SCRIPT_REGEX.find(html)?.groupValues?.get(1)?.let { scriptPath ->
             val scriptUrl = runCatching { URL(URL(embedUrl), scriptPath).toString() }.getOrNull()
             if (scriptUrl != null) {
-                maskCache.get(scriptUrl)?.let { return it }
+                val maskKey = MaskCacheKey(cacheGen, scriptUrl)
+                maskCache.get(maskKey)?.takeIf { now - it.timestampMs < MASK_CACHE_TTL_MS }?.let { return it.mask }
                 val script = fetchScript(scriptUrl, source)
                 if (script != null) {
                     val parsed = XOR_MASK_REGEX.find(script)?.groupValues?.get(1)?.split(',')
@@ -284,7 +311,7 @@ internal class ReAnimePlaybackResolver(
                         ?.takeIf { it.size == MASK_SIZE }
                         ?: parseLegacyMask(script)
                     if (parsed != null) {
-                        maskCache.put(scriptUrl, parsed)
+                        maskCache.put(maskKey, CachedMask(parsed, SystemClock.elapsedRealtime()))
                         return parsed
                     }
                 }
@@ -293,11 +320,12 @@ internal class ReAnimePlaybackResolver(
         LEGACY_PLAYER_SCRIPT_REGEX.find(html)?.value?.let { scriptPath ->
             val scriptUrl = runCatching { URL(URL(embedUrl), scriptPath).toString() }.getOrNull()
             if (scriptUrl != null) {
-                maskCache.get(scriptUrl)?.let { return it }
+                val maskKey = MaskCacheKey(cacheGen, scriptUrl)
+                maskCache.get(maskKey)?.takeIf { now - it.timestampMs < MASK_CACHE_TTL_MS }?.let { return it.mask }
                 val script = fetchScript(scriptUrl, source)
                 if (script != null) {
                     parseLegacyMask(script)?.let {
-                        maskCache.put(scriptUrl, it)
+                        maskCache.put(maskKey, CachedMask(it, SystemClock.elapsedRealtime()))
                         return it
                     }
                 }
@@ -329,6 +357,81 @@ internal class ReAnimePlaybackResolver(
             ?.toByteArray()
             ?.takeIf { it.size == MASK_SIZE }
 
+    private fun normalizeJsObjectToJson(raw: String): String {
+        val out = StringBuilder(raw.length + 32)
+        var i = 0
+        val n = raw.length
+        while (i < n) {
+            val c = raw[i]
+            when {
+                c == '"' || c == '\'' -> {
+                    val quote = c
+                    out.append('"')
+                    i++
+                    while (i < n) {
+                        val sc = raw[i]
+                        if (sc == '\\' && i + 1 < n) {
+                            val next = raw[i + 1]
+                            if (quote == '\'' && next == '\'') {
+                                out.append('\'')
+                            } else {
+                                out.append('\\').append(next)
+                            }
+                            i += 2
+                        } else if (sc == quote) {
+                            i++
+                            break
+                        } else if (sc == '"' && quote == '\'') {
+                            out.append("\\\"")
+                            i++
+                        } else {
+                            out.append(sc)
+                            i++
+                        }
+                    }
+                    out.append('"')
+                }
+                c == ',' -> {
+                    var j = i + 1
+                    while (j < n && raw[j].isWhitespace()) j++
+                    if (j < n && (raw[j] == '}' || raw[j] == ']')) {
+                        i++
+                    } else {
+                        out.append(c)
+                        i++
+                    }
+                }
+                c.isLetterOrDigit() || c == '_' || c == '$' -> {
+                    val isIdentStart = c.isLetter() || c == '_' || c == '$'
+                    if (!isIdentStart) {
+                        out.append(c)
+                        i++
+                    } else {
+                        val start = i
+                        i++
+                        while (i < n && (raw[i].isLetterOrDigit() || raw[i] == '_' || raw[i] == '$')) i++
+                        val token = raw.substring(start, i)
+                        var j = i
+                        while (j < n && raw[j].isWhitespace()) j++
+                        val prev = out.lastOrNull { !it.isWhitespace() }
+                        if (j < n && raw[j] == ':' && (prev == '{' || prev == ',')) {
+                            out.append('"').append(token).append('"')
+                        } else if (token == "undefined" && (prev == ':' || prev == '[' || prev == ',')) {
+                            out.append("null")
+                        } else {
+                            out.append(token)
+                        }
+                    }
+                }
+                else -> {
+                    out.append(c)
+                    i++
+                }
+            }
+        }
+        return out.toString()
+    }
+
     private fun JSONObject.optPositiveInt(key: String): Int =
         if (isNull(key)) 0 else opt(key)?.toString()?.trim()?.toIntOrNull()?.takeIf { it > 0 } ?: 0
 
@@ -336,8 +439,9 @@ internal class ReAnimePlaybackResolver(
         url: String,
         body: String? = null,
         referer: String,
-        origin: String? = null
-    ): JSONObject = requestJsonCall(url, body, referer, origin)
+        origin: String? = null,
+        source: CatalogSource? = null
+    ): JSONObject = requestJsonCall(url, body, referer, origin, source)
 
     private suspend fun request(
         url: String,
@@ -349,6 +453,8 @@ internal class ReAnimePlaybackResolver(
 
     private companion object {
         const val MASK_SIZE = 16
+        const val META_CACHE_TTL_MS = 5 * 60_000L
+        const val MASK_CACHE_TTL_MS = 10 * 60_000L
         const val FLIXCLOUD_ORIGIN = "https://flixcloud.cc"
         const val FLIXCLOUD_REFERER = "https://flixcloud.cc/"
 
@@ -357,14 +463,11 @@ internal class ReAnimePlaybackResolver(
         val TMDB_ID_REGEX = Regex("""(?<!\w)"?themoviedb_id"?\s*:\s*(\d+)""")
         val TMDB_SEASON_REGEX = Regex("""(?<!\w)"?tmdb"?\s*:\s*(\d+)""")
         val SEASON_REGEX = Regex("""(?<!\w)"?season"?\s*:\s*(\d+)""")
-        val FORMAT_MOVIE_REGEX = Regex("""(?<!\w)"?format"?\s*:\s*"MOVIE"""", RegexOption.IGNORE_CASE)
+        val FORMAT_MOVIE_REGEX = Regex("""(?<!\w)"?format"?\s*:\s*["']MOVIE["']""", RegexOption.IGNORE_CASE)
         val SUBBED_REGEX = Regex(""",\s*subbed:\s*(\d+)""")
         val DUBBED_REGEX = Regex(""",\s*dubbed:\s*(\d+)""")
 
         val EMBED_DATA_REGEX = Regex("""type:\s*"data",\s*data:\s*(\{.*?\})\s*,\s*uses:""", RegexOption.DOT_MATCHES_ALL)
-        val JSON5_KEY_REGEX = Regex("""([{,]\s*)([\w_]+)(\s*:)""")
-        val JSON5_TRAILING_COMMA_REGEX = Regex(""",\s*([}\]])""")
-        val JSON5_UNDEFINED_REGEX = Regex(""":\s*undefined\b""")
 
         val HLS_SCRIPT_REGEX = Regex("""href="([^"]*hls\.js[^"]*)""")
         val XOR_MASK_REGEX = Regex("""for\(var f=\[(\d{1,3}(?:,\d{1,3}){15})]""")

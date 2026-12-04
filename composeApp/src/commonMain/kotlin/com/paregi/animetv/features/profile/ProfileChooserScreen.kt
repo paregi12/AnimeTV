@@ -87,7 +87,6 @@ import com.paregi.animetv.core.theme.fsSp
 import com.paregi.animetv.domain.ProfileAppearance
 import com.paregi.animetv.domain.UserProfile
 import com.paregi.animetv.navigationClickable
-import com.paregi.animetv.navigationFocusable
 import com.paregi.animetv.platformImagePainter
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.yield
@@ -291,12 +290,7 @@ private fun ProfileChooserContent(
     val density = LocalDensity.current
     val isLowRam = platformIsLowRamDevice()
 
-    var pinErrorCount by remember { mutableIntStateOf(0) }
-    val pinClearFocusRequester = remember { FocusRequester() }
-    val pinZeroFocusRequester = remember { FocusRequester() }
-    var focusedPinKey by remember { mutableStateOf("0") }
-
-    val initialFocusedPrefix = remember(profiles, preferredPrefix, defaultPrefix) {
+    val initialFocusedPrefix = remember(profiles, defaultPrefix) {
         preferredPrefix
             ?.takeIf { prefix -> profiles.any { it.prefix == prefix } }
             ?: defaultPrefix?.takeIf { prefix -> profiles.any { it.prefix == prefix } }
@@ -305,22 +299,26 @@ private fun ProfileChooserContent(
     var focusedProfilePrefix by remember(profiles, initialFocusedPrefix) {
         mutableStateOf(initialFocusedPrefix)
     }
+    var initialFocusApplied by remember(profiles) { mutableStateOf(false) }
     var wasPinOpen by remember { mutableStateOf(false) }
     val profileRequesters = remember(profiles) {
         profiles.associate { it.prefix to FocusRequester() }
     }
 
-    LaunchedEffect(initialFocusedPrefix, pinProfile, profileRequesters) {
+    LaunchedEffect(pinProfile, profileRequesters, tokens.isTouch) {
         if (pinProfile == null) {
-            val targetPrefix = if (wasPinOpen) {
-                focusedProfilePrefix ?: initialFocusedPrefix
-            } else {
-                initialFocusedPrefix
-            }
-            wasPinOpen = false
-            if (targetPrefix != null) {
-                yield()
-                runCatching { profileRequesters[targetPrefix]?.requestFocus() }
+            if (!initialFocusApplied || wasPinOpen) {
+                val targetPrefix = if (wasPinOpen) {
+                    focusedProfilePrefix ?: initialFocusedPrefix
+                } else {
+                    initialFocusedPrefix
+                }
+                initialFocusApplied = true
+                wasPinOpen = false
+                if (!tokens.isTouch && targetPrefix != null) {
+                    yield()
+                    runCatching { profileRequesters[targetPrefix]?.requestFocus() }
+                }
             }
         } else {
             wasPinOpen = true
@@ -448,6 +446,7 @@ private fun ProfileChooserContent(
                                     onPreviewProfile(profile)
                                 }
                             }
+                            .focusRequester(requester)
                             .navigationClickable(enabled = pinProfile == null) {
                                 focusedProfilePrefix = profile.prefix
                                 onPreviewProfile(profile)
@@ -458,12 +457,10 @@ private fun ProfileChooserContent(
                                     onPinValueChange("")
                                     onPinErrorActiveChange(false)
                                 }
-                            }
-                            .focusRequester(requester)
-                            .navigationFocusable(enabled = pinProfile == null),
+                            },
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        val isHighlighted = selected || hovered
+                        val isHighlighted = (!tokens.isTouch && selected) || hovered
                         Box(
                             modifier = Modifier
                                 .padding(bottom = tokens.u * 0.5f)
@@ -511,16 +508,24 @@ private fun ProfileChooserContent(
 
         pinProfile?.let { profile ->
             var modalVisible by remember(profile.prefix) { mutableStateOf(false) }
-            LaunchedEffect(profile.prefix) {
+            var pinErrorCount by remember(profile.prefix) { mutableIntStateOf(0) }
+            val pinClearFocusRequester = remember(profile.prefix) { FocusRequester() }
+            val pinZeroFocusRequester = remember(profile.prefix) { FocusRequester() }
+            var focusedPinKey by remember(profile.prefix, tokens.isTouch) {
+                mutableStateOf<String?>(if (tokens.isTouch) null else "0")
+            }
+            LaunchedEffect(profile.prefix, tokens.isTouch) {
                 modalVisible = true
-                yield()
-                runCatching { pinZeroFocusRequester.requestFocus() }
+                if (!tokens.isTouch) {
+                    yield()
+                    runCatching { pinZeroFocusRequester.requestFocus() }
+                }
             }
             val modalProgress by animateFloatAsState(
                 targetValue = if (modalVisible) 1f else 0f,
                 animationSpec = tween(durationMillis = tokens.tim3s, easing = tokens.easing)
             )
-            val shakePx = remember { Animatable(0f) }
+            val shakePx = remember(profile.prefix) { Animatable(0f) }
             val shakeAmplitudePx = with(LocalDensity.current) { (tokens.u * 0.3f).toPx() }
 
             LaunchedEffect(pinErrorCount) {
@@ -562,8 +567,10 @@ private fun ProfileChooserContent(
                     } else {
                         onPinErrorActiveChange(true)
                         pinErrorCount += 1
-                        focusedPinKey = "clear"
-                        runCatching { pinClearFocusRequester.requestFocus() }
+                        if (!tokens.isTouch) {
+                            focusedPinKey = "clear"
+                            runCatching { pinClearFocusRequester.requestFocus() }
+                        }
                     }
                 }
             }
@@ -738,7 +745,7 @@ private fun ProfileChooserContent(
                                     val isSpecial = key == "clear" || key == "backspace"
                                     val interactionSource = remember { MutableInteractionSource() }
                                     val hovered by interactionSource.collectIsHoveredAsState()
-                                    val isKeyActive = focusedPinKey == key || hovered
+                                    val isKeyActive = (!tokens.isTouch && focusedPinKey == key) || hovered
                                     val requesterModifier = when (key) {
                                         "0" -> Modifier.focusRequester(pinZeroFocusRequester)
                                         "clear" -> Modifier.focusRequester(pinClearFocusRequester)
@@ -764,13 +771,12 @@ private fun ProfileChooserContent(
                                                 }
                                             )
                                             .hoverable(interactionSource)
-                                            .onFocusChanged { if (it.hasFocus) focusedPinKey = key }
-                                            .navigationClickable {
-                                                focusedPinKey = key
-                                                handlePinKey(key)
-                                            }
+                                            .onFocusChanged { if (!tokens.isTouch && it.hasFocus) focusedPinKey = key }
                                             .then(requesterModifier)
-                                            .navigationFocusable(),
+                                            .navigationClickable {
+                                                if (!tokens.isTouch) focusedPinKey = key
+                                                handlePinKey(key)
+                                            },
                                         contentAlignment = Alignment.Center
                                     ) {
                                         when (key) {

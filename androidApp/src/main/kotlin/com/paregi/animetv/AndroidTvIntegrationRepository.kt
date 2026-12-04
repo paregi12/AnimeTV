@@ -25,6 +25,7 @@ import com.paregi.animetv.domain.TvIntegrationRepository
 import com.paregi.animetv.domain.TvLaunchRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.abs
 
@@ -313,9 +314,13 @@ class AndroidTvIntegrationRepository(context: Context) : TvIntegrationRepository
         .put("id", id)
         .put("title", title)
         .put("posterUrl", posterUrl)
+        .put("bannerUrl", bannerUrl)
+        .put("synopsis", synopsis)
+        .put("genres", JSONArray(genres))
         .put("status", status)
         .put("duration", duration)
         .put("rating", rating)
+        .put("adult", adult)
         .put("malId", malId)
         .put("aniListId", aniListId)
         .put("sourceIndex", sourceIndex)
@@ -324,9 +329,15 @@ class AndroidTvIntegrationRepository(context: Context) : TvIntegrationRepository
         id = optString("id"),
         title = optString("title"),
         posterUrl = optString("posterUrl").takeIf { it.isNotBlank() },
+        bannerUrl = optString("bannerUrl").takeIf { it.isNotBlank() },
+        synopsis = optString("synopsis").takeIf { it.isNotBlank() },
+        genres = optJSONArray("genres")?.let { arr ->
+            (0 until arr.length()).mapNotNull { i -> arr.optString(i).takeIf(String::isNotBlank) }
+        }.orEmpty(),
         status = optString("status").takeIf { it.isNotBlank() },
         duration = optString("duration").takeIf { it.isNotBlank() },
         rating = optString("rating").takeIf { it.isNotBlank() },
+        adult = optBoolean("adult", false),
         malId = optString("malId").takeIf { it.isNotBlank() },
         aniListId = optString("aniListId").takeIf { it.isNotBlank() },
         sourceIndex = if (has("sourceIndex") && !isNull("sourceIndex")) {

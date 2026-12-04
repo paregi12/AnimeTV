@@ -8,6 +8,7 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import android.util.Log
 import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
@@ -15,6 +16,7 @@ import com.paregi.animetv.domain.AppUpdateCheckResult
 import com.paregi.animetv.domain.AppUpdateDownloadResult
 import com.paregi.animetv.domain.AppUpdateInfo
 import com.paregi.animetv.domain.AppUpdateRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -77,6 +79,7 @@ class AndroidAppUpdateRepository(
                     )
                 }
             }.getOrElse { error ->
+                if (error is CancellationException) throw error
                 Log.w(TAG, "Update check failed", error)
                 AppUpdateCheckResult.Error("Could not check for updates")
             }
@@ -130,11 +133,24 @@ class AndroidAppUpdateRepository(
                 }
                 formatDownloadSize(totalBytes)
             }
-            withContext(Dispatchers.Main) {
-                launchApkInstaller(apkFile)
+            val installed = withContext(Dispatchers.Main) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                    !appContext.packageManager.canRequestPackageInstalls()
+                ) {
+                    launchUnknownSourcesSettings()
+                    false
+                } else {
+                    launchApkInstaller(apkFile)
+                    true
+                }
             }
-            AppUpdateDownloadResult.Downloaded(sizeLabel)
+            if (!installed) {
+                AppUpdateDownloadResult.Error("Allow 'Install unknown apps' for AnimeTV and retry")
+            } else {
+                AppUpdateDownloadResult.Downloaded(sizeLabel)
+            }
         } catch (error: Exception) {
+            if (error is CancellationException) throw error
             Log.w(TAG, "Failed to download or launch update APK", error)
             runCatching { partFile.delete() }
             runCatching { apkFile.delete() }
@@ -161,6 +177,18 @@ class AndroidAppUpdateRepository(
     private fun cleanupUpdateFiles() {
         runCatching { File(appContext.filesDir, UPDATE_APK_NAME).delete() }
         runCatching { File(appContext.filesDir, UPDATE_PART_NAME).delete() }
+    }
+
+    private fun launchUnknownSourcesSettings() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val settingsIntent = Intent(
+            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            Uri.parse("package:${appContext.packageName}")
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val host = activityRef.get()?.takeIf { !it.isFinishing && !it.isDestroyed }
+        runCatching {
+            if (host != null) host.startActivity(settingsIntent) else appContext.startActivity(settingsIntent)
+        }
     }
 
     private fun launchApkInstaller(apkFile: File) {
@@ -233,8 +261,7 @@ class AndroidAppUpdateRepository(
             val changelog = json.optString("appnote", "").trim()
                 .ifBlank { "- Bug fixes and improvements" }
 
-            val validUrl = apkUrl.startsWith("https://", ignoreCase = true) ||
-                apkUrl.startsWith("http://", ignoreCase = true)
+            val validUrl = apkUrl.startsWith("https://", ignoreCase = true)
             if (remoteCode > installedVersionCode && validUrl && versionName.isNotBlank()) {
                 return AppUpdateCheckResult.Available(
                     update = AppUpdateInfo(

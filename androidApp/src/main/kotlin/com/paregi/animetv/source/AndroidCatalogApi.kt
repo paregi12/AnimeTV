@@ -12,10 +12,11 @@ import org.json.JSONObject
 /** Routes catalog operations to the API implementation for the captured source. */
 internal class AndroidCatalogApi(
     requestBytes: SourceRequestBytes,
-    gotakuSync: GotakuSync? = null
+    gotakuSync: GotakuSync? = null,
+    cacheGeneration: () -> Long = { 0L }
 ) {
     private val gotaku = GotakuCatalogApi(requestBytes, gotakuSync)
-    private val reAnime = ReAnimeCatalogApi(requestBytes)
+    private val reAnime = ReAnimeCatalogApi(requestBytes, cacheGeneration)
 
     suspend fun search(filters: SearchFilters, page: Int, source: CatalogSource): SearchPage =
         source.apiFor(gotaku, reAnime).search(filters, page, source)

@@ -2,6 +2,7 @@ package com.paregi.animetv
 
 import android.app.ActivityManager
 import android.content.Context
+import android.os.Looper
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
@@ -21,8 +22,13 @@ import coil3.request.allowRgb565
 import coil3.size.Precision
 import java.io.File
 import java.lang.ref.WeakReference
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 private val imageLoaderLock = Any()
+private val imageCacheCleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 private var cachedImageLoaderRef: WeakReference<ImageLoader>? = null
 private var cachedAppContext: Context? = null
 
@@ -66,11 +72,18 @@ actual fun clearPlatformImageCache() {
         cachedImageLoaderRef?.get() to cachedAppContext
     }
     loader?.memoryCache?.clear()
-    val diskCache = loader?.diskCache
-    if (diskCache != null) {
-        runCatching { diskCache.clear() }
-    } else if (appContext != null) {
-        runCatching { File(appContext.cacheDir, "coil_image_cache").deleteRecursively() }
+    val clearDisk = {
+        val diskCache = loader?.diskCache
+        if (diskCache != null) {
+            runCatching { diskCache.clear() }
+        } else if (appContext != null) {
+            runCatching { File(appContext.cacheDir, "coil_image_cache").deleteRecursively() }
+        }
+    }
+    if (Looper.myLooper() == Looper.getMainLooper()) {
+        imageCacheCleanupScope.launch { clearDisk() }
+    } else {
+        clearDisk()
     }
 }
 
