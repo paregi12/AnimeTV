@@ -222,7 +222,7 @@ internal fun ProfileOptionsFlowDialog(
                     lastManageIndex = index
                     when {
                         item.id == "addnew" -> {
-                            val existingNames = directory.profiles.mapTo(HashSet()) { it.name.trim().lowercase() }
+                            val existingNames = directory.profiles.mapTo(HashSet()) { it.displayName.trim().lowercase() }
                             var nextIndex = 2
                             while ("user $nextIndex" in existingNames) {
                                 nextIndex += 1

@@ -204,6 +204,8 @@ internal fun SettingsScreen(
     val uriHandler = LocalUriHandler.current
     val inputModeManager = LocalInputModeManager.current
     val firstItemRequester = remember { FocusRequester() }
+    val groupRequesters = remember { List(8) { if (it == 0) firstItemRequester else FocusRequester() } }
+    var focusedGroupIndex by remember { mutableIntStateOf(0) }
     var panelHasFocus by remember { mutableStateOf(false) }
     var lastFocusedRequester by remember { mutableStateOf<FocusRequester?>(null) }
 
@@ -428,8 +430,6 @@ internal fun SettingsScreen(
 
     val listState = rememberLazyListState()
     val playClickSound = LocalNavigationSound.current
-    val groupRequesters = remember { List(8) { if (it == 0) firstItemRequester else FocusRequester() } }
-    var focusedGroupIndex by remember { mutableIntStateOf(0) }
     val groupHeaderIndices = remember { listOf(0, 2, 4, 6, 8, 10, 12, 14) }
     val sectionSpacing = tokens.u * 1.0f
 
