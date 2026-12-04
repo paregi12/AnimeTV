@@ -477,7 +477,9 @@ fun ListOrderDialog(
                         Key.DirectionLeft -> {
                             if (workingItems.isEmpty()) return@onPreviewKeyEvent false
                             if (mode == ListOrderMode.ORDER) {
-                                moveOrderItem(focusedIndex, -1)
+                                if (focusedIndex in workingItems.indices && workingItems[focusedIndex].enabled) {
+                                    moveOrderItem(focusedIndex, -1)
+                                }
                             } else {
                                 val rawNext = (focusedIndex - 5).coerceAtLeast(0)
                                 val next = (rawNext downTo 0).firstOrNull { workingItems[it].enabled }
@@ -495,7 +497,9 @@ fun ListOrderDialog(
                         Key.DirectionRight -> {
                             if (workingItems.isEmpty()) return@onPreviewKeyEvent false
                             if (mode == ListOrderMode.ORDER) {
-                                moveOrderItem(focusedIndex, 1)
+                                if (focusedIndex in workingItems.indices && workingItems[focusedIndex].enabled) {
+                                    moveOrderItem(focusedIndex, 1)
+                                }
                             } else {
                                 val rawNext = (focusedIndex + 5).coerceAtMost(workingItems.lastIndex)
                                 val next = (rawNext..workingItems.lastIndex).firstOrNull { workingItems[it].enabled }
@@ -1243,6 +1247,13 @@ fun TextPromptDialog(
     val shadowsDisabled = LocalPerformanceEffects.current.getOrElse(2) { true }
     val playClickSound = LocalNavigationSound.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val currentOnDismiss by rememberUpdatedState(onDismiss)
+    val dismissPrompt = remember(keyboardController) {
+        {
+            keyboardController?.hide()
+            currentOnDismiss()
+        }
+    }
     val focusManager = LocalFocusManager.current
     var boxFocused by remember { mutableStateOf(false) }
     var inputFocused by remember { mutableStateOf(false) }
@@ -1283,7 +1294,7 @@ fun TextPromptDialog(
         }
     }
 
-    AnimeTvModalScrim(onDismiss = onDismiss) { animProgress, tokens, colors ->
+    AnimeTvModalScrim(onDismiss = dismissPrompt) { animProgress, tokens, colors ->
         val isTouch = tokens.isTouch
         LaunchedEffect(isTouch) {
             yield()
@@ -1314,9 +1325,8 @@ fun TextPromptDialog(
                 )
                 .onPreviewKeyEvent { event ->
                     if (event.type == KeyEventType.KeyDown && (event.key == Key.Back || event.key == Key.Escape)) {
-                        keyboardController?.hide()
                         playClickSound()
-                        onDismiss()
+                        dismissPrompt()
                         true
                     } else false
                 }
@@ -1491,13 +1501,16 @@ fun TextPromptDialog(
                     label = okLabel,
                     focusRequester = okRequester,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
-                    onClick = { onConfirm(value) }
+                    onClick = {
+                        keyboardController?.hide()
+                        onConfirm(value)
+                    }
                 )
                 DialogActionButton(
                     label = cancelLabel,
                     focusRequester = cancelRequester,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
-                    onClick = onDismiss
+                    onClick = dismissPrompt
                 )
             }
         }

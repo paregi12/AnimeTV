@@ -57,7 +57,9 @@ class AndroidNetworkStack(
                     activeConfig = config
                     clients.getOrPut(config) { createClients(config) }
                 }
-                pruneStaleCacheDirs(config)
+                if (enableDiskCache) {
+                    pruneStaleCacheDirs(config)
+                }
             }
         }
     }
@@ -85,7 +87,8 @@ class AndroidNetworkStack(
         body: ByteArray? = null,
         connectTimeoutMs: Int = DEFAULT_CONNECT_TIMEOUT_MS,
         readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS,
-        bypassDiskCache: Boolean = false
+        bypassDiskCache: Boolean = false,
+        followRedirects: Boolean = true
     ): AndroidNetworkResponse {
         var resolvedConfig: NetworkConfig
         var network: NetworkClients
@@ -108,7 +111,8 @@ class AndroidNetworkStack(
                     body = body,
                     connectTimeoutMs = connectTimeoutMs,
                     readTimeoutMs = readTimeoutMs,
-                    bypassDiskCache = bypassDiskCache
+                    bypassDiskCache = bypassDiskCache,
+                    followRedirects = followRedirects
                 )
             } else {
                 executeWithUrlConnection(
@@ -119,7 +123,8 @@ class AndroidNetworkStack(
                     body = body,
                     connectTimeoutMs = connectTimeoutMs,
                     readTimeoutMs = readTimeoutMs,
-                    bypassDiskCache = bypassDiskCache
+                    bypassDiskCache = bypassDiskCache,
+                    followRedirects = followRedirects
                 )
             }
         } catch (t: Throwable) {
@@ -226,7 +231,8 @@ class AndroidNetworkStack(
         body: ByteArray?,
         connectTimeoutMs: Int,
         readTimeoutMs: Int,
-        bypassDiskCache: Boolean
+        bypassDiskCache: Boolean,
+        followRedirects: Boolean = true
     ): AndroidNetworkResponse {
         val request = Request.Builder().url(url).apply {
             headers.forEach { (name, value) -> header(name, value) }
@@ -236,7 +242,7 @@ class AndroidNetworkStack(
                 ?: if (method in BODY_METHODS) ByteArray(0).toRequestBody(contentType) else null
             method(method, requestBody)
         }.build()
-        val client = network.clientFor(connectTimeoutMs, readTimeoutMs, bypassDiskCache)
+        val client = network.clientFor(connectTimeoutMs, readTimeoutMs, bypassDiskCache, followRedirects)
         val response = client.newCall(request).execute()
         return AndroidNetworkResponse(response, onClose = network::release)
     }
@@ -249,7 +255,8 @@ class AndroidNetworkStack(
         body: ByteArray?,
         connectTimeoutMs: Int,
         readTimeoutMs: Int,
-        bypassDiskCache: Boolean
+        bypassDiskCache: Boolean,
+        followRedirects: Boolean = true
     ): AndroidNetworkResponse {
         val connection = if (network.cronet != null) {
             runCatching { network.cronet.openConnection(URL(url)) as HttpURLConnection }
@@ -258,6 +265,7 @@ class AndroidNetworkStack(
             URL(url).openConnection() as HttpURLConnection
         }
         try {
+            connection.instanceFollowRedirects = followRedirects
             connection.useCaches = !bypassDiskCache
             connection.requestMethod = method
             connection.connectTimeout = connectTimeoutMs
@@ -284,7 +292,8 @@ class AndroidNetworkStack(
     private data class TimeoutClientKey(
         val connectTimeoutMs: Int,
         val readTimeoutMs: Int,
-        val bypassDiskCache: Boolean
+        val bypassDiskCache: Boolean,
+        val followRedirects: Boolean = true
     )
 
     private class NetworkClients(
@@ -319,13 +328,17 @@ class AndroidNetworkStack(
         fun clientFor(
             connectTimeoutMs: Int,
             readTimeoutMs: Int,
-            bypassDiskCache: Boolean = false
+            bypassDiskCache: Boolean = false,
+            followRedirects: Boolean = true
         ): OkHttpClient {
             val baseClient = if (bypassDiskCache) uncachedOkHttp else okHttp
-            if (connectTimeoutMs == DEFAULT_CONNECT_TIMEOUT_MS && readTimeoutMs == DEFAULT_READ_TIMEOUT_MS) {
+            if (connectTimeoutMs == DEFAULT_CONNECT_TIMEOUT_MS &&
+                readTimeoutMs == DEFAULT_READ_TIMEOUT_MS &&
+                followRedirects
+            ) {
                 return baseClient
             }
-            val key = TimeoutClientKey(connectTimeoutMs, readTimeoutMs, bypassDiskCache)
+            val key = TimeoutClientKey(connectTimeoutMs, readTimeoutMs, bypassDiskCache, followRedirects)
             timeoutClients[key]?.let { return it }
             return synchronized(timeoutClients) {
                 timeoutClients.getOrPut(key) {
@@ -333,6 +346,8 @@ class AndroidNetworkStack(
                         .connectTimeout(connectTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
                         .readTimeout(readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
                         .callTimeout(defaultCallTimeoutMs(connectTimeoutMs, readTimeoutMs), TimeUnit.MILLISECONDS)
+                        .followRedirects(followRedirects)
+                        .followSslRedirects(followRedirects)
                         .build()
                 }
             }

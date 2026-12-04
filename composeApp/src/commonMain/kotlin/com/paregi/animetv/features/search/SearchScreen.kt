@@ -111,6 +111,7 @@ import com.paregi.animetv.domain.SearchFilters
 import com.paregi.animetv.domain.SearchHistoryRepository
 import com.paregi.animetv.domain.allowedForRating
 import com.paregi.animetv.navigationClickable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -160,6 +161,7 @@ internal fun SearchScreen(
     var searchSubmitNonce by remember { mutableIntStateOf(0) }
     var lastSubmittedNonce by remember { mutableIntStateOf(0) }
     var searchSettledNonce by remember { mutableIntStateOf(0) }
+    var searchPending by remember { mutableStateOf(false) }
     var pendingFocusResults by remember { mutableStateOf(false) }
     var hasAnySearchFocus by remember { mutableStateOf(false) }
     var searchMuted by rememberSaveable { mutableStateOf(SearchRemotePadPrefs.muted) }
@@ -179,12 +181,23 @@ internal fun SearchScreen(
     val resultsListState = rememberLazyListState()
 
     LaunchedEffect(searchHistoryRepository, profileActivation) {
-        history = runCatching { searchHistoryRepository.load() }.getOrDefault(emptyList())
-        aniListSearch = runCatching { searchHistoryRepository.loadAniListSearchEnabled() }
-            .getOrDefault(false)
+        history = try {
+            searchHistoryRepository.load()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        aniListSearch = try {
+            searchHistoryRepository.loadAniListSearchEnabled()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            false
+        }
     }
 
-    LaunchedEffect(query) {
+    LaunchedEffect(query, selectedSource) {
         page = 1
     }
 
@@ -228,8 +241,13 @@ internal fun SearchScreen(
         val term = value.trim()
         if (term.isBlank()) return
         historyScope.launch {
-            history = runCatching { searchHistoryRepository.record(term) }
-                .getOrDefault(currentHistory)
+            history = try {
+                searchHistoryRepository.record(term)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                currentHistory
+            }
         }
     }
 
@@ -292,52 +310,78 @@ internal fun SearchScreen(
         searchSubmitNonce,
         remoteTypingActive
     ) {
+        errorMessage = null
         val trimmedQuery = query.trim()
         if (trimmedQuery.isBlank() && selectedFilterKeys.isEmpty()) {
             lastSubmittedNonce = searchSubmitNonce
             results = emptyList()
             hasNextPage = false
             loading = false
-            errorMessage = null
+            searchPending = false
             searchSettledNonce += 1
             return@LaunchedEffect
         }
-        if (remoteTypingActive && page == 1) return@LaunchedEffect
+        if (remoteTypingActive && page == 1) {
+            loading = false
+            searchPending = false
+            hasNextPage = false
+            return@LaunchedEffect
+        }
         val isExplicitSubmit = searchSubmitNonce != lastSubmittedNonce
         lastSubmittedNonce = searchSubmitNonce
-        if (page == 1 && !isExplicitSubmit) {
-            delay(350)
-        }
         if (page == 1) {
-            results = emptyList()
-        }
-        loading = true
-        errorMessage = null
-        val response = runCatching {
-            repository.search(
-                SearchFilters(
-                    query = trimmedQuery,
-                    types = selectedFilterKeys.filter { it.startsWith("_") }
-                        .map { it.removePrefix("_").uppercase() }.toSet(),
-                    genres = selectedFilterKeys.filterNot { it.startsWith("_") }.toSet(),
-                    aniList = aniListSearch
-                ),
-                page = page
-            )
-        }.onFailure { errorMessage = it.message ?: "Search failed" }.getOrNull()
-        if (response != null) {
-            results = if (page == 1) response.results.distinctBy { it.id } else (results + response.results).distinctBy { it.id }
-            hasNextPage = response.hasNextPage
-            if (page == 1 && trimmedQuery.isNotBlank() && response.results.isNotEmpty()) {
-                recordSearch(trimmedQuery)
-            }
-        } else if (page == 1) {
-            results = emptyList()
             hasNextPage = false
         }
-        loading = false
+        if (page == 1 && !isExplicitSubmit) {
+            searchPending = true
+            try {
+                delay(350)
+            } finally {
+                searchPending = false
+            }
+        } else {
+            searchPending = false
+        }
         if (page == 1) {
-            searchSettledNonce += 1
+            results = emptyList()
+            if (resultsListState.firstVisibleItemIndex > 0 || resultsListState.firstVisibleItemScrollOffset > 0) {
+                resultsListState.scrollToItem(0)
+            }
+        }
+        loading = true
+        try {
+            val response = try {
+                repository.search(
+                    SearchFilters(
+                        query = trimmedQuery,
+                        types = selectedFilterKeys.filter { it.startsWith("_") }
+                            .map { it.removePrefix("_").uppercase() }.toSet(),
+                        genres = selectedFilterKeys.filterNot { it.startsWith("_") }.toSet(),
+                        aniList = aniListSearch
+                    ),
+                    page = page
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                errorMessage = error.message ?: "Search failed"
+                null
+            }
+            if (response != null) {
+                results = if (page == 1) response.results.distinctBy { it.id } else (results + response.results).distinctBy { it.id }
+                hasNextPage = response.hasNextPage
+                if (page == 1 && trimmedQuery.isNotBlank() && response.results.isNotEmpty()) {
+                    recordSearch(trimmedQuery)
+                }
+            } else if (page == 1) {
+                results = emptyList()
+                hasNextPage = false
+            }
+            if (page == 1) {
+                searchSettledNonce += 1
+            }
+        } finally {
+            loading = false
         }
     }
 
@@ -345,13 +389,13 @@ internal fun SearchScreen(
         results.filter { it.allowedForRating(profileRating) }
     }
 
-    LaunchedEffect(pendingFocusResults, searchSettledNonce, isTouch, loading, remoteTypingActive) {
+    LaunchedEffect(pendingFocusResults, searchSettledNonce, isTouch, loading, searchPending, remoteTypingActive) {
         if (!pendingFocusResults) return@LaunchedEffect
         if (isTouch) {
             pendingFocusResults = false
             return@LaunchedEffect
         }
-        if (loading || remoteTypingActive || searchSubmitNonce != lastSubmittedNonce) return@LaunchedEffect
+        if (loading || searchPending || remoteTypingActive || searchSubmitNonce != lastSubmittedNonce) return@LaunchedEffect
         pendingFocusResults = false
         if (allowedResults.isNotEmpty()) {
             resultsListState.scrollToItem(0)
@@ -365,7 +409,7 @@ internal fun SearchScreen(
         }
     }
 
-    LaunchedEffect(resultsListState, allowedResults.size, hasNextPage, loading, errorMessage) {
+    LaunchedEffect(resultsListState, allowedResults.size, hasNextPage, loading, searchPending, remoteTypingActive, errorMessage) {
         snapshotFlow {
             val info = resultsListState.layoutInfo
             val isEmpty = info.visibleItemsInfo.isEmpty()
@@ -374,14 +418,14 @@ internal fun SearchScreen(
         }
             .distinctUntilChanged()
             .collect { (isEmpty, lastVisible, total) ->
-                if (!isEmpty && hasNextPage && !loading && errorMessage == null && total > 0 && page < 60 && lastVisible >= total - 4) {
+                if (!isEmpty && hasNextPage && !loading && !searchPending && !remoteTypingActive && errorMessage == null && total > 0 && page < 60 && lastVisible >= total - 4) {
                     page += 1
                 }
             }
     }
 
-    LaunchedEffect(allowedResults.size, hasNextPage, loading, errorMessage, page, remoteTypingActive) {
-        if (allowedResults.isEmpty() && hasNextPage && !loading && errorMessage == null && !remoteTypingActive && page < 5) {
+    LaunchedEffect(allowedResults.size, hasNextPage, loading, searchPending, errorMessage, page, remoteTypingActive) {
+        if (allowedResults.isEmpty() && hasNextPage && !loading && !searchPending && errorMessage == null && !remoteTypingActive && page < 5) {
             page += 1
         }
     }
@@ -948,8 +992,13 @@ internal fun SearchScreen(
             onConfirm = {
                 pendingDeleteHistoryTerm = null
                 historyScope.launch {
-                    history = runCatching { searchHistoryRepository.remove(term) }
-                        .getOrDefault(history)
+                    history = try {
+                        searchHistoryRepository.remove(term)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Throwable) {
+                        currentHistory
+                    }
                     if (!isTouch) {
                         yield()
                         if (!hasAnySearchFocus) {

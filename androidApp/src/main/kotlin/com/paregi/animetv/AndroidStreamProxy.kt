@@ -197,157 +197,152 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
 
     private fun handle(socket: Socket) {
         trackResource(socket)
-        var headersSent = false
-        val markHeadersSent = { headersSent = true }
-        var isHead = false
         try {
             socket.use { client ->
-                client.soTimeout = SOCKET_SO_TIMEOUT_MS
-                val reader = BufferedReader(InputStreamReader(client.getInputStream(), StandardCharsets.UTF_8))
-                val parts = (reader.readLine() ?: return).split(' ')
-                if (parts.size < 2) return
-                val method = parts[0].uppercase(Locale.ROOT)
-                isHead = method == "HEAD"
-                var rangeStart = 0L
-                var rangeEnd: Long? = null
-                var hasRangeHeader = false
-                while (true) {
-                    val line = reader.readLine() ?: break
-                    if (line.isEmpty()) break
-                    if (line.startsWith("range:", ignoreCase = true)) {
-                        val spec = line.substringAfter(':').trim()
-                        if (spec.startsWith("bytes=", ignoreCase = true)) {
-                            val rangePart = spec.substring(6).substringBefore(',').trim()
-                            val dashIdx = rangePart.indexOf('-')
-                            if (dashIdx > 0) {
-                                val parsedStart = rangePart.substring(0, dashIdx).trim().toLongOrNull()
-                                val parsedEnd = rangePart.substring(dashIdx + 1).trim().toLongOrNull()
-                                if (parsedStart != null && parsedStart >= 0L) {
-                                    rangeStart = parsedStart
-                                    rangeEnd = parsedEnd?.takeIf { it >= parsedStart }
-                                    hasRangeHeader = true
+                var headersSent = false
+                val markHeadersSent = { headersSent = true }
+                var isHead = false
+                try {
+                    client.soTimeout = SOCKET_SO_TIMEOUT_MS
+                    val reader = BufferedReader(InputStreamReader(client.getInputStream(), StandardCharsets.UTF_8))
+                    val parts = (reader.readLine() ?: return).split(' ')
+                    if (parts.size < 2) return
+                    val method = parts[0].uppercase(Locale.ROOT)
+                    isHead = method == "HEAD"
+                    var rangeStart = 0L
+                    var rangeEnd: Long? = null
+                    var hasRangeHeader = false
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        if (line.isEmpty()) break
+                        if (line.startsWith("range:", ignoreCase = true)) {
+                            val spec = line.substringAfter(':').trim()
+                            if (spec.startsWith("bytes=", ignoreCase = true)) {
+                                val rangePart = spec.substring(6).substringBefore(',').trim()
+                                val dashIdx = rangePart.indexOf('-')
+                                if (dashIdx > 0) {
+                                    val parsedStart = rangePart.substring(0, dashIdx).trim().toLongOrNull()
+                                    val parsedEnd = rangePart.substring(dashIdx + 1).trim().toLongOrNull()
+                                    if (parsedStart != null && parsedStart >= 0L) {
+                                        rangeStart = parsedStart
+                                        rangeEnd = parsedEnd?.takeIf { it >= parsedStart }
+                                        hasRangeHeader = true
+                                    }
                                 }
                             }
                         }
                     }
-                }
-                val out = client.getOutputStream()
-                if (method != "GET" && !isHead) {
-                    markHeadersSent()
-                    return response(out, 405, "Method Not Allowed", "text/plain", ByteArray(0), headOnly = false)
-                }
-                val local = if (parts[1].startsWith("http://") || parts[1].startsWith("https://")) {
-                    Uri.parse(parts[1])
-                } else {
-                    Uri.parse("http://127.0.0.1" + parts[1])
-                }
-                val requestPath = local.path.orEmpty()
-                val expectedToken = sessionToken
-                val providedToken = local.getQueryParameter("st")
-                if (expectedToken.isEmpty() ||
-                    providedToken == null ||
-                    !MessageDigest.isEqual(
-                        providedToken.toByteArray(StandardCharsets.UTF_8),
-                        expectedToken.toByteArray(StandardCharsets.UTF_8)
-                    )
-                ) {
-                    markHeadersSent()
-                    return response(out, 403, "Forbidden", "text/plain", ByteArray(0), headOnly = isHead)
-                }
-                val upstreamUrl = local.getQueryParameter("url") ?: run {
-                    Log.w(TAG, "Missing url query in proxy request: ${parts[1]}")
-                    markHeadersSent()
-                    return badRequest(out, headOnly = isHead)
-                }
-                if (!isAllowedUpstreamUrl(upstreamUrl)) {
-                    Log.w(TAG, "Blocked upstream URL in proxy request: ${parts[1]}")
-                    markHeadersSent()
-                    return badRequest(out, headOnly = isHead)
-                }
-                val key = local.getQueryParameter("key")
-                val segmentBytes = local.getQueryParameter("sb")?.toIntOrNull() ?: 0
-                val referer = local.getQueryParameter("ref")
-                when {
-                    local.getQueryParameter("re") == "1" && (
-                        local.getQueryParameter("m3u8") == "1" ||
-                            requestPath.startsWith("/manifest") ||
-                            reAnimeProxy.isManifestRequest(upstreamUrl)
-                        ) -> {
-                        reAnimeProxy.servePlaylist(
-                            out = out,
-                            url = upstreamUrl,
-                            wPayload = local.getQueryParameter("wp").orEmpty(),
-                            root = requestPath.startsWith("/manifest"),
-                            maskId = local.getQueryParameter("mk"),
-                            headOnly = isHead,
-                            onHeadersSent = markHeadersSent
+                    val out = client.getOutputStream()
+                    if (method != "GET" && !isHead) {
+                        markHeadersSent()
+                        return response(out, 405, "Method Not Allowed", "text/plain", ByteArray(0), headOnly = false)
+                    }
+                    val local = if (parts[1].startsWith("http://") || parts[1].startsWith("https://")) {
+                        Uri.parse(parts[1])
+                    } else {
+                        Uri.parse("http://127.0.0.1" + parts[1])
+                    }
+                    val requestPath = local.path.orEmpty()
+                    val expectedToken = sessionToken
+                    val providedToken = local.getQueryParameter("st")
+                    if (expectedToken.isEmpty() ||
+                        providedToken == null ||
+                        !MessageDigest.isEqual(
+                            providedToken.toByteArray(StandardCharsets.UTF_8),
+                            expectedToken.toByteArray(StandardCharsets.UTF_8)
                         )
+                    ) {
+                        markHeadersSent()
+                        return response(out, 403, "Forbidden", "text/plain", ByteArray(0), headOnly = isHead)
                     }
-                    local.getQueryParameter("re") == "1" -> {
-                        reAnimeProxy.serveSegment(
-                            out = out,
-                            url = upstreamUrl,
-                            rangeStart = rangeStart,
-                            rangeEnd = rangeEnd,
-                            sendRange = hasRangeHeader,
-                            plain = local.getQueryParameter("plain") == "1",
-                            maskId = local.getQueryParameter("mk"),
-                            headOnly = isHead,
-                            onHeadersSent = markHeadersSent
-                        )
+                    val upstreamUrl = local.getQueryParameter("url") ?: run {
+                        Log.w(TAG, "Missing url query in proxy request: ${redactProxyTarget(parts[1])}")
+                        markHeadersSent()
+                        return badRequest(out, headOnly = isHead)
                     }
-                    local.getQueryParameter("sub") == "1" -> {
-                        serveSubtitle(out, upstreamUrl, referer, isHead, markHeadersSent)
+                    if (!isAllowedUpstreamUrl(upstreamUrl)) {
+                        Log.w(TAG, "Blocked upstream URL in proxy request: ${redactProxyTarget(parts[1])}")
+                        markHeadersSent()
+                        return badRequest(out, headOnly = isHead)
                     }
-                    local.getQueryParameter("m3u8") == "1" -> {
-                        servePlaylist(out, upstreamUrl, key, segmentBytes, referer, isHead, markHeadersSent)
+                    val key = local.getQueryParameter("key")
+                    val segmentBytes = local.getQueryParameter("sb")?.toIntOrNull() ?: 0
+                    val referer = local.getQueryParameter("ref")
+                    when {
+                        local.getQueryParameter("re") == "1" && (
+                            local.getQueryParameter("m3u8") == "1" ||
+                                requestPath.startsWith("/manifest") ||
+                                reAnimeProxy.isManifestRequest(upstreamUrl)
+                            ) -> {
+                            reAnimeProxy.servePlaylist(
+                                out = out,
+                                url = upstreamUrl,
+                                wPayload = local.getQueryParameter("wp").orEmpty(),
+                                root = requestPath.startsWith("/manifest"),
+                                maskId = local.getQueryParameter("mk"),
+                                headOnly = isHead,
+                                onHeadersSent = markHeadersSent
+                            )
+                        }
+                        local.getQueryParameter("re") == "1" -> {
+                            reAnimeProxy.serveSegment(
+                                out = out,
+                                url = upstreamUrl,
+                                rangeStart = rangeStart,
+                                rangeEnd = rangeEnd,
+                                sendRange = hasRangeHeader,
+                                plain = local.getQueryParameter("plain") == "1",
+                                maskId = local.getQueryParameter("mk"),
+                                headOnly = isHead,
+                                onHeadersSent = markHeadersSent
+                            )
+                        }
+                        local.getQueryParameter("sub") == "1" -> {
+                            serveSubtitle(out, upstreamUrl, referer, isHead, markHeadersSent)
+                        }
+                        local.getQueryParameter("m3u8") == "1" -> {
+                            servePlaylist(out, upstreamUrl, key, segmentBytes, referer, isHead, markHeadersSent)
+                        }
+                        local.getQueryParameter("plain") == "1" -> {
+                            servePassthrough(out, upstreamUrl, rangeStart, rangeEnd, hasRangeHeader, referer, isHead, markHeadersSent)
+                        }
+                        else -> {
+                            serveSegment(out, upstreamUrl, key, segmentBytes, rangeStart, rangeEnd, hasRangeHeader, referer, isHead, markHeadersSent)
+                        }
                     }
-                    local.getQueryParameter("plain") == "1" -> {
-                        servePassthrough(out, upstreamUrl, rangeStart, rangeEnd, hasRangeHeader, referer, isHead, markHeadersSent)
+                } catch (_: SocketTimeoutException) {
+                    Log.w(TAG, "Proxy upstream timeout")
+                    if (!headersSent && !client.isClosed) {
+                        runCatching {
+                            response(
+                                client.getOutputStream(),
+                                503,
+                                "Service Unavailable",
+                                "text/plain",
+                                "Upstream timeout".toByteArray(StandardCharsets.UTF_8),
+                                headOnly = isHead
+                            )
+                        }
                     }
-                    else -> {
-                        serveSegment(out, upstreamUrl, key, segmentBytes, rangeStart, rangeEnd, hasRangeHeader, referer, isHead, markHeadersSent)
+                } catch (error: IOException) {
+                    if (!headersSent && !client.isClosed) {
+                        Log.w(TAG, "Proxy request I/O failed", error)
+                        runCatching {
+                            response(client.getOutputStream(), 502, "Bad Gateway", "text/plain", ByteArray(0), headOnly = isHead)
+                        }
+                    }
+                } catch (error: Exception) {
+                    Log.w(TAG, "Proxy request failed", error)
+                    if (!headersSent && !client.isClosed) {
+                        runCatching {
+                            response(client.getOutputStream(), 502, "Bad Gateway", "text/plain", ByteArray(0), headOnly = isHead)
+                        }
                     }
                 }
-            }
-        } catch (_: SocketTimeoutException) {
-            Log.w(TAG, "Proxy upstream timeout")
-            if (!headersSent && !socket.isClosed) {
-                runCatching {
-                    response(
-                        socket.getOutputStream(),
-                        503,
-                        "Service Unavailable",
-                        "text/plain",
-                        "Upstream timeout".toByteArray(StandardCharsets.UTF_8),
-                        headOnly = isHead
-                    )
-                }
-            }
-        } catch (error: IOException) {
-            if (!headersSent && !socket.isClosed) {
-                Log.w(TAG, "Proxy request I/O failed", error)
-                runCatching { response(socket.getOutputStream(), 502, "Bad Gateway", "text/plain", ByteArray(0), headOnly = isHead) }
-            }
-        } catch (error: Exception) {
-            Log.w(TAG, "Proxy request failed", error)
-            if (!headersSent && !socket.isClosed) {
-                runCatching { response(socket.getOutputStream(), 502, "Bad Gateway", "text/plain", ByteArray(0), headOnly = isHead) }
             }
         } finally {
             untrackResource(socket)
         }
-    }
-
-    private fun isAllowedUpstreamUrl(url: String): Boolean {
-        if (!url.startsWith("http://") && !url.startsWith("https://")) return false
-        val parsed = url.toHttpUrlOrNull() ?: return false
-        val host = parsed.host.lowercase(Locale.ROOT)
-        if (host.isEmpty()) return false
-        if (host == "localhost" || host.endsWith(".localhost")) return false
-        if (host.startsWith("127.") || host == "0.0.0.0" || host == "::1" || host == "::") return false
-        if (host == "169.254.169.254") return false
-        return true
     }
 
     private fun servePlaylist(
@@ -479,14 +474,15 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
         activePort: Int,
         activeToken: String
     ): String {
+        val isKeyLine = line.startsWith("#EXT-X-KEY") || line.startsWith("#EXT-X-SESSION-KEY")
         return URI_REGEX.replace(line) { match ->
             val rawUri = match.groupValues[1]
-            if (rawUri.isEmpty()) {
+            if (rawUri.isEmpty() || (isKeyLine && isPassthroughKeyUri(rawUri))) {
                 match.value
             } else {
                 val resolved = URL(parent, rawUri).toString()
                 val replacement = when {
-                    line.startsWith("#EXT-X-KEY") || line.startsWith("#EXT-X-SESSION-KEY") ->
+                    isKeyLine ->
                         proxyUrl(resolved, null, 0, playlist = false, plain = true, referer = referer, activePort = activePort, activeToken = activeToken)
                     line.startsWith("#EXT-X-MEDIA") ->
                         if (line.contains("TYPE=SUBTITLES")) {
@@ -820,7 +816,8 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
                 put("Range", rangeValue)
             }
         }
-        return networkStack.execute(
+        return executeValidatedUpstream(
+            networkStack = networkStack,
             url = url,
             method = method,
             headers = headers,
@@ -829,6 +826,9 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
             bypassDiskCache = true
         )
     }
+
+    private fun redactProxyTarget(target: String): String =
+        TOKEN_LOG_REGEX.replace(target, "$1st=redacted")
 
     private fun segmentCipher(key: ByteArray, url: String, fullPath: Boolean, rangeStart: Long): Cipher? =
         runCatching {
@@ -920,6 +920,113 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
         const val MAX_SUBTITLE_BYTES = 512 * 1024
         const val USER_AGENT = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/136.0.0.0 Mobile Safari/537.36"
         val URI_REGEX = Regex("URI=\"([^\"]+)\"")
+        val TOKEN_LOG_REGEX = Regex("([?&])st=[^&\\s]*")
+    }
+}
+
+private const val MAX_PROXY_REDIRECTS = 5
+private val PROXY_REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
+
+internal fun isPassthroughKeyUri(uri: String): Boolean =
+    uri.startsWith("data:", ignoreCase = true) || uri.startsWith("skd:", ignoreCase = true)
+
+internal fun isAllowedUpstreamUrl(url: String): Boolean {
+    val parsed = url.toHttpUrlOrNull() ?: return false
+    if (parsed.scheme != "http" && parsed.scheme != "https") return false
+    val host = parsed.host.removePrefix("[").removeSuffix("]").lowercase(Locale.ROOT)
+    if (host.isEmpty()) return false
+    if (host == "localhost" || host.endsWith(".localhost")) return false
+    val addresses = runCatching { InetAddress.getAllByName(host) }.getOrNull() ?: return false
+    return addresses.isNotEmpty() && addresses.none(::isBlockedProxyAddress)
+}
+
+private fun isBlockedProxyAddress(address: InetAddress): Boolean {
+    if (address.isAnyLocalAddress ||
+        address.isLoopbackAddress ||
+        address.isLinkLocalAddress ||
+        address.isSiteLocalAddress ||
+        address.isMulticastAddress
+    ) {
+        return true
+    }
+    val bytes = address.address
+    return when (bytes.size) {
+        4 -> isBlockedIpv4Bytes(bytes, 0)
+        16 -> {
+            val b0 = bytes[0].toInt() and 0xFF
+            val b1 = bytes[1].toInt() and 0xFF
+            if ((b0 and 0xFE) == 0xFC) return true
+            if (b0 == 0xFE && (b1 and 0xC0) == 0x80) return true
+            if (b0 == 0xFF) return true
+            val prefixZero10 = (0 until 10).all { bytes[it] == 0.toByte() }
+            if (prefixZero10 && bytes[10] == 0xFF.toByte() && bytes[11] == 0xFF.toByte()) {
+                return isBlockedIpv4Bytes(bytes, 12)
+            }
+            if (prefixZero10 && bytes[10] == 0.toByte() && bytes[11] == 0.toByte()) {
+                return isBlockedIpv4Bytes(bytes, 12)
+            }
+            false
+        }
+        else -> true
+    }
+}
+
+private fun isBlockedIpv4Bytes(bytes: ByteArray, offset: Int): Boolean {
+    val b0 = bytes[offset].toInt() and 0xFF
+    val b1 = bytes[offset + 1].toInt() and 0xFF
+    return when {
+        b0 == 0 -> true
+        b0 == 10 -> true
+        b0 == 100 && (b1 and 0xC0) == 64 -> true
+        b0 == 127 -> true
+        b0 == 169 && b1 == 254 -> true
+        b0 == 172 && b1 in 16..31 -> true
+        b0 == 192 && b1 == 168 -> true
+        b0 >= 224 -> true
+        else -> false
+    }
+}
+
+internal fun executeValidatedUpstream(
+    networkStack: AndroidNetworkStack,
+    url: String,
+    method: String = "GET",
+    headers: Map<String, String> = emptyMap(),
+    connectTimeoutMs: Int = 15_000,
+    readTimeoutMs: Int = 30_000,
+    bypassDiskCache: Boolean = true
+): AndroidNetworkResponse {
+    var currentUrl = url
+    var hops = 0
+    while (true) {
+        if (!isAllowedUpstreamUrl(currentUrl)) {
+            throw IOException("Blocked upstream URL")
+        }
+        val response = networkStack.execute(
+            url = currentUrl,
+            method = method,
+            headers = headers,
+            connectTimeoutMs = connectTimeoutMs,
+            readTimeoutMs = readTimeoutMs,
+            bypassDiskCache = bypassDiskCache,
+            followRedirects = false
+        )
+        if (response.responseCode !in PROXY_REDIRECT_CODES) {
+            return response
+        }
+        val location = try {
+            response.getHeaderField("Location")?.takeIf { it.isNotBlank() }
+        } catch (t: Throwable) {
+            runCatching { response.close() }
+            throw t
+        } ?: return response
+        response.close()
+        if (hops >= MAX_PROXY_REDIRECTS) {
+            throw IOException("Too many redirects")
+        }
+        currentUrl = currentUrl.toHttpUrlOrNull()?.resolve(location)?.toString()
+            ?: throw IOException("Invalid redirect URL")
+        hops++
     }
 }
 

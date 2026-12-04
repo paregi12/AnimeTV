@@ -100,6 +100,7 @@ import com.paregi.animetv.domain.SubtitleStyleCatalog
 import com.paregi.animetv.features.player.SubtitleStylePickerDialog
 import com.paregi.animetv.navigationClickable
 import com.paregi.animetv.navigationFocusable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -231,6 +232,7 @@ internal fun SettingsScreen(
     var malPasswordError by remember { mutableStateOf<String?>(null) }
     var loginDialog by remember { mutableStateOf<LoginDialogState?>(null) }
     var logoutConfirmation by remember { mutableStateOf<AccountProvider?>(null) }
+    var qrLoginJob by remember { mutableStateOf<Job?>(null) }
     var loginGeneration by remember { mutableIntStateOf(0) }
 
     val anyDialogOpen = activeValuePicker != null ||
@@ -267,14 +269,14 @@ internal fun SettingsScreen(
 
     LaunchedEffect(accountRepository, settingsReady) {
         if (!settingsReady) return@LaunchedEffect
-        onAccountStateChange(runCatching { accountRepository.readAccounts() }.getOrDefault(AccountState()))
+        onAccountStateChange(runCatchingCancellable { accountRepository.readAccounts() }.getOrDefault(AccountState()))
     }
 
     LaunchedEffect(loginDialog?.session?.id) {
         val session = loginDialog?.session ?: return@LaunchedEffect
         while (true) {
             delay(2_000)
-            val result = runCatching { accountRepository.pollLogin(session) }
+            val result = runCatchingCancellable { accountRepository.pollLogin(session) }
                 .getOrElse { LoginPollResult.Waiting }
             when (result) {
                 LoginPollResult.Waiting -> {
@@ -284,7 +286,7 @@ internal fun SettingsScreen(
                     loginDialog = loginDialog?.copy(authorizing = true)
                 }
                 is LoginPollResult.Complete -> {
-                    runCatching { accountRepository.readAccounts() }.onSuccess(onAccountStateChange)
+                    runCatchingCancellable { accountRepository.readAccounts() }.onSuccess(onAccountStateChange)
                     loginDialog = null
                     showToast(
                         if (session.provider == AccountProvider.ANILIST) "AniList login successful"
@@ -304,38 +306,47 @@ internal fun SettingsScreen(
     fun startQrLogin(provider: AccountProvider) {
         val requestId = loginGeneration + 1
         loginGeneration = requestId
+        qrLoginJob?.cancel()
         loginDialog = LoginDialogState(provider = provider, session = null)
-        accountScope.launch {
-            val result = runCatching { accountRepository.startLogin(provider) }
-            if (loginGeneration == requestId) {
-                result.fold(
-                    onSuccess = { session ->
-                        loginDialog = LoginDialogState(provider = provider, session = session)
-                    },
-                    onFailure = { error ->
-                        loginDialog = null
-                        showToast(error.message ?: "Could not start login")
-                    }
-                )
-            } else {
-                result.getOrNull()?.let { runCatching { accountRepository.cancelLogin(it) } }
+        qrLoginJob = accountScope.launch {
+            try {
+                val result = runCatchingCancellable { accountRepository.startLogin(provider) }
+                if (loginGeneration == requestId) {
+                    result.fold(
+                        onSuccess = { session ->
+                            loginDialog = LoginDialogState(provider = provider, session = session)
+                        },
+                        onFailure = { error ->
+                            loginDialog = null
+                            showToast(error.message ?: "Could not start login")
+                        }
+                    )
+                } else {
+                    result.getOrNull()?.let { runCatchingCancellable { accountRepository.cancelLogin(it) } }
+                }
+            } finally {
+                if (loginGeneration == requestId) {
+                    qrLoginJob = null
+                }
             }
         }
     }
 
     fun dismissLogin() {
         loginGeneration += 1
+        qrLoginJob?.cancel()
+        qrLoginJob = null
         val session = loginDialog?.session
         loginDialog = null
         if (session != null) {
-            accountScope.launch { runCatching { accountRepository.cancelLogin(session) } }
+            accountScope.launch { runCatchingCancellable { accountRepository.cancelLogin(session) } }
         }
     }
 
     fun disconnect(provider: AccountProvider) {
         accountScope.launch {
-            runCatching { accountRepository.disconnect(provider) }
-            onAccountStateChange(runCatching { accountRepository.readAccounts() }.getOrDefault(AccountState()))
+            runCatchingCancellable { accountRepository.disconnect(provider) }
+            onAccountStateChange(runCatchingCancellable { accountRepository.readAccounts() }.getOrDefault(AccountState()))
             logoutConfirmation = null
             showToast(
                 if (provider == AccountProvider.MAL) "MyAnimeList logout successful..."
@@ -348,7 +359,7 @@ internal fun SettingsScreen(
         diagnosticLogsOpen = true
         diagnosticLogsLoading = true
         accountScope.launch {
-            val result = runCatching { debugLogRepository.recentLogs(1500) }
+            val result = runCatchingCancellable { debugLogRepository.recentLogs(1500) }
             diagnosticLogs = result.getOrElse { "Error retrieving logs: ${it.message ?: "unknown error"}" }
                 .ifBlank { "(empty logs)" }
             diagnosticLogsLoading = false
@@ -463,8 +474,8 @@ internal fun SettingsScreen(
         modifier = Modifier
             .fillMaxSize()
             .onFocusChanged { panelHasFocus = it.hasFocus }
-            .focusGroup()
             .focusProperties { onExit = { cancelFocusChange() } }
+            .focusGroup()
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (event.key) {
@@ -1142,8 +1153,11 @@ internal fun SettingsScreen(
                 if (!clearingCache) {
                     clearingCache = true
                     accountScope.launch {
-                        val result = runCatching { settingsRepository.clearCache() }
-                        clearingCache = false
+                        val result = try {
+                            runCatchingCancellable { settingsRepository.clearCache() }
+                        } finally {
+                            clearingCache = false
+                        }
                         clearCacheConfirmation = false
                         result.fold(
                             onSuccess = { showToast("Cache cleared") },
@@ -1188,7 +1202,7 @@ internal fun SettingsScreen(
             logs = diagnosticLogs,
             onCopy = {
                 accountScope.launch {
-                    val result = runCatching { debugLogRepository.recentLogs(2000) }
+                    val result = runCatchingCancellable { debugLogRepository.recentLogs(2000) }
                     val copied = result.getOrNull()?.let(debugLogRepository::copyToClipboard) == true
                     showToast(if (copied) "Logs copied to clipboard" else "Failed to copy logs")
                 }
@@ -1196,11 +1210,14 @@ internal fun SettingsScreen(
             onClear = {
                 diagnosticLogsLoading = true
                 accountScope.launch {
-                    val result = runCatching { debugLogRepository.clearLogs() }
+                    val result = try {
+                        runCatchingCancellable { debugLogRepository.clearLogs() }
+                    } finally {
+                        diagnosticLogsLoading = false
+                    }
                     diagnosticLogs = if (result.isSuccess) "(logs cleared)"
                     else "Could not clear logs: ${result.exceptionOrNull()?.message ?: "unknown error"}"
                     showToast(if (result.isSuccess) "Logs cleared" else "Could not clear logs")
-                    diagnosticLogsLoading = false
                 }
             },
             onDismiss = { diagnosticLogsOpen = false }
@@ -1229,14 +1246,17 @@ internal fun SettingsScreen(
                 malPasswordSubmitting = true
                 malPasswordError = null
                 accountScope.launch {
-                    val result = runCatching {
-                        accountRepository.loginMalWithPassword(username, password)
+                    val result = try {
+                        runCatchingCancellable {
+                            accountRepository.loginMalWithPassword(username, password)
+                        }
+                    } finally {
+                        malPasswordSubmitting = false
                     }
-                    malPasswordSubmitting = false
                     result.fold(
                         onSuccess = {
                             onAccountStateChange(
-                                runCatching { accountRepository.readAccounts() }.getOrDefault(AccountState())
+                                runCatchingCancellable { accountRepository.readAccounts() }.getOrDefault(AccountState())
                             )
                             malPasswordDialog = false
                             showToast("MyAnimeList login successful")
@@ -1592,4 +1612,12 @@ private fun LogcatButton(
             overflow = TextOverflow.Ellipsis
         )
     }
+}
+
+private inline fun <T> runCatchingCancellable(block: () -> T): Result<T> = try {
+    Result.success(block())
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (error: Throwable) {
+    Result.failure(error)
 }

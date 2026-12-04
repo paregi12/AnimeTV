@@ -131,7 +131,9 @@ internal object GotakuSource {
         val array = items ?: return emptyList()
         return (0 until array.length()).mapNotNull { index ->
             val item = array.optJSONObject(index) ?: return@mapNotNull null
-            val url = item.optText("url") ?: return@mapNotNull null
+            val url = item.optText("url")?.takeIf {
+                it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
+            } ?: return@mapNotNull null
             val rawLanguage = item.optText("lang") ?: item.optText("language") ?: item.optText("name") ?: ""
             SubtitleTrack(
                 id = item.optText("id") ?: url,

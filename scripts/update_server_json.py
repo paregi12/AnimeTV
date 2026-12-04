@@ -28,12 +28,9 @@ def find_release_apk():
     apks = []
     for dirpath, _, filenames in os.walk(root):
         for name in filenames:
-            if name.endswith(".apk"):
+            if name.endswith(".apk") and not name.endswith("-unsigned.apk"):
                 apks.append(os.path.join(dirpath, name))
     apks.sort()
-    for path in apks:
-        if not path.endswith("-unsigned.apk"):
-            return path
     return apks[0] if apks else ""
 
 
@@ -47,9 +44,9 @@ def format_file_size(num_bytes):
 
 def main():
     apk = find_release_apk()
-    size = "0.0 MB"
-    if apk and os.path.exists(apk):
-        size = format_file_size(os.path.getsize(apk))
+    if not apk or not os.path.exists(apk):
+        raise SystemExit("Error: Signed release APK not found")
+    size = format_file_size(os.path.getsize(apk))
 
     clean_ver = os.environ.get("CLEAN_VER", "1.0.0")
     ver_tag = os.environ.get("VER_TAG", f"v{clean_ver}")

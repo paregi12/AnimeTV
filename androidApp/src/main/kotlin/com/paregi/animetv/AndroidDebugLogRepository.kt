@@ -7,6 +7,7 @@ import android.content.SharedPreferences
 import android.os.Process as AndroidProcess
 import android.util.Log
 import com.paregi.animetv.domain.DebugLogRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader
@@ -69,7 +70,7 @@ class AndroidDebugLogRepository private constructor(context: Context) : DebugLog
     }
 
     override suspend fun clearLogs() = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             processExecutor.submit(Runnable {
                 stopLoggingInternal()
                 listOf(logFile(), File(logFile().absolutePath + ".1"), File(logFile().absolutePath + ".2"))
@@ -77,6 +78,9 @@ class AndroidDebugLogRepository private constructor(context: Context) : DebugLog
                 runCatching { logFile().createNewFile() }
                 if (isEnabled()) startLoggingInternal()
             }).get()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
         }
         Unit
     }

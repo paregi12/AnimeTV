@@ -162,11 +162,23 @@ private object PlaybackCache {
     private var appContext: Context? = null
     private var clearEpoch: Long = 0L
     private var pendingClear: Boolean = false
+    private var activePlayers: Int = 0
+
+    @Synchronized
+    fun acquirePlayer() {
+        activePlayers += 1
+    }
+
+    @Synchronized
+    fun releasePlayer(): Boolean {
+        activePlayers = (activePlayers - 1).coerceAtLeast(0)
+        return pendingClear
+    }
 
     @Synchronized
     fun get(context: Context, sizeMb: Int): Cache {
         if (pendingClear) {
-            clear(context)
+            clearNowLocked(context)
         }
         val desiredMaxBytes = (sizeMb.coerceIn(5, 150) * 60L / 100L).coerceAtLeast(3L) * 1024L * 1024L
         cache?.takeIf { maxBytes == desiredMaxBytes }?.let { return it }
@@ -186,8 +198,7 @@ private object PlaybackCache {
         }
     }
 
-    @Synchronized
-    fun clear(context: Context? = null) {
+    private fun clearNowLocked(context: Context? = null) {
         val targetContext = context?.applicationContext ?: appContext
         if (targetContext != null) {
             appContext = targetContext
@@ -201,15 +212,28 @@ private object PlaybackCache {
     }
 
     @Synchronized
+    fun clear(context: Context? = null) {
+        val targetContext = context?.applicationContext ?: appContext
+        if (targetContext != null) {
+            appContext = targetContext
+        }
+        if (activePlayers > 0) {
+            pendingClear = true
+            return
+        }
+        clearNowLocked(targetContext)
+    }
+
+    @Synchronized
     private fun clearIfPending(
         context: Context?,
         scheduledClearEpoch: Long,
         scheduledCache: SimpleCache?
     ) {
-        if (!pendingClear || clearEpoch != scheduledClearEpoch || cache !== scheduledCache) {
+        if (activePlayers > 0 || !pendingClear || clearEpoch != scheduledClearEpoch || cache !== scheduledCache) {
             return
         }
-        clear(context)
+        clearNowLocked(context)
     }
 
     @Synchronized
@@ -633,9 +657,18 @@ actual fun PlatformPlayer(
     }
 
     val playerDisposed = remember(player) { AtomicBoolean(false) }
+    var activePlayerOnProgress by remember(player) { mutableStateOf(onProgress) }
+    SideEffect {
+        if (!playerDisposed.get()) {
+            activePlayerOnProgress = onProgress
+        }
+    }
     val skippedFillerRanges = remember(player, selectedEpisodeId, url) { mutableSetOf<SkipRange>() }
 
     DisposableEffect(player) {
+        if (progressiveCache) {
+            PlaybackCache.acquirePlayer()
+        }
         onDispose {
             playerDisposed.set(true)
             seekDebounceJob?.cancel()
@@ -643,11 +676,14 @@ actual fun PlatformPlayer(
             val pos = player.currentPosition.coerceAtLeast(0L)
             val dur = player.duration.coerceAtLeast(0L)
             if (player.playbackState != Player.STATE_ENDED && dur > 0L && pos > 0L) {
-                latestOnProgress.value(pos, dur)
+                activePlayerOnProgress(pos, dur)
             }
             player.release()
-            if (progressiveCache && latestAutoClearPlaybackCache.value) {
-                PlaybackCache.clearAsync(appContext)
+            if (progressiveCache) {
+                val hasPendingClear = PlaybackCache.releasePlayer()
+                if (latestAutoClearPlaybackCache.value || hasPendingClear) {
+                    PlaybackCache.clearAsync(appContext)
+                }
             }
         }
     }
@@ -658,7 +694,7 @@ actual fun PlatformPlayer(
                 val pos = player.currentPosition.coerceAtLeast(0L)
                 val dur = player.duration.coerceAtLeast(0L)
                 if (dur > 0L && pos > 0L) {
-                    latestOnProgress.value(pos, dur)
+                    activePlayerOnProgress(pos, dur)
                 }
                 player.playWhenReady = false
                 player.pause()
@@ -1375,6 +1411,17 @@ private val ISO3_TO_ISO2: Map<String, String> by lazy {
 
 private val SUBTITLE_PAREN_VARIANT_REGEX = Regex("^.+?\\s*\\((.*)\\)$")
 
+private fun normalizeIsoLanguageTag(raw: String?): String {
+    val code = raw?.trim()?.lowercase()?.replace('_', '-').orEmpty()
+    if (code.isEmpty()) return ""
+    val parts = code.split('-')
+    val primary = parts.firstOrNull().orEmpty()
+    if (primary.isEmpty()) return ""
+    val normalizedPrimary = ISO3_TO_ISO2[primary] ?: primary
+    val subtags = parts.drop(1).filter { it.isNotEmpty() }
+    return if (subtags.isEmpty()) normalizedPrimary else "$normalizedPrimary-${subtags.joinToString("-")}"
+}
+
 private fun normalizeIsoLanguage(raw: String?): String {
     val code = raw?.trim()?.lowercase()?.replace('_', '-').orEmpty()
     if (code.isEmpty()) return ""
@@ -1403,17 +1450,28 @@ private fun resolveAutoSubtitleIndex(
         }
     }
     val automaticEnglish = subtitleLanguage.isBlank() || subtitleLanguage.equals("hard", ignoreCase = true)
+    val requestedTag = if (automaticEnglish) "en" else normalizeIsoLanguageTag(subtitleLanguage)
     val requestedNorm = if (automaticEnglish) "en" else normalizeIsoLanguage(subtitleLanguage)
+    val hasRegionalTag = requestedTag.contains('-')
+    fun matchesExactLanguage(track: SubtitleTrack): Boolean {
+        val trackTag = normalizeIsoLanguageTag(track.language)
+        return trackTag.isNotEmpty() && trackTag == requestedTag
+    }
     fun matchesLanguage(track: SubtitleTrack): Boolean {
         val trackNorm = normalizeIsoLanguage(track.language)
         return trackNorm.isNotEmpty() && trackNorm == requestedNorm
     }
+    val exactVariantIndex = subtitles.indexOfFirst { matchesExactLanguage(it) && matchesVariant(it) }
+    val exactPreferredIndex = subtitles.indexOfFirst { !automaticEnglish && subtitleLanguage.isNotBlank() && matchesExactLanguage(it) }
     val variantIndex = subtitles.indexOfFirst { matchesLanguage(it) && matchesVariant(it) }
     val preferredIndex = subtitles.indexOfFirst { !automaticEnglish && subtitleLanguage.isNotBlank() && matchesLanguage(it) }
     val englishIndex = subtitles.indexOfFirst(::matchesLanguage)
     val defaultIndex = subtitles.indexOfFirst { it.defaultSelected }
     return when {
+        exactVariantIndex >= 0 -> exactVariantIndex
+        hasRegionalTag && exactPreferredIndex >= 0 -> exactPreferredIndex
         variantIndex >= 0 -> variantIndex
+        exactPreferredIndex >= 0 -> exactPreferredIndex
         preferredIndex >= 0 -> preferredIndex
         automaticEnglish && englishIndex >= 0 -> englishIndex
         defaultIndex >= 0 -> defaultIndex

@@ -68,9 +68,8 @@ jobs:
             fi
           fi
 
-          CLEAN_VER="${RAW_VER#kmp-}"
-          CLEAN_VER="${CLEAN_VER#v}"
-          CLEAN_VER="${CLEAN_VER#V}"
+          CLEAN_VER="${RAW_VER#[Kk][Mm][Pp]-}"
+          CLEAN_VER="${CLEAN_VER#[Vv]}"
           if [[ ! "$CLEAN_VER" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
             echo "Error: Invalid release version '$RAW_VER' (expected MAJOR.MINOR.PATCH)" >&2
             exit 1
@@ -132,12 +131,9 @@ jobs:
 
       - name: Package Release APK
         run: |
-          APK_FILE=$(find androidApp/build/outputs/apk/release -name "*.apk" ! -name "*-unsigned.apk" | head -n 1)
+          APK_FILE=$(find androidApp/build/outputs/apk/release -name "*.apk" ! -name "*-unsigned.apk" | sort | head -n 1)
           if [ -z "$APK_FILE" ]; then
-            APK_FILE=$(find androidApp/build/outputs/apk/release -name "*.apk" | head -n 1)
-          fi
-          if [ -z "$APK_FILE" ]; then
-            echo "Error: Release APK not found!"
+            echo "Error: Signed release APK not found!" >&2
             exit 1
           fi
           mkdir -p release-artifacts

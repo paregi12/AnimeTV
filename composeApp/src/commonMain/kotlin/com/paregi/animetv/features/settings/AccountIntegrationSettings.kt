@@ -29,6 +29,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -280,6 +281,14 @@ private fun MalPasswordLoginDialog(
     val colors = LocalAnimeTvColors.current
     val playClickSound = LocalNavigationSound.current
     val shadowsDisabled = LocalPerformanceEffects.current.performanceEffectDisabled(2)
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val currentOnDismiss by rememberUpdatedState(onDismiss)
+    val dismissDialog = remember(keyboardController) {
+        {
+            keyboardController?.hide()
+            currentOnDismiss()
+        }
+    }
 
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -308,14 +317,14 @@ private fun MalPasswordLoginDialog(
     }
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = dismissDialog,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = 0.7f * animProgress))
-                .pointerInput(onDismiss) { detectTapGestures { onDismiss() } },
+                .pointerInput(dismissDialog) { detectTapGestures { dismissDialog() } },
             contentAlignment = Alignment.Center
         ) {
             val baseWidth = if (tokens.portrait) tokens.vh * 36f else tokens.vw * 40f
@@ -345,7 +354,7 @@ private fun MalPasswordLoginDialog(
                     .onPreviewKeyEvent { event ->
                         if (event.type == KeyEventType.KeyDown && (event.key == Key.Back || event.key == Key.Escape)) {
                             playClickSound()
-                            onDismiss()
+                            dismissDialog()
                             true
                         } else false
                     }
@@ -440,7 +449,7 @@ private fun MalPasswordLoginDialog(
                         enabled = !submitting,
                         focusRequester = cancelRequester,
                         modifier = Modifier.weight(1f),
-                        onClick = onDismiss
+                        onClick = dismissDialog
                     )
                 }
             }

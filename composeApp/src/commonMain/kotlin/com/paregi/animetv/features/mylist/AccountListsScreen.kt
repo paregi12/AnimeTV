@@ -276,7 +276,11 @@ private fun UnifiedMyListScreen(
             accountRepository.loadAccountList(provider, status, page)
         } catch (cancelled: CancellationException) {
             val current = pagedCache[key]
-            if (current != null && current.loading) {
+            if (page == 1 && prev.entries.isEmpty()) {
+                if (current != null && current.entries.isEmpty()) {
+                    pagedCache.remove(key)
+                }
+            } else if (current != null && current.loading) {
                 pagedCache[key] = current.copy(loading = false)
             }
             throw cancelled
@@ -742,16 +746,17 @@ private fun AccountNearEndEffect(
     entryCount: Int,
     hasNextPage: Boolean,
     loading: Boolean,
+    settled: Boolean = true,
     onNearEnd: () -> Unit
 ) {
     val currentOnNearEnd by rememberUpdatedState(onNearEnd)
     var lastRequestedCount by remember(statusKey) { mutableIntStateOf(-1) }
-    LaunchedEffect(loading) {
-        if (loading) lastRequestedCount = -1
+    LaunchedEffect(hasNextPage, statusKey) {
+        if (!hasNextPage) lastRequestedCount = -1
     }
-    val nearEnd by remember(rowState, statusKey, entryCount, hasNextPage, loading) {
+    val nearEnd by remember(rowState, statusKey, entryCount, hasNextPage, loading, settled) {
         derivedStateOf {
-            if (!hasNextPage || loading || entryCount == 0) false
+            if (!settled || !hasNextPage || loading || entryCount == 0) false
             else {
                 val visible = rowState.layoutInfo.visibleItemsInfo
                 if (visible.isEmpty()) false
@@ -901,11 +906,15 @@ private fun AccountEntriesRow(
     val rowState = rememberLazyListState()
     RegisterShelfScrollState(shelfStates, shelfKey, rowState)
     var lastScrolledStatus by rememberSaveable(shelfKey) { mutableStateOf(selectedStatus) }
+    var settledStatus by remember(shelfKey) { mutableStateOf(selectedStatus) }
     LaunchedEffect(selectedStatus) {
         if (lastScrolledStatus != selectedStatus) {
+            settledStatus = ""
             rowState.scrollToItem(0)
+            withFrameNanos {}
             lastScrolledStatus = selectedStatus
         }
+        settledStatus = selectedStatus
     }
     if (entries.isEmpty()) {
         AnimeTvShelfPlaceholder(
@@ -921,6 +930,7 @@ private fun AccountEntriesRow(
         entryCount = entries.size,
         hasNextPage = hasNextPage,
         loading = loading,
+        settled = settledStatus == selectedStatus,
         onNearEnd = onNearEnd
     )
 

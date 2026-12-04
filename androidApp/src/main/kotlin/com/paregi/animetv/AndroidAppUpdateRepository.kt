@@ -92,6 +92,9 @@ class AndroidAppUpdateRepository(
         val partFile = File(appContext.filesDir, UPDATE_PART_NAME)
         val apkFile = File(appContext.filesDir, UPDATE_APK_NAME)
         return try {
+            if (!ensurePackageInstallAllowed()) {
+                return AppUpdateDownloadResult.Error("Allow 'Install unknown apps' for AnimeTV and retry")
+            }
             val sizeLabel = withContext(Dispatchers.IO) {
                 partFile.parentFile?.mkdirs()
                 partFile.delete()
@@ -107,22 +110,31 @@ class AndroidAppUpdateRepository(
                     stream.use { input ->
                         FileOutputStream(partFile).use { output ->
                             val buffer = ByteArray(DOWNLOAD_BUFFER_SIZE)
+                            val header = ByteArray(2)
+                            var headerLen = 0
                             var written = 0L
                             var checkedMagic = false
                             while (true) {
                                 val read = input.read(buffer)
-                                if (read <= 0) break
+                                if (read < 0) break
+                                if (read == 0) continue
                                 if (!checkedMagic) {
-                                    check(read >= 2 && buffer[0] == ZIP_MAGIC_P && buffer[1] == ZIP_MAGIC_K) {
-                                        "Downloaded file is not a valid APK"
+                                    val toCopy = minOf(read, 2 - headerLen)
+                                    System.arraycopy(buffer, 0, header, headerLen, toCopy)
+                                    headerLen += toCopy
+                                    if (headerLen == 2) {
+                                        check(header[0] == ZIP_MAGIC_P && header[1] == ZIP_MAGIC_K) {
+                                            "Downloaded file is not a valid APK"
+                                        }
+                                        checkedMagic = true
                                     }
-                                    checkedMagic = true
                                 }
                                 output.write(buffer, 0, read)
                                 written += read
                             }
                             output.fd.sync()
                             check(written > 0L) { "Downloaded APK is empty" }
+                            check(checkedMagic) { "Downloaded file is not a valid APK" }
                             written
                         }
                     }
@@ -133,16 +145,11 @@ class AndroidAppUpdateRepository(
                 }
                 formatDownloadSize(totalBytes)
             }
-            val installed = withContext(Dispatchers.Main) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-                    !appContext.packageManager.canRequestPackageInstalls()
-                ) {
-                    launchUnknownSourcesSettings()
-                    false
-                } else {
-                    launchApkInstaller(apkFile)
-                    true
-                }
+            val installed = if (ensurePackageInstallAllowed()) {
+                withContext(Dispatchers.Main) { launchApkInstaller(apkFile) }
+                true
+            } else {
+                false
             }
             if (!installed) {
                 AppUpdateDownloadResult.Error("Allow 'Install unknown apps' for AnimeTV and retry")
@@ -177,6 +184,17 @@ class AndroidAppUpdateRepository(
     private fun cleanupUpdateFiles() {
         runCatching { File(appContext.filesDir, UPDATE_APK_NAME).delete() }
         runCatching { File(appContext.filesDir, UPDATE_PART_NAME).delete() }
+    }
+
+    private suspend fun ensurePackageInstallAllowed(): Boolean = withContext(Dispatchers.Main) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !appContext.packageManager.canRequestPackageInstalls()
+        ) {
+            launchUnknownSourcesSettings()
+            false
+        } else {
+            true
+        }
     }
 
     private fun launchUnknownSourcesSettings() {

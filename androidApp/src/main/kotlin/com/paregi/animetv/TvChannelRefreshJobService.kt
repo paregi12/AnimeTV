@@ -73,8 +73,10 @@ class TvChannelRefreshJobService : JobService() {
                 if (currentCoroutineContext().isActive) {
                     Handler(Looper.getMainLooper()).post {
                         jobFinished(params, !completed)
-                        runningJob = null
-                        runningScope = null
+                        if (runningScope === scope) {
+                            runningJob = null
+                            runningScope = null
+                        }
                         scope.cancel()
                         if (completed) schedule(applicationContext)
                     }

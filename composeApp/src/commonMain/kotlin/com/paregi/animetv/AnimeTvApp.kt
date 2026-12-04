@@ -265,8 +265,12 @@ fun AnimeTvApp(
     var skippedTrackingPromptIds by remember { mutableStateOf(emptySet<String>()) }
     var schedule by remember { mutableStateOf(emptyList<AiringEntry>()) }
     var scheduleCacheKey by remember { mutableStateOf<Pair<Int, Boolean>?>(null) }
+    var scheduleGeneration by remember { mutableIntStateOf(0) }
     var homeLoading by remember { mutableStateOf(true) }
     var scheduleLoading by remember { mutableStateOf(false) }
+    var aniListInfoGeneration by remember { mutableIntStateOf(0) }
+    var playerPreviewAniListGeneration by remember { mutableIntStateOf(0) }
+    var beginEpisodeGeneration by remember { mutableIntStateOf(0) }
     var playbackChoice by remember { mutableStateOf<PlaybackChoice?>(null) }
     var playbackSpeed by remember { mutableStateOf(1f) }
     var playbackStreamOverride by remember { mutableStateOf<PlaybackStreamType?>(null) }
@@ -479,15 +483,31 @@ fun AnimeTvApp(
         val targetActivation = profileActivation
         val rating = activeProfile?.parentalRating ?: 6
         val requestedKey = appSettings.selectedSource to appSettings.includeChineseAnime
+        val domain = appSettings.sourceDomains[requestedKey.first].orEmpty()
+        val gen = scheduleGeneration + 1
+        scheduleGeneration = gen
         coroutineScope.launch {
             scheduleLoading = true
-            val loaded = runCatching {
-                animeRepository.loadSchedule(includeNonJapan = requestedKey.second)
-            }.getOrDefault(emptyList()).filter { it.anime.allowedForRating(rating) }
-            if (activeProfile?.prefix == targetProfilePrefix && profileActivation == targetActivation) {
-                schedule = loaded
-                scheduleCacheKey = requestedKey
-                scheduleLoading = false
+            try {
+                val loaded = runCatchingCancellable {
+                    animeRepository.selectSource(requestedKey.first, domain)
+                    animeRepository.loadSchedule(includeNonJapan = requestedKey.second)
+                }.getOrDefault(emptyList()).filter { it.anime.allowedForRating(rating) }
+                if (scheduleGeneration == gen &&
+                    activeProfile?.prefix == targetProfilePrefix &&
+                    profileActivation == targetActivation &&
+                    (appSettings.selectedSource to appSettings.includeChineseAnime) == requestedKey
+                ) {
+                    schedule = loaded
+                    scheduleCacheKey = requestedKey
+                }
+            } finally {
+                if (scheduleGeneration == gen &&
+                    activeProfile?.prefix == targetProfilePrefix &&
+                    profileActivation == targetActivation
+                ) {
+                    scheduleLoading = false
+                }
             }
         }
     }
@@ -512,7 +532,7 @@ fun AnimeTvApp(
             val targetProfilePrefix = activeProfile?.prefix
             val targetActivation = profileActivation
             coroutineScope.launch {
-                val existing = runCatching { libraryRepository.loadHistory(currentSource) }
+                val existing = runCatchingCancellable { libraryRepository.loadHistory(currentSource) }
                     .getOrDefault(watchHistory)
                     .filter {
                         it.animeId == savedAnime.id &&
@@ -520,18 +540,23 @@ fun AnimeTvApp(
                             it.episodeId == episode.id
                     }
                     .maxByOrNull { it.updatedAtEpochMs }
-                libraryRepository.saveProgress(
-                    WatchProgress(
-                        animeId = savedAnime.id,
-                        episodeId = episode.id,
-                        positionMs = existing?.positionMs ?: 0L,
-                        durationMs = existing?.durationMs ?: 0L,
-                        updatedAtEpochMs = 0L,
-                        anime = savedAnime,
-                        episodeNumber = episode.number
+                if (activeProfile?.prefix != targetProfilePrefix || profileActivation != targetActivation) {
+                    return@launch
+                }
+                runCatchingCancellable {
+                    libraryRepository.saveProgress(
+                        WatchProgress(
+                            animeId = savedAnime.id,
+                            episodeId = episode.id,
+                            positionMs = existing?.positionMs ?: 0L,
+                            durationMs = existing?.durationMs ?: 0L,
+                            updatedAtEpochMs = 0L,
+                            anime = savedAnime,
+                            episodeNumber = episode.number
+                        )
                     )
-                )
-                val reloaded = runCatching { libraryRepository.loadHistory() }.getOrNull()
+                }
+                val reloaded = runCatchingCancellable { libraryRepository.loadHistory() }.getOrNull()
                 if (activeProfile?.prefix == targetProfilePrefix &&
                     profileActivation == targetActivation
                 ) {
@@ -603,6 +628,11 @@ fun AnimeTvApp(
         homeLoading = true
         schedule = emptyList()
         scheduleCacheKey = null
+        scheduleGeneration += 1
+        scheduleLoading = false
+        aniListInfoGeneration += 1
+        playerPreviewAniListGeneration += 1
+        beginEpisodeGeneration += 1
         playbackChoice = null
         playbackStreamOverride = null
         playbackMirrorOverride = null
@@ -672,6 +702,7 @@ fun AnimeTvApp(
     }
 
     fun closePlayerPreview() {
+        playerPreviewAniListGeneration += 1
         playerPreviewAnime = null
         playerPreviewDetails = null
         playerPreviewLoading = false
@@ -713,14 +744,22 @@ fun AnimeTvApp(
         if (!retry && playerPreviewAniListInfoAnimeId == anime.id &&
             (playerPreviewAniListInfoLoading || playerPreviewAniListInfoLoaded)
         ) return
+        val targetProfilePrefix = activeProfile?.prefix
+        val targetActivation = profileActivation
+        val gen = playerPreviewAniListGeneration + 1
+        playerPreviewAniListGeneration = gen
         playerPreviewAniListInfoAnimeId = anime.id
         playerPreviewAniListInfo = null
         playerPreviewAniListInfoError = null
         playerPreviewAniListInfoLoading = true
         playerPreviewAniListInfoLoaded = false
         coroutineScope.launch {
-            val result = runCatching { animeRepository.loadAniListInfo(queryAnime) }
-            if (playerPreviewAnime?.id == anime.id) {
+            val result = runCatchingCancellable { animeRepository.loadAniListInfo(queryAnime) }
+            if (playerPreviewAniListGeneration == gen &&
+                activeProfile?.prefix == targetProfilePrefix &&
+                profileActivation == targetActivation &&
+                playerPreviewAnime?.id == anime.id
+            ) {
                 playerPreviewAniListInfo = result.getOrNull()
                 playerPreviewAniListInfoError = result.exceptionOrNull()?.message
                 playerPreviewAniListInfoLoading = false
@@ -731,14 +770,22 @@ fun AnimeTvApp(
 
     fun requestAniListInfo(anime: Anime, queryAnime: Anime = anime, retry: Boolean = false) {
         if (!retry && aniListInfoAnimeId == anime.id && (aniListInfoLoading || aniListInfoLoaded)) return
+        val targetProfilePrefix = activeProfile?.prefix
+        val targetActivation = profileActivation
+        val gen = aniListInfoGeneration + 1
+        aniListInfoGeneration = gen
         aniListInfoAnimeId = anime.id
         aniListInfo = null
         aniListInfoError = null
         aniListInfoLoading = true
         aniListInfoLoaded = false
         coroutineScope.launch {
-            val result = runCatching { animeRepository.loadAniListInfo(queryAnime) }
-            if (selectedAnime?.id == anime.id) {
+            val result = runCatchingCancellable { animeRepository.loadAniListInfo(queryAnime) }
+            if (aniListInfoGeneration == gen &&
+                activeProfile?.prefix == targetProfilePrefix &&
+                profileActivation == targetActivation &&
+                selectedAnime?.id == anime.id
+            ) {
                 aniListInfo = result.getOrNull()
                 aniListInfoError = result.exceptionOrNull()?.message
                 aniListInfoLoading = false
@@ -748,7 +795,7 @@ fun AnimeTvApp(
     }
 
     LaunchedEffect(profileRepository) {
-        val directory = runCatching { profileRepository.loadProfiles() }
+        val directory = runCatchingCancellable { profileRepository.loadProfiles() }
             .getOrElse {
                 ProfileDirectory(listOf(UserProfile("", "Default User")), "")
             }
@@ -783,10 +830,10 @@ fun AnimeTvApp(
 
     LaunchedEffect(settingsRepository, profileDirectory.profiles, activeProfile?.prefix, profileChooserOpen) {
         if (activeProfile != null && !profileChooserOpen) return@LaunchedEffect
-        loginScreenStyle = runCatching { settingsRepository.readLoginScreenStyle() }.getOrDefault(1)
+        loginScreenStyle = runCatchingCancellable { settingsRepository.readLoginScreenStyle() }.getOrDefault(1)
         val appearances = mutableMapOf<String, ProfileAppearance>()
         profileDirectory.profiles.forEach { profile ->
-            appearances[profile.prefix] = runCatching {
+            appearances[profile.prefix] = runCatchingCancellable {
                 settingsRepository.readProfileAppearance(profile.prefix)
             }.getOrDefault(ProfileAppearance())
         }
@@ -803,21 +850,28 @@ fun AnimeTvApp(
             settingsReady = false
             return@LaunchedEffect
         }
+        val targetProfilePrefix = activeProfile?.prefix
+        val targetActivation = profileActivation
         settingsReady = false
-        val stored = runCatching { settingsRepository.readSettings() }.getOrDefault(AppSettings())
+        val stored = runCatchingCancellable { settingsRepository.readSettings() }.getOrDefault(AppSettings())
+        if (activeProfile?.prefix != targetProfilePrefix || profileActivation != targetActivation) return@LaunchedEffect
         val watchNextSource = pendingTvWatchNextSource?.also { pendingTvWatchNextSource = null }
         val desiredSource = watchNextSource ?: stored.selectedSource
         val availableSource = animeRepository.selectSource(desiredSource, stored.sourceDomains[desiredSource].orEmpty())
         val resolvedSettings = stored.copy(selectedSource = availableSource)
         if (watchNextSource != null && resolvedSettings.selectedSource != stored.selectedSource) {
-            runCatching { settingsRepository.updateSettings(resolvedSettings) }
+            runCatchingCancellable { settingsRepository.updateSettings(resolvedSettings) }
         }
-        appSettings = resolvedSettings
-        myListLayout = runCatching { settingsRepository.readMyListLayout() }
+        val loadedMyListLayout = runCatchingCancellable { settingsRepository.readMyListLayout() }
             .getOrDefault(MyListLayout.default())
-        homeLayout = runCatching { settingsRepository.readHomeLayout() }
+        val loadedHomeLayout = runCatchingCancellable { settingsRepository.readHomeLayout() }
             .getOrDefault(HomeLayout.default())
-        settingsReady = true
+        if (activeProfile?.prefix == targetProfilePrefix && profileActivation == targetActivation) {
+            appSettings = resolvedSettings
+            myListLayout = loadedMyListLayout
+            homeLayout = loadedHomeLayout
+            settingsReady = true
+        }
     }
 
     LaunchedEffect(
@@ -862,8 +916,14 @@ fun AnimeTvApp(
             watchHistory = emptyList()
             return@LaunchedEffect
         }
-        watchlist = runCatching { libraryRepository.loadWatchlist() }.getOrDefault(emptyList())
-        watchHistory = runCatching { libraryRepository.loadHistory() }.getOrDefault(emptyList())
+        val targetProfilePrefix = activeProfile?.prefix
+        val targetActivation = profileActivation
+        val loadedWatchlist = runCatchingCancellable { libraryRepository.loadWatchlist() }.getOrDefault(emptyList())
+        val loadedHistory = runCatchingCancellable { libraryRepository.loadHistory() }.getOrDefault(emptyList())
+        if (activeProfile?.prefix == targetProfilePrefix && profileActivation == targetActivation) {
+            watchlist = loadedWatchlist
+            watchHistory = loadedHistory
+        }
     }
 
     LaunchedEffect(showPlaybackBackHint) {
@@ -875,7 +935,12 @@ fun AnimeTvApp(
 
     LaunchedEffect(accountRepository, settingsReady, activeProfile?.prefix, profileActivation) {
         if (!settingsReady || activeProfile == null) return@LaunchedEffect
-        accountState = runCatching { accountRepository.readAccounts() }.getOrDefault(AccountState())
+        val targetProfilePrefix = activeProfile?.prefix
+        val targetActivation = profileActivation
+        val loadedAccount = runCatchingCancellable { accountRepository.readAccounts() }.getOrDefault(AccountState())
+        if (activeProfile?.prefix == targetProfilePrefix && profileActivation == targetActivation) {
+            accountState = loadedAccount
+        }
     }
 
     LaunchedEffect(
@@ -886,7 +951,8 @@ fun AnimeTvApp(
         accountState.malUsername,
         accountRepository,
         settingsReady,
-        activeProfile?.prefix
+        activeProfile?.prefix,
+        profileActivation
     ) {
         if (!settingsReady || activeProfile == null) return@LaunchedEffect
         val anime = selectedAnime
@@ -895,24 +961,61 @@ fun AnimeTvApp(
             animeTracking = AnimeTrackingState()
             trackingLoading = false
         } else {
+            val targetProfilePrefix = activeProfile?.prefix
+            val targetActivation = profileActivation
             trackingLoading = true
-            animeTracking = runCatching { accountRepository.loadTracking(anime) }
-                .getOrDefault(AnimeTrackingState())
-            trackingLoading = false
+            try {
+                val loaded = runCatchingCancellable { accountRepository.loadTracking(anime) }
+                    .getOrDefault(AnimeTrackingState())
+                if (activeProfile?.prefix == targetProfilePrefix &&
+                    profileActivation == targetActivation &&
+                    selectedAnime?.id == anime.id
+                ) {
+                    animeTracking = loaded
+                }
+            } finally {
+                if (activeProfile?.prefix == targetProfilePrefix &&
+                    profileActivation == targetActivation &&
+                    selectedAnime?.id == anime.id
+                ) {
+                    trackingLoading = false
+                }
+            }
         }
     }
 
     LaunchedEffect(section, animeRepository, settingsReady, appSettings.selectedSource, appSettings.includeChineseAnime, profileActivation) {
-        if (!settingsReady) return@LaunchedEffect
+        if (!settingsReady || activeProfile == null) return@LaunchedEffect
+        val targetProfilePrefix = activeProfile?.prefix
+        val targetActivation = profileActivation
         val requestedScheduleKey = appSettings.selectedSource to appSettings.includeChineseAnime
         if (section == Section.Schedule && scheduleCacheKey != requestedScheduleKey) {
+            val gen = scheduleGeneration + 1
+            scheduleGeneration = gen
             scheduleLoading = true
             val rating = activeProfile?.parentalRating ?: 6
-            schedule = runCatching {
-                animeRepository.loadSchedule(includeNonJapan = appSettings.includeChineseAnime)
-            }.getOrDefault(emptyList()).filter { it.anime.allowedForRating(rating) }
-            scheduleCacheKey = requestedScheduleKey
-            scheduleLoading = false
+            val domain = appSettings.sourceDomains[requestedScheduleKey.first].orEmpty()
+            try {
+                val loaded = runCatchingCancellable {
+                    animeRepository.selectSource(requestedScheduleKey.first, domain)
+                    animeRepository.loadSchedule(includeNonJapan = requestedScheduleKey.second)
+                }.getOrDefault(emptyList()).filter { it.anime.allowedForRating(rating) }
+                if (scheduleGeneration == gen &&
+                    activeProfile?.prefix == targetProfilePrefix &&
+                    profileActivation == targetActivation &&
+                    (appSettings.selectedSource to appSettings.includeChineseAnime) == requestedScheduleKey
+                ) {
+                    schedule = loaded
+                    scheduleCacheKey = requestedScheduleKey
+                }
+            } finally {
+                if (scheduleGeneration == gen &&
+                    activeProfile?.prefix == targetProfilePrefix &&
+                    profileActivation == targetActivation
+                ) {
+                    scheduleLoading = false
+                }
+            }
         }
     }
 
@@ -921,7 +1024,8 @@ fun AnimeTvApp(
         animeRepository,
         appSettings.selectedSource,
         settingsReady,
-        activeProfile?.prefix
+        activeProfile?.prefix,
+        profileActivation
     ) {
         if (!settingsReady || activeProfile == null) return@LaunchedEffect
         val anime = selectedAnime
@@ -929,16 +1033,33 @@ fun AnimeTvApp(
             animeDetails = null
             detailsLoading = false
         } else {
+            val targetProfilePrefix = activeProfile?.prefix
+            val targetActivation = profileActivation
+            val requestedSource = appSettings.selectedSource
             animeDetails = null
             detailsLoading = true
-            animeRepository.selectSource(
-                appSettings.selectedSource,
-                appSettings.sourceDomains[appSettings.selectedSource].orEmpty()
-            )
-            val detailResult = runCatching { animeRepository.loadDetails(anime.id) }
+            val detailResult = try {
+                runCatchingCancellable {
+                    animeRepository.selectSource(
+                        requestedSource,
+                        appSettings.sourceDomains[requestedSource].orEmpty()
+                    )
+                    animeRepository.loadDetails(anime.id)
+                }
+            } finally {
+                if (activeProfile?.prefix == targetProfilePrefix &&
+                    profileActivation == targetActivation &&
+                    selectedAnime?.id == anime.id
+                ) {
+                    detailsLoading = false
+                }
+            }
             val loadedDetails = detailResult.getOrNull()
-            if (selectedAnime?.id != anime.id) return@LaunchedEffect
-            detailsLoading = false
+            if (activeProfile?.prefix != targetProfilePrefix ||
+                profileActivation != targetActivation ||
+                selectedAnime?.id != anime.id ||
+                appSettings.selectedSource != requestedSource
+            ) return@LaunchedEffect
             val detailErrorMessage = detailResult.exceptionOrNull()?.message
             if (loadedDetails == null &&
                 (detailErrorMessage == "This title is not available from the selected source" ||
@@ -989,21 +1110,27 @@ fun AnimeTvApp(
                     .also { resumeEpisodeId = null }
             } else null
             if (loadedDetails != null) {
-                val currentSource = appSettings.selectedSource
-                val resolvedAnime = loadedDetails.anime.copy(sourceIndex = currentSource)
+                val resolvedAnime = loadedDetails.anime.copy(sourceIndex = requestedSource)
                 coroutineScope.launch {
-                    val currentHistory = runCatching { libraryRepository.loadHistory(currentSource) }
-                        .getOrDefault(watchHistory)
+                    val currentHistory = runCatchingCancellable {
+                        libraryRepository.loadHistory(requestedSource)
+                    }.getOrDefault(watchHistory)
+                    if (activeProfile?.prefix != targetProfilePrefix ||
+                        profileActivation != targetActivation
+                    ) return@launch
                     val staleEntries = currentHistory.filter { entry ->
                         entry.animeId == resolvedAnime.id &&
                             entry.episodeId != startedEpisodeId &&
                             selectedEpisode?.id != entry.episodeId &&
-                            (entry.anime?.sourceIndex ?: SourceCatalog.GOTAKU_INDEX) == currentSource &&
+                            (entry.anime?.sourceIndex ?: SourceCatalog.GOTAKU_INDEX) == requestedSource &&
                             (entry.episodeNumber.isNullOrBlank() ||
                                 (entry.anime?.format.isNullOrBlank() && !resolvedAnime.format.isNullOrBlank()))
                     }
                     var updatedAny = false
                     staleEntries.forEach { entry ->
+                        if (activeProfile?.prefix != targetProfilePrefix ||
+                            profileActivation != targetActivation
+                        ) return@launch
                         if (selectedEpisode?.id == entry.episodeId) return@forEach
                         val epNum = loadedDetails.episodes
                             .firstOrNull { it.id == entry.episodeId }
@@ -1015,19 +1142,31 @@ fun AnimeTvApp(
                             val mergedAnime = if (needsFormat) {
                                 resolvedAnime
                             } else {
-                                entry.anime?.copy(sourceIndex = currentSource) ?: resolvedAnime
+                                entry.anime?.copy(sourceIndex = requestedSource) ?: resolvedAnime
                             }
-                            libraryRepository.saveProgress(
-                                entry.copy(
-                                    anime = mergedAnime,
-                                    episodeNumber = epNum
+                            val saved = runCatchingCancellable {
+                                libraryRepository.saveProgress(
+                                    entry.copy(
+                                        anime = mergedAnime,
+                                        episodeNumber = epNum
+                                    )
                                 )
-                            )
-                            updatedAny = true
+                            }.isSuccess
+                            if (saved) updatedAny = true
                         }
                     }
-                    if (updatedAny) {
-                        watchHistory = libraryRepository.loadHistory()
+                    if (updatedAny &&
+                        activeProfile?.prefix == targetProfilePrefix &&
+                        profileActivation == targetActivation
+                    ) {
+                        val reloaded = runCatchingCancellable { libraryRepository.loadHistory() }.getOrNull()
+                        if (reloaded != null &&
+                            activeProfile?.prefix == targetProfilePrefix &&
+                            profileActivation == targetActivation &&
+                            selectedAnime?.id == anime.id
+                        ) {
+                            watchHistory = reloaded
+                        }
                     }
                 }
             }
@@ -1055,7 +1194,8 @@ fun AnimeTvApp(
         animeRepository,
         appSettings.selectedSource,
         settingsReady,
-        activeProfile?.prefix
+        activeProfile?.prefix,
+        profileActivation
     ) {
         if (!settingsReady || activeProfile == null) return@LaunchedEffect
         val preview = playerPreviewAnime
@@ -1063,16 +1203,33 @@ fun AnimeTvApp(
             playerPreviewDetails = null
             playerPreviewLoading = false
         } else {
+            val targetProfilePrefix = activeProfile?.prefix
+            val targetActivation = profileActivation
+            val requestedSource = appSettings.selectedSource
             playerPreviewDetails = null
             playerPreviewLoading = true
-            animeRepository.selectSource(
-                appSettings.selectedSource,
-                appSettings.sourceDomains[appSettings.selectedSource].orEmpty()
-            )
-            val result = runCatching { animeRepository.loadDetails(preview.id) }
+            val result = try {
+                runCatchingCancellable {
+                    animeRepository.selectSource(
+                        requestedSource,
+                        appSettings.sourceDomains[requestedSource].orEmpty()
+                    )
+                    animeRepository.loadDetails(preview.id)
+                }
+            } finally {
+                if (activeProfile?.prefix == targetProfilePrefix &&
+                    profileActivation == targetActivation &&
+                    playerPreviewAnime?.id == preview.id
+                ) {
+                    playerPreviewLoading = false
+                }
+            }
             val loaded = result.getOrNull()
-            if (playerPreviewAnime?.id != preview.id) return@LaunchedEffect
-            playerPreviewLoading = false
+            if (activeProfile?.prefix != targetProfilePrefix ||
+                profileActivation != targetActivation ||
+                playerPreviewAnime?.id != preview.id ||
+                appSettings.selectedSource != requestedSource
+            ) return@LaunchedEffect
             if (loaded != null && !loaded.anime.allowedForRating(activeProfile?.parentalRating ?: 6)) {
                 closePlayerPreview()
                 showToast("PARENTAL: Opening anime is not allowed...")
@@ -1112,7 +1269,8 @@ fun AnimeTvApp(
         accountState.malUsername,
         accountRepository,
         settingsReady,
-        activeProfile?.prefix
+        activeProfile?.prefix,
+        profileActivation
     ) {
         if (!settingsReady || activeProfile == null) return@LaunchedEffect
         val target = playerPreviewDetails?.anime ?: playerPreviewAnime
@@ -1121,12 +1279,25 @@ fun AnimeTvApp(
             playerPreviewTracking = AnimeTrackingState()
             playerPreviewTrackingLoading = false
         } else {
+            val targetProfilePrefix = activeProfile?.prefix
+            val targetActivation = profileActivation
             playerPreviewTrackingLoading = true
-            val loaded = runCatching { accountRepository.loadTracking(target) }
-                .getOrDefault(AnimeTrackingState())
-            if ((playerPreviewDetails?.anime ?: playerPreviewAnime)?.id == target.id) {
-                playerPreviewTracking = loaded
-                playerPreviewTrackingLoading = false
+            try {
+                val loaded = runCatchingCancellable { accountRepository.loadTracking(target) }
+                    .getOrDefault(AnimeTrackingState())
+                if (activeProfile?.prefix == targetProfilePrefix &&
+                    profileActivation == targetActivation &&
+                    (playerPreviewDetails?.anime ?: playerPreviewAnime)?.id == target.id
+                ) {
+                    playerPreviewTracking = loaded
+                }
+            } finally {
+                if (activeProfile?.prefix == targetProfilePrefix &&
+                    profileActivation == targetActivation &&
+                    (playerPreviewDetails?.anime ?: playerPreviewAnime)?.id == target.id
+                ) {
+                    playerPreviewTrackingLoading = false
+                }
             }
         }
     }
@@ -1302,7 +1473,7 @@ fun AnimeTvApp(
         if (term.isBlank()) return
         searchQuery = term
         section = Section.Search
-        coroutineScope.launch { runCatching { searchHistoryRepository.record(term) } }
+        coroutineScope.launch { runCatchingCancellable { searchHistoryRepository.record(term) } }
     }
 
     fun openAnime(anime: Anime, resumeId: String?, allowSourceSwitch: Boolean = false) {
@@ -1318,6 +1489,9 @@ fun AnimeTvApp(
             preloadedAppliedEpisodeId = null
             inFlightPreloadEpisodeId = null
             preloadGeneration += 1
+            aniListInfoGeneration += 1
+            beginEpisodeGeneration += 1
+            trackingPrompt = null
             playbackError = null
             tvResumePosition = null
             playbackStartOverride = null
@@ -1407,6 +1581,7 @@ fun AnimeTvApp(
         preloadedAppliedEpisodeId = null
         inFlightPreloadEpisodeId = null
         preloadGeneration += 1
+        beginEpisodeGeneration += 1
         playbackError = null
         tvResumePosition = null
         playbackStartOverride = null
@@ -1418,10 +1593,12 @@ fun AnimeTvApp(
         val targetActivation = profileActivation
         coroutineScope.launch {
             if (shouldFlushProgress && animeToFlush != null && episodeToFlush != null &&
-                positionToFlush != null && durationToFlush != null
+                positionToFlush != null && durationToFlush != null &&
+                activeProfile?.prefix == targetProfilePrefix &&
+                profileActivation == targetActivation
             ) {
                 val savedAnime = (detailsAnimeToFlush ?: animeToFlush).copy(sourceIndex = currentSource)
-                runCatching {
+                runCatchingCancellable {
                     libraryRepository.saveProgress(
                         WatchProgress(
                             animeId = savedAnime.id,
@@ -1435,12 +1612,16 @@ fun AnimeTvApp(
                     )
                 }
             }
-            val reloaded = runCatching { libraryRepository.loadHistory() }.getOrNull()
-            if (reloaded != null &&
-                activeProfile?.prefix == targetProfilePrefix &&
+            if (activeProfile?.prefix == targetProfilePrefix &&
                 profileActivation == targetActivation
             ) {
-                watchHistory = reloaded
+                val reloaded = runCatchingCancellable { libraryRepository.loadHistory() }.getOrNull()
+                if (reloaded != null &&
+                    activeProfile?.prefix == targetProfilePrefix &&
+                    profileActivation == targetActivation
+                ) {
+                    watchHistory = reloaded
+                }
             }
         }
     }
@@ -1490,6 +1671,13 @@ fun AnimeTvApp(
         sidebarOpen = false
         sidebarExitArmed = false
         settingsReady = false
+        schedule = emptyList()
+        scheduleCacheKey = null
+        scheduleGeneration += 1
+        scheduleLoading = false
+        aniListInfoGeneration += 1
+        playerPreviewAniListGeneration += 1
+        beginEpisodeGeneration += 1
     }
 
     fun handleApplicationBack() {
@@ -1550,24 +1738,56 @@ fun AnimeTvApp(
     }
 
     fun trackAndPlay(anime: Anime, episode: Episode, providers: List<AccountProvider>) {
+        val targetProfilePrefix = activeProfile?.prefix
+        val targetActivation = profileActivation
+        val targetAnimeId = selectedAnime?.id
+        val gen = beginEpisodeGeneration
         coroutineScope.launch {
             trackingBusy = true
             trackingMessage = null
-            var failure: String? = null
-            providers.forEach { provider ->
-                runCatching { accountRepository.setTracking(anime, provider, true) }
-                    .onFailure { failure = it.message ?: "Could not update tracking" }
+            try {
+                var failure: String? = null
+                providers.forEach { provider ->
+                    if (activeProfile?.prefix != targetProfilePrefix ||
+                        profileActivation != targetActivation ||
+                        selectedAnime?.id != targetAnimeId ||
+                        beginEpisodeGeneration != gen
+                    ) return@launch
+                    runCatchingCancellable { accountRepository.setTracking(anime, provider, true) }
+                        .onFailure { failure = it.message ?: "Could not update tracking" }
+                }
+                val loadedTracking = if (activeProfile?.prefix == targetProfilePrefix &&
+                    profileActivation == targetActivation &&
+                    selectedAnime?.id == targetAnimeId &&
+                    beginEpisodeGeneration == gen
+                ) {
+                    runCatchingCancellable { accountRepository.loadTracking(anime) }.getOrNull()
+                } else null
+                if (activeProfile?.prefix == targetProfilePrefix &&
+                    profileActivation == targetActivation &&
+                    selectedAnime?.id == targetAnimeId &&
+                    beginEpisodeGeneration == gen
+                ) {
+                    if (loadedTracking != null) {
+                        animeTracking = loadedTracking
+                    }
+                    trackingMessage = failure
+                    if (failure != null) showToast(failure)
+                    startPlayback(episode)
+                }
+            } finally {
+                if (activeProfile?.prefix == targetProfilePrefix &&
+                    profileActivation == targetActivation
+                ) {
+                    trackingBusy = false
+                }
             }
-            animeTracking = runCatching { accountRepository.loadTracking(anime) }
-                .getOrDefault(animeTracking)
-            trackingBusy = false
-            trackingMessage = failure
-            if (failure != null) showToast(failure)
-            startPlayback(episode)
         }
     }
 
     fun beginEpisode(anime: Anime, episode: Episode, startPositionMs: Long? = null) {
+        val gen = beginEpisodeGeneration + 1
+        beginEpisodeGeneration = gen
         val episodes = animeDetails?.episodes.orEmpty()
         val index = episodes.indexOfFirst { it.id == episode.id }
         val playableEpisode = if (appSettings.skipFiller && episode.filler) {
@@ -1584,10 +1804,18 @@ fun AnimeTvApp(
             startPlayback(playableEpisode)
             return
         }
+        val targetProfilePrefix = activeProfile?.prefix
+        val targetActivation = profileActivation
+        val targetAnimeId = selectedAnime?.id
         val trackingAnime = animeDetails?.anime?.takeIf { it.id == anime.id } ?: anime
         coroutineScope.launch {
-            val state = runCatching { accountRepository.loadTracking(trackingAnime) }
+            val state = runCatchingCancellable { accountRepository.loadTracking(trackingAnime) }
                 .getOrDefault(AnimeTrackingState())
+            if (activeProfile?.prefix != targetProfilePrefix ||
+                profileActivation != targetActivation ||
+                selectedAnime?.id != targetAnimeId ||
+                beginEpisodeGeneration != gen
+            ) return@launch
             animeTracking = state
             val providers = listOf(
                 AccountProvider.ANILIST to state.aniList,
@@ -2063,12 +2291,20 @@ fun AnimeTvApp(
                                                         val targetProfilePrefix = activeProfile?.prefix
                                                         val targetActivation = profileActivation
                                                         coroutineScope.launch {
-                                                            if (currentlySaved) {
-                                                                libraryRepository.removeFromWatchlist(targetAnime.id, selectedSource)
-                                                            } else {
-                                                                libraryRepository.addToWatchlist(targetAnime)
+                                                            if (activeProfile?.prefix != targetProfilePrefix ||
+                                                                profileActivation != targetActivation
+                                                            ) return@launch
+                                                            runCatchingCancellable {
+                                                                if (currentlySaved) {
+                                                                    libraryRepository.removeFromWatchlist(targetAnime.id, selectedSource)
+                                                                } else {
+                                                                    libraryRepository.addToWatchlist(targetAnime)
+                                                                }
                                                             }
-                                                            val reloaded = runCatching {
+                                                            if (activeProfile?.prefix != targetProfilePrefix ||
+                                                                profileActivation != targetActivation
+                                                            ) return@launch
+                                                            val reloaded = runCatchingCancellable {
                                                                 libraryRepository.loadWatchlist()
                                                             }.getOrNull()
                                                             if (reloaded != null &&
@@ -2226,21 +2462,31 @@ fun AnimeTvApp(
                                                                 position.toDouble() * 100.0 / duration
                                                             } else 0.0
                                                             val trackingThreshold = appSettings.listProgressMode * 24 + 1
+                                                            val targetProfilePrefix = activeProfile?.prefix
+                                                            val targetActivation = profileActivation
                                                             if (episodeNumber != null && progressPercent >= trackingThreshold) {
                                                                 coroutineScope.launch {
-                                                                    accountRepository.updateTrackedProgress(
-                                                                        savedAnime,
-                                                                        episodeNumber
-                                                                    )
+                                                                    if (activeProfile?.prefix == targetProfilePrefix &&
+                                                                        profileActivation == targetActivation
+                                                                    ) {
+                                                                        runCatchingCancellable {
+                                                                            accountRepository.updateTrackedProgress(
+                                                                                savedAnime,
+                                                                                episodeNumber
+                                                                            )
+                                                                        }
+                                                                    }
                                                                 }
                                                             }
                                                             coroutineScope.launch {
-                                                                tvIntegrationRepository.updateContinueWatching(
-                                                                    savedAnime,
-                                                                    activeEpisode,
-                                                                    position,
-                                                                    duration
-                                                                )
+                                                                runCatchingCancellable {
+                                                                    tvIntegrationRepository.updateContinueWatching(
+                                                                        savedAnime,
+                                                                        activeEpisode,
+                                                                        position,
+                                                                        duration
+                                                                    )
+                                                                }
                                                             }
                                                             if (appSettings.preloadNextEpisode && nextEpisode != null &&
                                                                 preloadedPlaybackChoice?.first != nextEpisode.id &&
@@ -2288,20 +2534,26 @@ fun AnimeTvApp(
                                                                     }
                                                                 }
                                                             }
-                                                            val targetProfilePrefix = activeProfile?.prefix
-                                                            val targetActivation = profileActivation
                                                             coroutineScope.launch {
-                                                                libraryRepository.saveProgress(
-                                                                    WatchProgress(
-                                                                        animeId = savedAnime.id,
-                                                                        episodeId = activeEpisode.id,
-                                                                        positionMs = position,
-                                                                        durationMs = duration,
-                                                                        updatedAtEpochMs = 0,
-                                                                        anime = savedAnime,
-                                                                        episodeNumber = activeEpisode.number
+                                                                if (activeProfile?.prefix != targetProfilePrefix ||
+                                                                    profileActivation != targetActivation
+                                                                ) return@launch
+                                                                runCatchingCancellable {
+                                                                    libraryRepository.saveProgress(
+                                                                        WatchProgress(
+                                                                            animeId = savedAnime.id,
+                                                                            episodeId = activeEpisode.id,
+                                                                            positionMs = position,
+                                                                            durationMs = duration,
+                                                                            updatedAtEpochMs = 0,
+                                                                            anime = savedAnime,
+                                                                            episodeNumber = activeEpisode.number
+                                                                        )
                                                                     )
-                                                                )
+                                                                }
+                                                                if (activeProfile?.prefix != targetProfilePrefix ||
+                                                                    profileActivation != targetActivation
+                                                                ) return@launch
                                                                 val topContinue = homeFeed.continueWatching.firstOrNull()
                                                                 val latestEntry = watchHistory
                                                                     .filter {
@@ -2315,7 +2567,7 @@ fun AnimeTvApp(
                                                                     latestEntry.episodeNumber != activeEpisode.number ||
                                                                     latestEntry.anime?.format != savedAnime.format
                                                                 ) {
-                                                                    val reloaded = runCatching {
+                                                                    val reloaded = runCatchingCancellable {
                                                                         libraryRepository.loadHistory()
                                                                     }.getOrNull()
                                                                     if (activeProfile?.prefix == targetProfilePrefix &&
@@ -2613,8 +2865,16 @@ fun AnimeTvApp(
                                                                         val targetProfilePrefix = activeProfile?.prefix
                                                                         val targetActivation = profileActivation
                                                                         coroutineScope.launch {
-                                                                            libraryRepository.removeFromWatchlist(anime.id, anime.sourceIndex)
-                                                                            val reloaded = runCatching {
+                                                                            if (activeProfile?.prefix != targetProfilePrefix ||
+                                                                                profileActivation != targetActivation
+                                                                            ) return@launch
+                                                                            runCatchingCancellable {
+                                                                                libraryRepository.removeFromWatchlist(anime.id, anime.sourceIndex)
+                                                                            }
+                                                                            if (activeProfile?.prefix != targetProfilePrefix ||
+                                                                                profileActivation != targetActivation
+                                                                            ) return@launch
+                                                                            val reloaded = runCatchingCancellable {
                                                                                 libraryRepository.loadWatchlist()
                                                                             }.getOrNull()
                                                                             if (reloaded != null &&
@@ -2788,23 +3048,39 @@ fun AnimeTvApp(
                                                     trackingBusy = trackingBusy,
                                                     trackingMessage = trackingMessage,
                                                     onTrackingStatusChange = { provider, status ->
+                                                        val targetProfilePrefix = activeProfile?.prefix
+                                                        val targetActivation = profileActivation
+                                                        val targetAnimeId = detailAnime.id
                                                         coroutineScope.launch {
                                                             trackingBusy = true
                                                             trackingMessage = null
-                                                            runCatching {
-                                                                accountRepository.setTrackingStatus(
-                                                                    detailAnime,
-                                                                    provider,
-                                                                    status
-                                                                )
-                                                                animeTracking =
+                                                            try {
+                                                                val result = runCatchingCancellable {
+                                                                    accountRepository.setTrackingStatus(
+                                                                        detailAnime,
+                                                                        provider,
+                                                                        status
+                                                                    )
                                                                     accountRepository.loadTracking(detailAnime)
-                                                            }.onFailure { error ->
-                                                                val msg = error.message ?: "Could not update tracking"
-                                                                trackingMessage = msg
-                                                                showToast(msg)
+                                                                }
+                                                                if (activeProfile?.prefix == targetProfilePrefix &&
+                                                                    profileActivation == targetActivation &&
+                                                                    selectedAnime?.id == targetAnimeId
+                                                                ) {
+                                                                    result.onSuccess { animeTracking = it }
+                                                                        .onFailure { error ->
+                                                                            val msg = error.message ?: "Could not update tracking"
+                                                                            trackingMessage = msg
+                                                                            showToast(msg)
+                                                                        }
+                                                                }
+                                                            } finally {
+                                                                if (activeProfile?.prefix == targetProfilePrefix &&
+                                                                    profileActivation == targetActivation
+                                                                ) {
+                                                                    trackingBusy = false
+                                                                }
                                                             }
-                                                            trackingBusy = false
                                                         }
                                                     },
                                                     onConnectAccounts = {
@@ -2817,12 +3093,20 @@ fun AnimeTvApp(
                                                         val targetProfilePrefix = activeProfile?.prefix
                                                         val targetActivation = profileActivation
                                                         coroutineScope.launch {
-                                                            if (shouldSave) {
-                                                                libraryRepository.addToWatchlist(targetAnime)
-                                                            } else {
-                                                                libraryRepository.removeFromWatchlist(targetAnime.id, selectedSource)
+                                                            if (activeProfile?.prefix != targetProfilePrefix ||
+                                                                profileActivation != targetActivation
+                                                            ) return@launch
+                                                            runCatchingCancellable {
+                                                                if (shouldSave) {
+                                                                    libraryRepository.addToWatchlist(targetAnime)
+                                                                } else {
+                                                                    libraryRepository.removeFromWatchlist(targetAnime.id, selectedSource)
+                                                                }
                                                             }
-                                                            val reloaded = runCatching {
+                                                            if (activeProfile?.prefix != targetProfilePrefix ||
+                                                                profileActivation != targetActivation
+                                                            ) return@launch
+                                                            val reloaded = runCatchingCancellable {
                                                                 libraryRepository.loadWatchlist()
                                                             }.getOrNull()
                                                             if (reloaded != null &&
@@ -2838,11 +3122,19 @@ fun AnimeTvApp(
                                                             val targetProfilePrefix = activeProfile?.prefix
                                                             val targetActivation = profileActivation
                                                             coroutineScope.launch {
-                                                                libraryRepository.removeAnimeHistory(detailTarget.id, selectedSource)
-                                                                if (detailAnime.id != detailTarget.id) {
-                                                                    libraryRepository.removeAnimeHistory(detailAnime.id, selectedSource)
+                                                                if (activeProfile?.prefix != targetProfilePrefix ||
+                                                                    profileActivation != targetActivation
+                                                                ) return@launch
+                                                                runCatchingCancellable {
+                                                                    libraryRepository.removeAnimeHistory(detailTarget.id, selectedSource)
+                                                                    if (detailAnime.id != detailTarget.id) {
+                                                                        libraryRepository.removeAnimeHistory(detailAnime.id, selectedSource)
+                                                                    }
                                                                 }
-                                                                val reloaded = runCatching {
+                                                                if (activeProfile?.prefix != targetProfilePrefix ||
+                                                                    profileActivation != targetActivation
+                                                                ) return@launch
+                                                                val reloaded = runCatchingCancellable {
                                                                     libraryRepository.loadHistory()
                                                                 }.getOrNull()
                                                                 if (activeProfile?.prefix == targetProfilePrefix &&
@@ -2949,26 +3241,43 @@ fun AnimeTvApp(
                                                         trackingBusy = playerPreviewTrackingBusy,
                                                         trackingMessage = playerPreviewTrackingMessage,
                                                         onTrackingStatusChange = { provider, status ->
+                                                            val targetProfilePrefix = activeProfile?.prefix
+                                                            val targetActivation = profileActivation
+                                                            val targetPreviewId = previewAnime.id
                                                             coroutineScope.launch {
                                                                 playerPreviewTrackingBusy = true
                                                                 playerPreviewTrackingMessage = null
-                                                                runCatching {
-                                                                    accountRepository.setTrackingStatus(
-                                                                        detailTarget,
-                                                                        provider,
-                                                                        status
-                                                                    )
-                                                                    playerPreviewTracking =
+                                                                try {
+                                                                    val result = runCatchingCancellable {
+                                                                        accountRepository.setTrackingStatus(
+                                                                            detailTarget,
+                                                                            provider,
+                                                                            status
+                                                                        )
                                                                         accountRepository.loadTracking(detailTarget)
-                                                                    if (selectedAnime?.id == detailTarget.id) {
-                                                                        animeTracking = playerPreviewTracking
                                                                     }
-                                                                }.onFailure { error ->
-                                                                    val msg = error.message ?: "Could not update tracking"
-                                                                    playerPreviewTrackingMessage = msg
-                                                                    showToast(msg)
+                                                                    if (activeProfile?.prefix == targetProfilePrefix &&
+                                                                        profileActivation == targetActivation &&
+                                                                        playerPreviewAnime?.id == targetPreviewId
+                                                                    ) {
+                                                                        result.onSuccess { loaded ->
+                                                                            playerPreviewTracking = loaded
+                                                                            if (selectedAnime?.id == detailTarget.id) {
+                                                                                animeTracking = loaded
+                                                                            }
+                                                                        }.onFailure { error ->
+                                                                            val msg = error.message ?: "Could not update tracking"
+                                                                            playerPreviewTrackingMessage = msg
+                                                                            showToast(msg)
+                                                                        }
+                                                                    }
+                                                                } finally {
+                                                                    if (activeProfile?.prefix == targetProfilePrefix &&
+                                                                        profileActivation == targetActivation
+                                                                    ) {
+                                                                        playerPreviewTrackingBusy = false
+                                                                    }
                                                                 }
-                                                                playerPreviewTrackingBusy = false
                                                             }
                                                         },
                                                         onConnectAccounts = {
@@ -2981,15 +3290,23 @@ fun AnimeTvApp(
                                                             val targetProfilePrefix = activeProfile?.prefix
                                                             val targetActivation = profileActivation
                                                             coroutineScope.launch {
-                                                                if (shouldSave) {
-                                                                    libraryRepository.addToWatchlist(targetAnime)
-                                                                } else {
-                                                                    libraryRepository.removeFromWatchlist(detailTarget.id, selectedSource)
-                                                                    if (previewAnime.id != detailTarget.id) {
-                                                                        libraryRepository.removeFromWatchlist(previewAnime.id, selectedSource)
+                                                                if (activeProfile?.prefix != targetProfilePrefix ||
+                                                                    profileActivation != targetActivation
+                                                                ) return@launch
+                                                                runCatchingCancellable {
+                                                                    if (shouldSave) {
+                                                                        libraryRepository.addToWatchlist(targetAnime)
+                                                                    } else {
+                                                                        libraryRepository.removeFromWatchlist(detailTarget.id, selectedSource)
+                                                                        if (previewAnime.id != detailTarget.id) {
+                                                                            libraryRepository.removeFromWatchlist(previewAnime.id, selectedSource)
+                                                                        }
                                                                     }
                                                                 }
-                                                                val reloaded = runCatching {
+                                                                if (activeProfile?.prefix != targetProfilePrefix ||
+                                                                    profileActivation != targetActivation
+                                                                ) return@launch
+                                                                val reloaded = runCatchingCancellable {
                                                                     libraryRepository.loadWatchlist()
                                                                 }.getOrNull()
                                                                 if (reloaded != null &&
@@ -3005,11 +3322,19 @@ fun AnimeTvApp(
                                                                 val targetProfilePrefix = activeProfile?.prefix
                                                                 val targetActivation = profileActivation
                                                                 coroutineScope.launch {
-                                                                    libraryRepository.removeAnimeHistory(detailTarget.id, selectedSource)
-                                                                    if (previewAnime.id != detailTarget.id) {
-                                                                        libraryRepository.removeAnimeHistory(previewAnime.id, selectedSource)
+                                                                    if (activeProfile?.prefix != targetProfilePrefix ||
+                                                                        profileActivation != targetActivation
+                                                                    ) return@launch
+                                                                    runCatchingCancellable {
+                                                                        libraryRepository.removeAnimeHistory(detailTarget.id, selectedSource)
+                                                                        if (previewAnime.id != detailTarget.id) {
+                                                                            libraryRepository.removeAnimeHistory(previewAnime.id, selectedSource)
+                                                                        }
                                                                     }
-                                                                    val reloaded = runCatching {
+                                                                    if (activeProfile?.prefix != targetProfilePrefix ||
+                                                                        profileActivation != targetActivation
+                                                                    ) return@launch
+                                                                    val reloaded = runCatchingCancellable {
                                                                         libraryRepository.loadHistory()
                                                                     }.getOrNull()
                                                                     if (activeProfile?.prefix == targetProfilePrefix &&
@@ -3384,26 +3709,46 @@ fun AnimeTvApp(
                                                         "anilist" -> listOf(AccountProvider.ANILIST)
                                                         else -> listOf(AccountProvider.MAL)
                                                     }
+                                                    val targetProfilePrefix = activeProfile?.prefix
+                                                    val targetActivation = profileActivation
+                                                    val targetAnime = activeAnime
                                                     coroutineScope.launch {
                                                         var failed = false
                                                         targets.forEach { p ->
-                                                            runCatching {
-                                                                accountRepository.setTracking(activeAnime, p, true)
+                                                            if (activeProfile?.prefix != targetProfilePrefix ||
+                                                                profileActivation != targetActivation ||
+                                                                selectedAnime?.id != targetAnime.id
+                                                            ) return@launch
+                                                            runCatchingCancellable {
+                                                                accountRepository.setTracking(targetAnime, p, true)
                                                             }.onFailure {
                                                                 failed = true
                                                                 showToast("Track on ${accountProviderName(p)} failed...")
                                                             }
                                                         }
-                                                        animeTracking = runCatching {
-                                                            accountRepository.loadTracking(activeAnime)
-                                                        }.getOrDefault(animeTracking)
-                                                        if (!failed) {
-                                                            val okMsg = when (item.id) {
-                                                                "trackall" -> "Saved to AniList and MAL"
-                                                                "anilist" -> "Saved to AniList"
-                                                                else -> "Saved to MAL"
+                                                        val loadedTracking = if (activeProfile?.prefix == targetProfilePrefix &&
+                                                            profileActivation == targetActivation &&
+                                                            selectedAnime?.id == targetAnime.id
+                                                        ) {
+                                                            runCatchingCancellable {
+                                                                accountRepository.loadTracking(targetAnime)
+                                                            }.getOrNull()
+                                                        } else null
+                                                        if (activeProfile?.prefix == targetProfilePrefix &&
+                                                            profileActivation == targetActivation &&
+                                                            selectedAnime?.id == targetAnime.id
+                                                        ) {
+                                                            if (loadedTracking != null) {
+                                                                animeTracking = loadedTracking
                                                             }
-                                                            showToast(okMsg)
+                                                            if (!failed) {
+                                                                val okMsg = when (item.id) {
+                                                                    "trackall" -> "Saved to AniList and MAL"
+                                                                    "anilist" -> "Saved to AniList"
+                                                                    else -> "Saved to MAL"
+                                                                }
+                                                                showToast(okMsg)
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -3424,10 +3769,23 @@ fun AnimeTvApp(
                                         onConfirm = {
                                             removeTrackingConfirm = null
                                             val anime = activeAnime ?: return@ConfirmDialog
+                                            val targetProfilePrefix = activeProfile?.prefix
+                                            val targetActivation = profileActivation
                                             coroutineScope.launch {
-                                                runCatching {
+                                                if (activeProfile?.prefix != targetProfilePrefix ||
+                                                    profileActivation != targetActivation ||
+                                                    selectedAnime?.id != anime.id
+                                                ) return@launch
+                                                runCatchingCancellable {
                                                     accountRepository.setTracking(anime, provider, false)
-                                                    animeTracking = accountRepository.loadTracking(anime)
+                                                    accountRepository.loadTracking(anime)
+                                                }.onSuccess { loadedTracking ->
+                                                    if (activeProfile?.prefix == targetProfilePrefix &&
+                                                        profileActivation == targetActivation &&
+                                                        selectedAnime?.id == anime.id
+                                                    ) {
+                                                        animeTracking = loadedTracking
+                                                    }
                                                     showToast("Removed from $label")
                                                 }.onFailure {
                                                     showToast("Remove from $label failed...")
@@ -3533,11 +3891,14 @@ fun AnimeTvApp(
                                             val targetProfilePrefix = activeProfile?.prefix
                                             val targetActivation = profileActivation
                                             coroutineScope.launch {
-                                                if (activeProfile != null) {
-                                                    val loadedWatchlist = runCatching {
+                                                if (activeProfile != null &&
+                                                    activeProfile?.prefix == targetProfilePrefix &&
+                                                    profileActivation == targetActivation
+                                                ) {
+                                                    val loadedWatchlist = runCatchingCancellable {
                                                         libraryRepository.loadWatchlist()
                                                     }.getOrDefault(emptyList())
-                                                    val loadedHistory = runCatching {
+                                                    val loadedHistory = runCatchingCancellable {
                                                         libraryRepository.loadHistory()
                                                     }.getOrDefault(emptyList())
                                                     if (activeProfile?.prefix == targetProfilePrefix &&
@@ -3601,8 +3962,16 @@ fun AnimeTvApp(
                                             val targetProfilePrefix = activeProfile?.prefix
                                             val targetActivation = profileActivation
                                             coroutineScope.launch {
-                                                libraryRepository.clearHistory(selectedSource)
-                                                val reloaded = runCatching {
+                                                if (activeProfile?.prefix != targetProfilePrefix ||
+                                                    profileActivation != targetActivation
+                                                ) return@launch
+                                                runCatchingCancellable {
+                                                    libraryRepository.clearHistory(selectedSource)
+                                                }
+                                                if (activeProfile?.prefix != targetProfilePrefix ||
+                                                    profileActivation != targetActivation
+                                                ) return@launch
+                                                val reloaded = runCatchingCancellable {
                                                     libraryRepository.loadHistory()
                                                 }.getOrNull()
                                                 if (activeProfile?.prefix == targetProfilePrefix &&
@@ -3666,4 +4035,12 @@ private fun formatPlaybackEpisodeLabel(episode: Episode): String {
 internal fun accountProviderName(provider: AccountProvider): String = when (provider) {
     AccountProvider.ANILIST -> "AniList"
     AccountProvider.MAL -> "MyAnimeList"
+}
+
+private inline fun <T> runCatchingCancellable(block: () -> T): Result<T> = try {
+    Result.success(block())
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (throwable: Throwable) {
+    Result.failure(throwable)
 }

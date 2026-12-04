@@ -4,6 +4,8 @@ import android.net.Uri
 import android.util.Log
 import com.paregi.animetv.AndroidNetworkResponse
 import com.paregi.animetv.AndroidNetworkStack
+import com.paregi.animetv.executeValidatedUpstream
+import com.paregi.animetv.isPassthroughKeyUri
 import com.paregi.animetv.readStreamBounded
 import java.io.BufferedInputStream
 import java.io.Closeable
@@ -62,14 +64,17 @@ internal class ReAnimeHlsProxy(
                 if (attempt >= MAX_PLAYLIST_ATTEMPTS) {
                     Log.w(TAG, "Manifest timeout after $attempt attempts", e)
                     onHeadersSent()
-                    return response(
-                        out,
-                        503,
-                        "Service Unavailable",
-                        "text/plain",
-                        (e.message ?: "Upstream timeout").toByteArray(StandardCharsets.UTF_8),
-                        headOnly
-                    )
+                    runCatching {
+                        response(
+                            out,
+                            503,
+                            "Service Unavailable",
+                            "text/plain",
+                            (e.message ?: "Upstream timeout").toByteArray(StandardCharsets.UTF_8),
+                            headOnly
+                        )
+                    }
+                    return
                 }
                 Log.w(TAG, "Manifest timeout, retrying... (Attempt $attempt/$MAX_PLAYLIST_ATTEMPTS)")
             } finally {
@@ -121,7 +126,7 @@ internal class ReAnimeHlsProxy(
                             trimmed.startsWith("#EXT-X-I-FRAME-STREAM-INF")
                         URI_REGEX.replace(cleanedLine) { match ->
                             val rawUri = match.groupValues[1]
-                            if (rawUri.isEmpty()) {
+                            if (rawUri.isEmpty() || (isKeyLine && isPassthroughKeyUri(rawUri))) {
                                 match.value
                             } else {
                                 val resolved = ensureReAnimeToken(URL(parent, rawUri).toString(), parentUrl)
@@ -250,11 +255,16 @@ internal class ReAnimeHlsProxy(
             val stream = BufferedInputStream(input)
             var headerBytes = 0
             if (!plain) {
-                stream.mark(16)
+                stream.mark(32)
                 val probe = ByteArray(13)
-                val read = stream.read(probe)
+                var count = 0
+                while (count < probe.size) {
+                    val read = stream.read(probe, count, probe.size - count)
+                    if (read <= 0) break
+                    count += read
+                }
                 stream.reset()
-                if (read > 0) headerBytes = detectReAnimeHeader(probe.copyOf(read))
+                if (count > 0) headerBytes = detectReAnimeHeader(probe.copyOf(count))
             }
             val contentLength = connection.getHeaderFieldLong("Content-Length", -1)
             val totalPlainLength = if (contentLength >= 0) (contentLength - headerBytes).coerceAtLeast(0L) else -1L
@@ -290,7 +300,7 @@ internal class ReAnimeHlsProxy(
                     val headers = buildHeaders(
                         partial = true,
                         contentType = contentType,
-                        contentLength = outLength,
+                        contentLength = if (totalPlainLength >= 0L) outLength else -1L,
                         contentRange = contentRange,
                         acceptRanges = true
                     )
@@ -335,14 +345,16 @@ internal class ReAnimeHlsProxy(
             Log.w(TAG, "Segment upstream timeout", e)
             if (!headersWritten) {
                 onHeadersSent()
-                response(
-                    out,
-                    503,
-                    "Service Unavailable",
-                    "text/plain",
-                    (e.message ?: "Upstream timeout").toByteArray(StandardCharsets.UTF_8),
-                    headOnly
-                )
+                runCatching {
+                    response(
+                        out,
+                        503,
+                        "Service Unavailable",
+                        "text/plain",
+                        (e.message ?: "Upstream timeout").toByteArray(StandardCharsets.UTF_8),
+                        headOnly
+                    )
+                }
             }
         } catch (e: IOException) {
             if (!headersWritten) {
@@ -435,7 +447,8 @@ internal class ReAnimeHlsProxy(
                 put("Range", rangeValue)
             }
         }
-        return networkStack.execute(
+        return executeValidatedUpstream(
+            networkStack = networkStack,
             url = url,
             method = method,
             headers = headers,

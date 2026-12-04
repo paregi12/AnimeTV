@@ -313,83 +313,85 @@ internal fun PlaybackScreen(
 
     ProvideTightPlaybackTextStyle {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
-            PlatformPlayer(
-                url = choice.url,
-                metadataTitle = title,
-                metadataArtist = episodeLabel,
-                metadataDescription = displayAnimeSynopsis(description),
-                metadataGenres = genres,
-                artworkUrl = posterUrl,
-                hasNext = canNext,
-                hasPrevious = canPrevious,
-                episodePickerLabel = episodePickerLabel,
-                onEpisodePickerRequest = null,
-                onNextEpisode = onNext,
-                onPreviousEpisode = onPrevious,
-                headers = choice.headers,
-                subtitles = choice.subtitles,
-                playbackSpeed = playbackSpeed,
-                onPlaybackSpeedDialogRequest = { activeDialog = PlaybackQuickDialog.SPEED },
-                currentStreamType = choice.selectedStreamType,
-                hasSubStream = hasSubStream,
-                hasDubStream = hasDubStream,
-                subStreamLabel = subStreamLabel,
-                onStreamTypeDialogRequest = { activeDialog = PlaybackQuickDialog.STREAM_TYPE },
-                streamServerLabel = selectedStreamServer,
-                onStreamServerDialogRequest = { activeDialog = PlaybackQuickDialog.STREAM_SERVER },
-                subtitleLanguage = subtitleLanguage,
-                subtitleVariant = subtitleVariant,
-                onSubtitleVariantSelected = onSubtitleVariantSelected,
-                audioLanguage = audioLanguage,
-                audioLanguageLabel = effectiveAudioLabel,
-                onAudioLanguageDialogRequest = { activeDialog = PlaybackQuickDialog.AUDIO_LANGUAGE },
-                subtitleStyle = subtitleStyle,
-                onSubtitleStyleDialogRequest = { subtitleStyleDialogOpen = true },
-                playbackQuality = playbackQuality,
-                onPlaybackQualityChange = onPlaybackQualityChange,
-                onPlaybackQualityDialogRequest = { activeDialog = PlaybackQuickDialog.QUALITY },
-                skipRanges = choice.skipRanges,
-                autoSkipIntro = autoSkipIntro,
-                skipFiller = skipFiller,
-                startPositionMs = startPositionMs,
-                seekSeconds = seekSeconds,
-                videoScale = videoScale,
-                onVideoScaleDialogRequest = { activeDialog = PlaybackQuickDialog.VIDEO_SCALE },
-                videoBuffer = videoBuffer,
-                progressiveCache = progressiveCache,
-                cacheSizeMb = cacheSizeMb,
-                autoClearPlaybackCache = autoClearPlaybackCache,
-                disableTouchGestures = disableTouchGestures,
-                onProgress = onProgress,
-                onEnded = onEnded,
-                onBack = onBack,
-                episodes = episodes,
-                selectedEpisodeId = selectedEpisodeId,
-                onEpisodeSelected = onEpisodeSelected,
-                seasons = seasons,
-                related = related,
-                recommendations = recommendations,
-                onAnimeSelected = onAnimeSelected,
-                onOpenSettings = onOpenSettings,
-                inWatchlist = inWatchlist,
-                onToggleWatchlist = onToggleWatchlist,
-                isTracked = isTracked,
-                onTrackingClick = onTrackingClick,
-                onSearchGenre = onSearchGenre,
-                onSubtitlesDialogRequest = { activeIndex ->
-                    dialogSubtitleIndex = activeIndex
-                    activeDialog = PlaybackQuickDialog.SUBTITLES
-                },
-                selectedSubtitleIndexOverride = selectedSubtitleOverride,
-                onAvailableAudioLanguagesChanged = { availableAudioLanguages = it },
-                onDetectedVideoHeightsChanged = { _, heights -> detectedVideoHeights = heights },
-                showBackHint = showBackHint,
-                currentAnimeId = currentAnimeId,
-                metadataFormat = animeFormat,
-                metadataQuality = animeQuality,
-                metadataRating = animeRating,
-                settingsOverlayOpen = settingsOverlayOpen || activeDialog != null || subtitleStyleDialogOpen
-            )
+            key(selectedEpisodeId) {
+                PlatformPlayer(
+                    url = choice.url,
+                    metadataTitle = title,
+                    metadataArtist = episodeLabel,
+                    metadataDescription = displayAnimeSynopsis(description),
+                    metadataGenres = genres,
+                    artworkUrl = posterUrl,
+                    hasNext = canNext,
+                    hasPrevious = canPrevious,
+                    episodePickerLabel = episodePickerLabel,
+                    onEpisodePickerRequest = null,
+                    onNextEpisode = onNext,
+                    onPreviousEpisode = onPrevious,
+                    headers = choice.headers,
+                    subtitles = choice.subtitles,
+                    playbackSpeed = playbackSpeed,
+                    onPlaybackSpeedDialogRequest = { activeDialog = PlaybackQuickDialog.SPEED },
+                    currentStreamType = choice.selectedStreamType,
+                    hasSubStream = hasSubStream,
+                    hasDubStream = hasDubStream,
+                    subStreamLabel = subStreamLabel,
+                    onStreamTypeDialogRequest = { activeDialog = PlaybackQuickDialog.STREAM_TYPE },
+                    streamServerLabel = selectedStreamServer,
+                    onStreamServerDialogRequest = { activeDialog = PlaybackQuickDialog.STREAM_SERVER },
+                    subtitleLanguage = subtitleLanguage,
+                    subtitleVariant = subtitleVariant,
+                    onSubtitleVariantSelected = onSubtitleVariantSelected,
+                    audioLanguage = audioLanguage,
+                    audioLanguageLabel = effectiveAudioLabel,
+                    onAudioLanguageDialogRequest = { activeDialog = PlaybackQuickDialog.AUDIO_LANGUAGE },
+                    subtitleStyle = subtitleStyle,
+                    onSubtitleStyleDialogRequest = { subtitleStyleDialogOpen = true },
+                    playbackQuality = playbackQuality,
+                    onPlaybackQualityChange = onPlaybackQualityChange,
+                    onPlaybackQualityDialogRequest = { activeDialog = PlaybackQuickDialog.QUALITY },
+                    skipRanges = choice.skipRanges,
+                    autoSkipIntro = autoSkipIntro,
+                    skipFiller = skipFiller,
+                    startPositionMs = startPositionMs,
+                    seekSeconds = seekSeconds,
+                    videoScale = videoScale,
+                    onVideoScaleDialogRequest = { activeDialog = PlaybackQuickDialog.VIDEO_SCALE },
+                    videoBuffer = videoBuffer,
+                    progressiveCache = progressiveCache,
+                    cacheSizeMb = cacheSizeMb,
+                    autoClearPlaybackCache = autoClearPlaybackCache,
+                    disableTouchGestures = disableTouchGestures,
+                    onProgress = onProgress,
+                    onEnded = onEnded,
+                    onBack = onBack,
+                    episodes = episodes,
+                    selectedEpisodeId = selectedEpisodeId,
+                    onEpisodeSelected = onEpisodeSelected,
+                    seasons = seasons,
+                    related = related,
+                    recommendations = recommendations,
+                    onAnimeSelected = onAnimeSelected,
+                    onOpenSettings = onOpenSettings,
+                    inWatchlist = inWatchlist,
+                    onToggleWatchlist = onToggleWatchlist,
+                    isTracked = isTracked,
+                    onTrackingClick = onTrackingClick,
+                    onSearchGenre = onSearchGenre,
+                    onSubtitlesDialogRequest = { activeIndex ->
+                        dialogSubtitleIndex = activeIndex
+                        activeDialog = PlaybackQuickDialog.SUBTITLES
+                    },
+                    selectedSubtitleIndexOverride = selectedSubtitleOverride,
+                    onAvailableAudioLanguagesChanged = { availableAudioLanguages = it },
+                    onDetectedVideoHeightsChanged = { _, heights -> detectedVideoHeights = heights },
+                    showBackHint = showBackHint,
+                    currentAnimeId = currentAnimeId,
+                    metadataFormat = animeFormat,
+                    metadataQuality = animeQuality,
+                    metadataRating = animeRating,
+                    settingsOverlayOpen = settingsOverlayOpen || activeDialog != null || subtitleStyleDialogOpen
+                )
+            }
 
             if (showBackHint) {
                 AppToastOverlay(message = "Press back again to close playback...")
@@ -652,7 +654,10 @@ private fun PlaybackQuickOptionDialogs(
                     }
                 )
             } else {
-                onDismiss()
+                val currentOnDismiss by rememberUpdatedState(onDismiss)
+                LaunchedEffect(variants.size) {
+                    currentOnDismiss()
+                }
             }
         }
         null -> Unit
@@ -1267,6 +1272,7 @@ internal fun PlaybackOsdContent(
                     else -> false
                 }
             }
+            .focusProperties { canFocus = !settingsOverlayOpen }
             .focusable()
             .pointerInput(hasError) {
                 var wheelAccum = 0f
@@ -1573,6 +1579,7 @@ internal fun PlaybackOsdContent(
         val isMetaVisible = osdVisible && (activeZone == PlaybackMenuZone.GENRES || activeZone == PlaybackMenuZone.SETTINGS)
         PlaybackMetaLayer(
             visible = isMetaVisible,
+            overlayBlocking = settingsOverlayOpen,
             hasError = hasError,
             title = metadataTitle,
             description = metadataDescription,
@@ -1623,6 +1630,7 @@ internal fun PlaybackOsdContent(
         // #pb_actions / #pb_iactions: Zone 2+ (tracks + inline episodes, seasons, related, recommendations)
         PlaybackActionsLayer(
             osdVisible = osdVisible,
+            overlayBlocking = settingsOverlayOpen,
             activeZone = activeZone,
             menuZones = menuZones,
             screenHeightPx = screenHeightPx,
@@ -1691,7 +1699,7 @@ internal fun PlaybackOsdContent(
         )
 
         // #pb_touch_actions: visible ONLY in touch mode when OSD is open at Zone 2 (#pb_tracks).
-        val showTouchActions = tokens.isTouch && osdVisible && activeZone == PlaybackMenuZone.TRACKS
+        val showTouchActions = tokens.isTouch && osdVisible && !settingsOverlayOpen && activeZone == PlaybackMenuZone.TRACKS
         val touchActionsAlpha by animateFloatAsState(
             targetValue = if (showTouchActions) 1f else 0f,
             animationSpec = tween(durationMillis = tokens.tim5s, easing = tokens.easing),
@@ -1825,6 +1833,7 @@ internal fun PlaybackOsdContent(
                 PlaybackSkipEventPill(
                     skipRange = skipToRender,
                     autoSkip = autoSkipIntro,
+                    overlayBlocking = settingsOverlayOpen,
                     tokens = tokens,
                     colors = colors,
                     shadowsDisabled = shadowsDisabled,
@@ -1982,6 +1991,7 @@ internal fun PlaybackOsdContent(
 @Composable
 private fun PlaybackMetaLayer(
     visible: Boolean,
+    overlayBlocking: Boolean = false,
     hasError: Boolean,
     title: String,
     description: String,
@@ -2158,14 +2168,15 @@ private fun PlaybackMetaLayer(
             }
             if (genreItems.isNotEmpty()) {
                 val genresRowActive = visible && activeZone == PlaybackMenuZone.GENRES
+                val genresFocusActive = genresRowActive && !overlayBlocking
                 val safeGenresSel = genresSelectedIdx.coerceIn(0, genreItems.lastIndex)
                 val genresFadeLeft by remember(genresState) {
                     derivedStateOf {
                         genresState.firstVisibleItemIndex > 0 || genresState.firstVisibleItemScrollOffset > 0
                     }
                 }
-                LaunchedEffect(shelfJumpTarget, genreItems.size, genresRowActive) {
-                    if (genresRowActive && shelfJumpTarget?.first == PlaybackMenuZone.GENRES) {
+                LaunchedEffect(shelfJumpTarget, genreItems.size, genresFocusActive) {
+                    if (genresFocusActive && shelfJumpTarget?.first == PlaybackMenuZone.GENRES) {
                         val target = if (shelfJumpTarget.second) genreItems.lastIndex else 0
                         genresSelectedIdx = target
                         genresState.scrollToItem(target)
@@ -2176,7 +2187,7 @@ private fun PlaybackMetaLayer(
                 }
                 LazyRow(
                     state = genresState,
-                    userScrollEnabled = visible,
+                    userScrollEnabled = visible && !overlayBlocking,
                     horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.5f),
                     contentPadding = PaddingValues(top = tokens.u * 0.1f, bottom = tokens.u * 0.2f, end = tokens.u * 5f),
                     modifier = Modifier
@@ -2190,11 +2201,11 @@ private fun PlaybackMetaLayer(
                         )
                         .focusGroup()
                         .focusProperties {
-                            onEnter = { if (!genresRowActive) cancelFocusChange() }
-                            onExit = { if (genresRowActive) cancelFocusChange() }
+                            onEnter = { if (!genresFocusActive) cancelFocusChange() }
+                            onExit = { if (genresFocusActive) cancelFocusChange() }
                         }
                         .onPreviewKeyEvent { ev ->
-                            if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            if (overlayBlocking || ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                             when (ev.key) {
                                 Key.DirectionUp -> onMoveZone(-1)
                                 Key.DirectionDown -> onMoveZone(1)
@@ -2210,8 +2221,8 @@ private fun PlaybackMetaLayer(
                             label = item.label,
                             rowActive = genresRowActive,
                             selected = idx == safeGenresSel,
-                            focusEnabled = genresRowActive,
-                            clickEnabled = visible,
+                            focusEnabled = genresFocusActive,
+                            clickEnabled = visible && !overlayBlocking,
                             focusRequester = if (idx == safeGenresSel) genresFocusRequester else null,
                             shadowsDisabled = shadowsDisabled,
                             textShadowDisabled = textShadowDisabled,
@@ -2389,14 +2400,15 @@ private fun PlaybackMetaLayer(
             )
         }
         val settingsRowActive = visible && activeZone == PlaybackMenuZone.SETTINGS
+        val settingsFocusActive = settingsRowActive && !overlayBlocking
         val safeSettingsSel = settingsSelectedIdx.coerceIn(0, settingsChips.lastIndex.coerceAtLeast(0))
         val settingsFadeLeft by remember(settingsState) {
             derivedStateOf {
                 settingsState.firstVisibleItemIndex > 0 || settingsState.firstVisibleItemScrollOffset > 0
             }
         }
-        LaunchedEffect(shelfJumpTarget, settingsChips.size, settingsRowActive) {
-            if (settingsRowActive && shelfJumpTarget?.first == PlaybackMenuZone.SETTINGS && settingsChips.isNotEmpty()) {
+        LaunchedEffect(shelfJumpTarget, settingsChips.size, settingsFocusActive) {
+            if (settingsFocusActive && shelfJumpTarget?.first == PlaybackMenuZone.SETTINGS && settingsChips.isNotEmpty()) {
                 val target = if (shelfJumpTarget.second) settingsChips.lastIndex else 0
                 settingsSelectedIdx = target
                 settingsState.scrollToItem(target)
@@ -2407,7 +2419,7 @@ private fun PlaybackMetaLayer(
         }
         LazyRow(
             state = settingsState,
-            userScrollEnabled = visible,
+            userScrollEnabled = visible && !overlayBlocking,
             horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.5f),
             contentPadding = PaddingValues(top = tokens.u * 0.1f, bottom = tokens.u * 0.3f, end = tokens.u * 5f),
             modifier = Modifier
@@ -2421,11 +2433,11 @@ private fun PlaybackMetaLayer(
                 )
                 .focusGroup()
                 .focusProperties {
-                    onEnter = { if (!settingsRowActive) cancelFocusChange() }
-                    onExit = { if (settingsRowActive) cancelFocusChange() }
+                    onEnter = { if (!settingsFocusActive) cancelFocusChange() }
+                    onExit = { if (settingsFocusActive) cancelFocusChange() }
                 }
                 .onPreviewKeyEvent { ev ->
-                    if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    if (overlayBlocking || ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when (ev.key) {
                         Key.DirectionUp -> onMoveZone(-1)
                         Key.DirectionDown -> onMoveZone(1)
@@ -2441,8 +2453,8 @@ private fun PlaybackMetaLayer(
                     label = item.label,
                     rowActive = settingsRowActive,
                     selected = idx == safeSettingsSel,
-                    focusEnabled = settingsRowActive,
-                    clickEnabled = visible,
+                    focusEnabled = settingsFocusActive,
+                    clickEnabled = visible && !overlayBlocking,
                     focusRequester = if (idx == safeSettingsSel) settingsFocusRequester else null,
                     shadowsDisabled = shadowsDisabled,
                     textShadowDisabled = textShadowDisabled,
@@ -2553,6 +2565,7 @@ private fun PbMenuChip(
 @Composable
 private fun PlaybackActionsLayer(
     osdVisible: Boolean,
+    overlayBlocking: Boolean = false,
     activeZone: PlaybackMenuZone,
     menuZones: List<PlaybackMenuZone>,
     screenHeightPx: Int,
@@ -2672,7 +2685,7 @@ private fun PlaybackActionsLayer(
 
     if (!isActionsZoneVisible && actionsAlpha <= 0.01f) return
 
-    val listFocusEnabled = osdVisible && activeZone >= PlaybackMenuZone.TRACKS
+    val listFocusEnabled = osdVisible && !overlayBlocking && activeZone >= PlaybackMenuZone.TRACKS
 
     val currentActiveZone by rememberUpdatedState(activeZone)
     val currentOnActivateZone by rememberReferentialUpdatedState(onActivateZone)
@@ -2688,8 +2701,8 @@ private fun PlaybackActionsLayer(
                 .wrapContentHeight(align = Alignment.Top, unbounded = true)
                 .offset { IntOffset(0, animatedOffsetY) }
                 .onSizeChanged { totalIactionsHeightPx = it.height }
-                .pointerInput(osdVisible) {
-                    if (!osdVisible) return@pointerInput
+                .pointerInput(osdVisible, overlayBlocking) {
+                    if (!osdVisible || overlayBlocking) return@pointerInput
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         val slop = viewConfiguration.touchSlop
@@ -2729,6 +2742,7 @@ private fun PlaybackActionsLayer(
             val tracksActive = osdVisible && activeZone == PlaybackMenuZone.TRACKS
             PlaybackTracksSection(
                 osdVisible = osdVisible,
+                overlayBlocking = overlayBlocking,
                 active = tracksActive,
                 focusEnabled = listFocusEnabled,
                 episodeLabel = episodeLabel,
@@ -2939,6 +2953,7 @@ private fun PlaybackDurationText(
 @Composable
 private fun PlaybackTracksSection(
     osdVisible: Boolean,
+    overlayBlocking: Boolean = false,
     active: Boolean,
     focusEnabled: Boolean,
     episodeLabel: String,
@@ -2990,8 +3005,8 @@ private fun PlaybackTracksSection(
             modifier = Modifier
                 .fillMaxWidth()
                 .wrapContentHeight()
-                .pointerInput(osdVisible, hasError) {
-                    if (!osdVisible || hasError) return@pointerInput
+                .pointerInput(osdVisible, overlayBlocking, hasError) {
+                    if (!osdVisible || overlayBlocking || hasError) return@pointerInput
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         if (down.isConsumed) return@awaitEachGesture
@@ -3060,7 +3075,7 @@ private fun PlaybackTracksSection(
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                            enabled = osdVisible && !hasError
+                            enabled = osdVisible && !overlayBlocking && !hasError
                         ) {
                             onActivate()
                             onTogglePlay()
@@ -3200,7 +3215,7 @@ private fun PlaybackTracksSection(
                         if (it.hasFocus) onActivate()
                     }
                     .onPreviewKeyEvent { ev ->
-                        if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        if (!focusEnabled || ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         when (ev.key) {
                             Key.DirectionUp -> onMoveZone(-1)
                             Key.DirectionDown -> onMoveZone(1)
@@ -3449,7 +3464,7 @@ private fun PlaybackEpisodesSection(
 
         LazyRow(
             state = listState,
-            userScrollEnabled = osdVisible,
+            userScrollEnabled = osdVisible && focusEnabled,
             horizontalArrangement = Arrangement.spacedBy(tokens.vw * 0.5f),
             contentPadding = PaddingValues(
                 start = tokens.vw * 5f,
@@ -3465,11 +3480,12 @@ private fun PlaybackEpisodesSection(
                 )
                 .focusGroup()
                 .focusProperties {
-                    onEnter = { if (!active) cancelFocusChange() }
-                    onExit = { if (active) cancelFocusChange() }
+                    val rowFocusActive = active && focusEnabled
+                    onEnter = { if (!rowFocusActive) cancelFocusChange() }
+                    onExit = { if (rowFocusActive) cancelFocusChange() }
                 }
                 .onPreviewKeyEvent { ev ->
-                    if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    if (!focusEnabled || ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when (ev.key) {
                         Key.DirectionUp -> onMoveZone(-1)
                         Key.DirectionDown -> onMoveZone(1)
@@ -3514,7 +3530,7 @@ private fun PlaybackEpisodesSection(
                                 }
                             }
                             .onPreviewKeyEvent { ev ->
-                                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                if (!focusEnabled || ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                                 when {
                                     ev.key == Key.DirectionLeft && idx == 0 -> {
                                         if (hasPaging && safePage > 0) {
@@ -3732,7 +3748,7 @@ private fun PlaybackPosterShelf(
         )
         LazyRow(
             state = listState,
-            userScrollEnabled = osdVisible,
+            userScrollEnabled = osdVisible && focusEnabled,
             horizontalArrangement = Arrangement.spacedBy(dims.cardGap),
             contentPadding = PaddingValues(horizontal = tokens.vw * 5f, vertical = tokens.vw * 0.3f),
             modifier = Modifier
@@ -3744,11 +3760,12 @@ private fun PlaybackPosterShelf(
                 )
                 .focusGroup()
                 .focusProperties {
-                    onEnter = { if (!active) cancelFocusChange() }
-                    onExit = { if (active) cancelFocusChange() }
+                    val rowFocusActive = active && focusEnabled
+                    onEnter = { if (!rowFocusActive) cancelFocusChange() }
+                    onExit = { if (rowFocusActive) cancelFocusChange() }
                 }
                 .onPreviewKeyEvent { ev ->
-                    if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    if (!focusEnabled || ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when (ev.key) {
                         Key.DirectionUp -> onMoveZone(-1)
                         Key.DirectionDown -> onMoveZone(1)
@@ -3939,6 +3956,7 @@ private fun StreamTypeTopBadge(
 private fun PlaybackSkipEventPill(
     skipRange: SkipRange,
     autoSkip: Boolean,
+    overlayBlocking: Boolean = false,
     tokens: AnimeTvTokens,
     colors: AnimeTvThemeColors,
     shadowsDisabled: Boolean,
@@ -3978,8 +3996,8 @@ private fun PlaybackSkipEventPill(
         }
     }
 
-    val interactive by remember(tokens.isTouch) {
-        derivedStateOf { hovered || focused || tokens.isTouch || pillAlphaAnim.value > 0.02f }
+    val interactive by remember(tokens.isTouch, overlayBlocking) {
+        derivedStateOf { !overlayBlocking && (hovered || focused || tokens.isTouch || pillAlphaAnim.value > 0.02f) }
     }
     val pillBg = when {
         focused -> colors.primary1

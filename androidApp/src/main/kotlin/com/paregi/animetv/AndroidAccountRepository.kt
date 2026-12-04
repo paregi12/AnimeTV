@@ -168,8 +168,7 @@ class AndroidAccountRepository(
                 .put("expires_at", System.currentTimeMillis() / 1000 + expiresIn)
                 .put("username", cleanUsername)
                 .put("refresh_token", json.optString("refresh_token").takeIf { it.isNotBlank() })
-            preferences.edit().putString(preferenceKey(prefix, AccountProvider.MAL), saved.toString()).apply()
-            clearAttempts(prefix, AccountProvider.MAL)
+            writeAccount(prefix, AccountProvider.MAL, saved)
             ConnectedAccount(AccountProvider.MAL, cleanUsername)
         }
     }
@@ -205,8 +204,7 @@ class AndroidAccountRepository(
     override suspend fun disconnect(provider: AccountProvider) {
         val prefix = namespace.prefix
         withContext(Dispatchers.IO) {
-            preferences.edit().remove(preferenceKey(prefix, provider)).apply()
-            clearAttempts(prefix, provider)
+            writeAccount(prefix, provider, null)
         }
     }
 
@@ -713,8 +711,7 @@ class AndroidAccountRepository(
             .put("username", username)
             .put("user_id", response.optString("uid").takeIf { it.isNotBlank() })
             .put("refresh_token", refreshToken)
-        preferences.edit().putString(preferenceKey(prefix, provider), saved.toString()).apply()
-        clearAttempts(prefix, provider)
+        writeAccount(prefix, provider, saved)
         return LoginPollResult.Complete(account)
     }
 
@@ -821,8 +818,10 @@ class AndroidAccountRepository(
                 )
                 response.use { res ->
                     val status = res.responseCode
-                    if (status in 400..499 && status != 429) {
-                        preferences.edit().remove(key).apply()
+                    if (status in 400..499 && status != 408 && status != 429) {
+                        if (matchesStoredMalAccount(key, latestRaw, latest)) {
+                            preferences.edit().remove(key).apply()
+                        }
                         return@withLock null
                     }
                     if (status !in 200..299) {
@@ -845,6 +844,9 @@ class AndroidAccountRepository(
                         .put("username", username)
                         .put("user_id", latest.optString("user_id").takeIf { it.isNotBlank() })
                         .put("refresh_token", newRefresh)
+                    if (!matchesStoredMalAccount(key, latestRaw, latest)) {
+                        return@withLock null
+                    }
                     preferences.edit().putString(key, updated.toString()).apply()
                     updated
                 }
@@ -909,6 +911,29 @@ class AndroidAccountRepository(
 
     private fun relayRoot(provider: AccountProvider): String =
         LEGACY_RELAY + if (provider == AccountProvider.ANILIST) "/anilist" else "/mal"
+
+    private suspend fun writeAccount(prefix: String, provider: AccountProvider, saved: JSONObject?) {
+        val key = preferenceKey(prefix, provider)
+        val applyEdit = {
+            val editor = preferences.edit()
+            if (saved != null) editor.putString(key, saved.toString()) else editor.remove(key)
+            editor.apply()
+            clearAttempts(prefix, provider)
+        }
+        if (provider == AccountProvider.MAL) {
+            malRefreshMutex.withLock { applyEdit() }
+        } else {
+            applyEdit()
+        }
+    }
+
+    private fun matchesStoredMalAccount(key: String, expectedRaw: String, expected: JSONObject): Boolean {
+        val currentRaw = preferences.getString(key, null) ?: return false
+        if (currentRaw == expectedRaw) return true
+        val current = runCatching { JSONObject(currentRaw) }.getOrNull() ?: return false
+        return current.optString("refresh_token") == expected.optString("refresh_token") &&
+            current.optString("username") == expected.optString("username")
+    }
 
     private fun preferenceKey(prefix: String, provider: AccountProvider): String = when (provider) {
         AccountProvider.ANILIST -> namespace.key(prefix, KEY_ANILIST)
