@@ -240,7 +240,6 @@ internal fun DetailsScreen(
         episodePickerId?.let { episodeIndexById[it] } ?: -1
     }
     val episodePickerEpisode = episodes.getOrNull(episodePickerIndex) ?: firstPlayableEpisode
-    val episodeTotal = detailAnime.episodeCount?.takeIf { it > 0 } ?: episodes.size
 
     val playClickSound = LocalNavigationSound.current
     var showAniListInfo by remember(anime.id) { mutableStateOf(directAniListInfoOnly) }
@@ -482,7 +481,6 @@ internal fun DetailsScreen(
                         episodes = episodes,
                         episode = episodePickerEpisode,
                         episodeIndex = episodePickerIndex,
-                        episodeTotal = episodeTotal,
                         inWatchlist = inWatchlist,
                         inHistory = inHistory,
                         isTouch = isTouch,
@@ -561,7 +559,6 @@ internal fun DetailsScreen(
                         episodes = episodes,
                         episode = episodePickerEpisode,
                         episodeIndex = episodePickerIndex,
-                        episodeTotal = episodeTotal,
                         inWatchlist = inWatchlist,
                         inHistory = inHistory,
                         isTouch = isTouch,
@@ -597,7 +594,6 @@ internal fun DetailsScreen(
             posterUrl = detailAnime.posterUrl,
             episodes = episodes,
             selectedEpisodeId = episodePickerEpisode?.id,
-            episodeTotal = episodeTotal,
             onSelectEpisode = { episodePickerId = it.id },
             onPlayEpisode = { ep ->
                 episodePickerId = ep.id
@@ -757,7 +753,6 @@ private fun DetailPlaybackActions(
     episodes: List<Episode>,
     episode: Episode?,
     episodeIndex: Int,
-    episodeTotal: Int,
     inWatchlist: Boolean,
     inHistory: Boolean,
     isTouch: Boolean,
@@ -822,7 +817,6 @@ private fun DetailPlaybackActions(
             episodes = episodes,
             episode = episode,
             episodeIndex = episodeIndex,
-            episodeTotal = episodeTotal,
             isPortrait = isPortrait,
             isTouch = isTouch,
             navigatorOpen = navigatorOpen,
@@ -958,7 +952,6 @@ private fun DetailEpisodeStepper(
     episodes: List<Episode>,
     episode: Episode?,
     episodeIndex: Int,
-    episodeTotal: Int,
     isPortrait: Boolean,
     isTouch: Boolean,
     navigatorOpen: Boolean,
@@ -1137,7 +1130,7 @@ private fun DetailEpisodeStepper(
         ) {
             Text(
                 text = if (activeEpisode != null) {
-                    "Episode ${activeEpisode.number} / ${episodeTotal.takeIf { it > 0 }?.toString() ?: "?"}"
+                    "Episode ${activeEpisode.number} / ${episodes.size}"
                 } else "-",
                 color = if (enabled) Color.White else Color(0xFF666666),
                 fontSize = fsSp(tokens.fs12),

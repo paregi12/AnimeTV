@@ -135,7 +135,6 @@ internal fun EpisodeNavigatorDialog(
     posterUrl: String?,
     episodes: List<Episode>,
     selectedEpisodeId: String?,
-    episodeTotal: Int,
     onSelectEpisode: (Episode) -> Unit,
     onPlayEpisode: (Episode) -> Unit,
     onDismiss: () -> Unit
@@ -183,7 +182,7 @@ internal fun EpisodeNavigatorDialog(
     var listHasFocus by remember { mutableStateOf(false) }
     var keepListFocusAcrossScroll by remember { mutableStateOf(false) }
 
-    val displayTotal = (episodeTotal.takeIf { it > 0 } ?: episodes.size)
+    val displayTotal = episodes.size
         .takeIf { it > 0 }
         ?.toString()
         ?: "?"
