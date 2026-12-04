@@ -483,6 +483,7 @@ actual fun PlatformPlayer(
     var currentTracks by remember(selectedEpisodeId, url, headers) { mutableStateOf(Tracks.EMPTY) }
     var activeCues by remember(selectedEpisodeId, url, headers) { mutableStateOf<List<Cue>>(emptyList()) }
     var retryCount by remember(selectedEpisodeId, url, headers) { mutableIntStateOf(0) }
+    var lastErrorPositionMs by remember(selectedEpisodeId, url, headers) { mutableLongStateOf(-1L) }
 
     var osdState by remember(selectedEpisodeId, url, headers) { mutableStateOf<PlayerOsdHudState?>(null) }
     var osdNonce by remember(selectedEpisodeId, url, headers) { mutableIntStateOf(0) }
@@ -639,6 +640,7 @@ actual fun PlatformPlayer(
                             retryCount++
                             val shouldResume = playWhenReady
                             val resumePos = currentPosition.coerceAtLeast(0L)
+                            lastErrorPositionMs = resumePos
                             seekTo(resumePos)
                             playWhenReady = shouldResume
                             prepare()
@@ -826,6 +828,7 @@ actual fun PlatformPlayer(
             seekDebounceJob?.cancel()
             seekDebounceJob = null
             retryCount = 0
+            lastErrorPositionMs = -1L
 
             httpFactory.setDefaultRequestProperties(headers)
             player.setMediaItem(buildPlaybackMediaItem(url, subtitles), targetPos)
@@ -965,6 +968,12 @@ actual fun PlatformPlayer(
             endedReported = false
             ended = false
             val position = currentPosition()
+            if (retryCount > 0 && player.isPlaying &&
+                (lastErrorPositionMs < 0L || kotlin.math.abs(position - lastErrorPositionMs) >= 10_000L)
+            ) {
+                retryCount = 0
+                lastErrorPositionMs = -1L
+            }
             val positionSeconds = position / 1000.0
             if (skipFiller) {
                 val fillerSkip = skipRanges.firstOrNull { range ->

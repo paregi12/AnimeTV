@@ -260,7 +260,7 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
                         markHeadersSent()
                         return badRequest(out, headOnly = isHead)
                     }
-                    if (!isAllowedUpstreamUrl(upstreamUrl)) {
+                    if (!isAllowedUpstreamUrl(upstreamUrl, networkStack)) {
                         Log.w(TAG, "Blocked upstream URL in proxy request: ${redactProxyTarget(parts[1])}")
                         markHeadersSent()
                         return badRequest(out, headOnly = isHead)
@@ -930,16 +930,30 @@ private val PROXY_REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
 internal fun isPassthroughKeyUri(uri: String): Boolean =
     uri.startsWith("data:", ignoreCase = true) || uri.startsWith("skd:", ignoreCase = true)
 
-internal fun isAllowedUpstreamUrl(url: String): Boolean {
-    return allowedUpstreamAddresses(url) != null
+private val IPV4_LITERAL_REGEX = Regex("\\d{1,3}(?:\\.\\d{1,3}){3}")
+
+private fun isIpLiteral(host: String): Boolean =
+    host.contains(':') || IPV4_LITERAL_REGEX.matches(host)
+
+internal fun isAllowedUpstreamUrl(url: String, networkStack: AndroidNetworkStack? = null): Boolean {
+    return allowedUpstreamAddresses(url, networkStack) != null
 }
 
-private fun allowedUpstreamAddresses(url: String): Pair<String, List<InetAddress>>? {
+private fun allowedUpstreamAddresses(
+    url: String,
+    networkStack: AndroidNetworkStack? = null
+): Pair<String, List<InetAddress>>? {
     val parsed = url.toHttpUrlOrNull() ?: return null
     if (parsed.scheme != "http" && parsed.scheme != "https") return null
     val host = parsed.host.removePrefix("[").removeSuffix("]").lowercase(Locale.ROOT)
     if (host.isEmpty() || host == "localhost" || host.endsWith(".localhost")) return null
-    val addresses = runCatching { InetAddress.getAllByName(host).toList() }.getOrNull() ?: return null
+    val addresses = runCatching {
+        if (isIpLiteral(host) || networkStack == null) {
+            InetAddress.getAllByName(host).toList()
+        } else {
+            networkStack.resolveAddresses(host)
+        }
+    }.getOrNull() ?: return null
     if (addresses.isEmpty() || addresses.any(::isBlockedProxyAddress)) return null
     return host to addresses
 }
@@ -1003,7 +1017,7 @@ internal fun executeValidatedUpstream(
     var currentUrl = url
     var hops = 0
     while (true) {
-        val resolved = allowedUpstreamAddresses(currentUrl)
+        val resolved = allowedUpstreamAddresses(currentUrl, networkStack)
             ?: throw IOException("Blocked upstream URL")
         val response = networkStack.execute(
             url = currentUrl,

@@ -70,7 +70,10 @@ class AndroidTranslationRepository(
     ): SubtitleTrack? = withContext(Dispatchers.IO) {
         val extension = track.url.substringBefore('?').substringAfterLast('.', "").lowercase()
         if (extension !in setOf("vtt", "srt", "ass", "ssa") || targetLanguage.isBlank()) return@withContext null
-        if (!translatedSubtitleDirectory.exists() && !translatedSubtitleDirectory.mkdirs()) {
+        if (!translatedSubtitleDirectory.isDirectory &&
+            !translatedSubtitleDirectory.mkdirs() &&
+            !translatedSubtitleDirectory.isDirectory
+        ) {
             return@withContext null
         }
         val cacheKey = sha256("${track.url}\n$targetLanguage")

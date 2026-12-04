@@ -1,10 +1,13 @@
 package com.paregi.animetv
 
 import android.content.Context
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Cache
 import okhttp3.Dns
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -22,8 +25,8 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.URL
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -38,12 +41,17 @@ class AndroidNetworkStack(
     internal val context: Context get() = appContext
     internal val cacheGeneration = AtomicLong(0L)
     private val clients = ConcurrentHashMap<NetworkConfig, NetworkClients>()
+    private val drainingClients = mutableListOf<NetworkClients>()
+    private val ephemeralUncached = mutableMapOf<NetworkConfig, NetworkClients>()
+    private var maintenanceDepth = 0
+    private val closedStack = AtomicBoolean(false)
     private val configureMutex = Mutex()
 
     @Volatile
     private var activeConfig = NetworkConfig()
 
     suspend fun configure(httpClient: Int, useDnsOverHttps: Boolean, cacheSizeMb: Int) {
+        if (closedStack.get()) return
         val config = NetworkConfig(
             httpClient = httpClient.coerceIn(0, 2),
             useDnsOverHttps = useDnsOverHttps,
@@ -51,14 +59,43 @@ class AndroidNetworkStack(
         )
         if (config == activeConfig && clients.containsKey(config)) return
         configureMutex.withLock {
+            if (closedStack.get()) return@withLock
             if (config == activeConfig && clients.containsKey(config)) return@withLock
             withContext(Dispatchers.IO) {
-                synchronized(clients) {
+                val desiredDir = cacheDirName(config)
+                val waitList = synchronized(clients) {
+                    if (closedStack.get()) return@synchronized emptyList()
+                    pruneDrainingLocked()
                     val evicted = clients.keys.filter { it != config }.mapNotNull { clients.remove(it) }
-                    evicted.forEach { runCatching { it.close() } }
-                    evicted.forEach { it.awaitIdle() }
                     activeConfig = config
-                    clients.getOrPut(config) { createClients(config) }
+                    evicted.forEach { runCatching { it.close() } }
+                    drainingClients.addAll(evicted.filter { it.cacheDirName != null && !it.isClosed })
+                    ephemeralUncached.values.forEach { runCatching { it.close() } }
+                    ephemeralUncached.clear()
+                    val blocked = maintenanceDepth > 0 ||
+                        (desiredDir != null && drainingClients.any { !it.isClosed && it.cacheDirName == desiredDir })
+                    if (!blocked) {
+                        clients.getOrPut(config) { createClients(config, allowDiskCache = true) }
+                        emptyList()
+                    } else if (desiredDir != null) {
+                        drainingClients.filter { !it.isClosed && it.cacheDirName == desiredDir }
+                    } else {
+                        emptyList()
+                    }
+                }
+                if (waitList.isNotEmpty()) {
+                    withTimeoutOrNull(CONFIGURE_DRAIN_TIMEOUT_MS) {
+                        waitList.forEach { it.awaitClosed() }
+                    }
+                    synchronized(clients) {
+                        pruneDrainingLocked()
+                        val stillBlocked = maintenanceDepth > 0 ||
+                            (desiredDir != null && drainingClients.any { !it.isClosed && it.cacheDirName == desiredDir })
+                        if (!closedStack.get() && !stillBlocked && config == activeConfig && !clients.containsKey(config)) {
+                            ephemeralUncached.remove(config)?.let { runCatching { it.close() } }
+                            clients[config] = createClients(config, allowDiskCache = true)
+                        }
+                    }
                 }
                 if (enableDiskCache) {
                     pruneStaleCacheDirs(config)
@@ -70,18 +107,61 @@ class AndroidNetworkStack(
     suspend fun clearCache() {
         configureMutex.withLock {
             withContext(Dispatchers.IO) {
-                synchronized(clients) {
-                    val retiredClients = clients.values.toSet()
-                    retiredClients.forEach { runCatching { it.close() } }
+                val retiredClients = synchronized(clients) {
+                    maintenanceDepth++
+                    pruneDrainingLocked()
+                    val retired = (clients.values + drainingClients).toSet()
                     clients.clear()
-                    retiredClients.forEach { it.awaitIdle() }
+                    drainingClients.clear()
+                    drainingClients.addAll(retired.filter { it.cacheDirName != null && !it.isClosed })
+                    ephemeralUncached.values.forEach { runCatching { it.close() } }
+                    ephemeralUncached.clear()
+                    retired.forEach { runCatching { it.close() } }
+                    retired
+                }
+                try {
+                    val drained = withTimeoutOrNull(CLEAR_DRAIN_TIMEOUT_MS) {
+                        retiredClients.forEach { it.awaitClosed() }
+                        true
+                    } == true
+                    check(drained) { "Close active streams before clearing the HTTP cache" }
                     val undeleted = httpCacheDirs()
                         .filter { it.exists() && !it.deleteRecursively() && it.exists() }
                     check(undeleted.isEmpty()) { "Could not remove the HTTP cache" }
                     cacheGeneration.incrementAndGet()
-                    clients[activeConfig] = createClients(activeConfig)
+                } finally {
+                    withContext(NonCancellable) {
+                        synchronized(clients) {
+                            maintenanceDepth = (maintenanceDepth - 1).coerceAtLeast(0)
+                            pruneDrainingLocked()
+                            val cfg = activeConfig
+                            val targetDir = cacheDirName(cfg)
+                            val dirBlocked = targetDir != null &&
+                                drainingClients.any { !it.isClosed && it.cacheDirName == targetDir }
+                            if (!closedStack.get() && maintenanceDepth == 0 && !dirBlocked && !clients.containsKey(cfg)) {
+                                ephemeralUncached.remove(cfg)?.let { runCatching { it.close() } }
+                                clients[cfg] = createClients(cfg, allowDiskCache = true)
+                            }
+                        }
+                    }
                 }
             }
+        }
+    }
+
+    fun resolveAddresses(host: String): List<InetAddress> {
+        var network: NetworkClients
+        while (true) {
+            val initialConfig = activeConfig
+            network = clients[initialConfig] ?: synchronized(clients) {
+                acquireClientLocked(activeConfig)
+            }
+            if (network.tryAcquire()) break
+        }
+        return try {
+            network.okHttp.dns.lookup(host)
+        } finally {
+            network.release()
         }
     }
 
@@ -110,7 +190,7 @@ class AndroidNetworkStack(
             resolvedConfig = initialConfig
             network = clients[initialConfig] ?: synchronized(clients) {
                 resolvedConfig = activeConfig
-                clients.getOrPut(resolvedConfig) { createClients(resolvedConfig) }
+                acquireClientLocked(resolvedConfig)
             }
             if (network.tryAcquire()) break
         }
@@ -149,10 +229,34 @@ class AndroidNetworkStack(
     }
 
     override fun close() {
+        closedStack.set(true)
         val current = synchronized(clients) {
-            clients.values.toSet().also { clients.clear() }
+            (clients.values + drainingClients + ephemeralUncached.values).toSet().also {
+                clients.clear()
+                drainingClients.clear()
+                ephemeralUncached.clear()
+            }
         }
         current.forEach { runCatching { it.close() } }
+    }
+
+    private fun cacheDirName(config: NetworkConfig): String? =
+        okHttpCacheDirName(config) ?: cronetCacheDirName(config)
+
+    private fun pruneDrainingLocked() {
+        drainingClients.removeAll { it.isClosed }
+    }
+
+    private fun acquireClientLocked(config: NetworkConfig): NetworkClients {
+        clients[config]?.let { return it }
+        pruneDrainingLocked()
+        val targetDir = cacheDirName(config)
+        val dirBlocked = targetDir != null && drainingClients.any { !it.isClosed && it.cacheDirName == targetDir }
+        if (closedStack.get() || maintenanceDepth > 0 || dirBlocked) {
+            return ephemeralUncached.getOrPut(config) { createClients(config, allowDiskCache = false) }
+        }
+        ephemeralUncached.remove(config)?.let { runCatching { it.close() } }
+        return clients.getOrPut(config) { createClients(config, allowDiskCache = true) }
     }
 
     private fun okHttpCacheDirName(config: NetworkConfig): String? =
@@ -173,11 +277,17 @@ class AndroidNetworkStack(
     private fun pruneStaleCacheDirs(config: NetworkConfig) {
         runCatching {
             val activeDirs = buildSet {
-                val liveConfigs = synchronized(clients) { clients.keys + activeConfig + config }
-                liveConfigs.forEach { cfg ->
-                    okHttpCacheDirName(cfg)?.let(::add)
-                    cronetCacheDirName(cfg)?.let(::add)
+                val liveDirs = synchronized(clients) {
+                    pruneDrainingLocked()
+                    buildList {
+                        (clients.keys + activeConfig + config).forEach { cfg ->
+                            okHttpCacheDirName(cfg)?.let(::add)
+                            cronetCacheDirName(cfg)?.let(::add)
+                        }
+                        drainingClients.forEach { it.cacheDirName?.let(::add) }
+                    }
                 }
+                addAll(liveDirs)
             }
             httpCacheDirs()
                 .filter { it.name !in activeDirs }
@@ -185,10 +295,11 @@ class AndroidNetworkStack(
         }
     }
 
-    private fun createClients(config: NetworkConfig): NetworkClients {
+    private fun createClients(config: NetworkConfig, allowDiskCache: Boolean = true): NetworkClients {
         val cacheBytes = (config.cacheSizeMb.coerceIn(5, 150) * 20L / 100L).coerceAtLeast(1L) * 1024L * 1024L
         val cacheDir = appContext.cacheDir
-        val okHttpCache = okHttpCacheDirName(config)?.let { dirName ->
+        val resolvedOkHttpDir = if (allowDiskCache) okHttpCacheDirName(config) else null
+        val okHttpCache = resolvedOkHttpDir?.let { dirName ->
             Cache(cacheDir.resolve(dirName), cacheBytes)
         }
         val bootstrapClient = OkHttpClient.Builder().apply {
@@ -218,10 +329,11 @@ class AndroidNetworkStack(
             )
         }.build()
 
+        val resolvedCronetDir = if (allowDiskCache) cronetCacheDirName(config) else null
         val cronet = if (config.httpClient == 2) {
             runCatching {
                 CronetEngine.Builder(appContext).apply {
-                    val cronetDir = cronetCacheDirName(config)
+                    val cronetDir = resolvedCronetDir
                         ?.let { cacheDir.resolve(it).apply { mkdirs() } }
                     if (cronetDir != null) {
                         setStoragePath(cronetDir.absolutePath)
@@ -235,7 +347,7 @@ class AndroidNetworkStack(
                 }.build()
             }.getOrNull()
         } else null
-        return NetworkClients(okHttp, okHttpCache, cronet)
+        return NetworkClients(okHttp, okHttpCache, cronet, resolvedOkHttpDir ?: resolvedCronetDir)
     }
 
     private fun executeWithOkHttp(
@@ -264,14 +376,11 @@ class AndroidNetworkStack(
             require(request.url.host.equals(pinnedHost, ignoreCase = true)) {
                 "Pinned host must match request host"
             }
-            val canonicalHost = pinnedHost.lowercase()
+            val canonicalHost = pinnedHost.lowercase(Locale.ROOT)
             val pinned = pinnedAddresses.toList()
             baseClient.newBuilder()
                 .cache(null)
-                .dns(Dns { hostname ->
-                    if (hostname.equals(canonicalHost, ignoreCase = true)) pinned
-                    else Dns.SYSTEM.lookup(hostname)
-                })
+                .dns(PinnedDns(canonicalHost, pinned, baseClient.dns))
                 .build()
         } else {
             baseClient
@@ -329,18 +438,30 @@ class AndroidNetworkStack(
         val followRedirects: Boolean = true
     )
 
+    private data class PinnedDns(
+        val canonicalHost: String,
+        val pinnedAddresses: List<InetAddress>,
+        val fallback: Dns
+    ) : Dns {
+        override fun lookup(hostname: String): List<InetAddress> =
+            if (hostname.equals(canonicalHost, ignoreCase = true)) pinnedAddresses
+            else fallback.lookup(hostname)
+    }
+
     private class NetworkClients(
         val okHttp: OkHttpClient,
         val okHttpCache: Cache?,
-        val cronet: CronetEngine?
+        val cronet: CronetEngine?,
+        val cacheDirName: String?
     ) : Closeable {
         private val uncachedOkHttp: OkHttpClient = okHttp.newBuilder().cache(null).build()
         private val timeoutClients = ConcurrentHashMap<TimeoutClientKey, OkHttpClient>()
         private val activeCalls = AtomicInteger(0)
         private val retired = AtomicBoolean(false)
         private val closedResources = AtomicBoolean(false)
-        private val idleLock = java.lang.Object()
-        private val closeCompleted = CountDownLatch(1)
+        private val closedDeferred = CompletableDeferred<Unit>()
+
+        val isClosed: Boolean get() = closedDeferred.isCompleted
 
         fun tryAcquire(): Boolean {
             while (true) {
@@ -355,17 +476,13 @@ class AndroidNetworkStack(
         }
 
         fun release() {
-            if (activeCalls.decrementAndGet() == 0) {
-                if (retired.get()) closeNow()
-                synchronized(idleLock) { idleLock.notifyAll() }
+            if (activeCalls.decrementAndGet() == 0 && retired.get()) {
+                closeNow()
             }
         }
 
-        fun awaitIdle() {
-            synchronized(idleLock) {
-                while (activeCalls.get() != 0) idleLock.wait()
-            }
-            if (retired.get()) closeCompleted.await()
+        suspend fun awaitClosed() {
+            closedDeferred.await()
         }
 
         fun clientFor(
@@ -410,7 +527,7 @@ class AndroidNetworkStack(
                 runCatching { okHttpCache?.close() }
                 runCatching { cronet?.shutdown() }
             } finally {
-                closeCompleted.countDown()
+                closedDeferred.complete(Unit)
             }
         }
     }
@@ -421,6 +538,8 @@ class AndroidNetworkStack(
         const val DEFAULT_WRITE_TIMEOUT_MS = 15_000L
         const val DOH_TIMEOUT_MS = 8_000L
         const val DOH_CALL_TIMEOUT_MS = 10_000L
+        const val CONFIGURE_DRAIN_TIMEOUT_MS = 2_000L
+        const val CLEAR_DRAIN_TIMEOUT_MS = 5_000L
         val BODY_METHODS = setOf("POST", "PUT", "PATCH")
 
         fun defaultCallTimeoutMs(connectTimeoutMs: Int, readTimeoutMs: Int): Long =
