@@ -6,6 +6,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.Cache
+import okhttp3.Dns
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
@@ -22,6 +23,7 @@ import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -54,6 +56,7 @@ class AndroidNetworkStack(
                 synchronized(clients) {
                     val evicted = clients.keys.filter { it != config }.mapNotNull { clients.remove(it) }
                     evicted.forEach { runCatching { it.close() } }
+                    evicted.forEach { it.awaitIdle() }
                     activeConfig = config
                     clients.getOrPut(config) { createClients(config) }
                 }
@@ -68,8 +71,10 @@ class AndroidNetworkStack(
         configureMutex.withLock {
             withContext(Dispatchers.IO) {
                 synchronized(clients) {
-                    clients.values.toSet().forEach { runCatching { it.close() } }
+                    val retiredClients = clients.values.toSet()
+                    retiredClients.forEach { runCatching { it.close() } }
                     clients.clear()
+                    retiredClients.forEach { it.awaitIdle() }
                     val undeleted = httpCacheDirs()
                         .filter { it.exists() && !it.deleteRecursively() && it.exists() }
                     check(undeleted.isEmpty()) { "Could not remove the HTTP cache" }
@@ -88,8 +93,16 @@ class AndroidNetworkStack(
         connectTimeoutMs: Int = DEFAULT_CONNECT_TIMEOUT_MS,
         readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS,
         bypassDiskCache: Boolean = false,
-        followRedirects: Boolean = true
+        followRedirects: Boolean = true,
+        pinnedHost: String? = null,
+        pinnedAddresses: List<InetAddress>? = null
     ): AndroidNetworkResponse {
+        require((pinnedHost == null) == (pinnedAddresses == null)) {
+            "Pinned host and addresses must be supplied together"
+        }
+        require(pinnedAddresses == null || pinnedAddresses.isNotEmpty()) {
+            "Pinned address list must not be empty"
+        }
         var resolvedConfig: NetworkConfig
         var network: NetworkClients
         while (true) {
@@ -102,7 +115,7 @@ class AndroidNetworkStack(
             if (network.tryAcquire()) break
         }
         return try {
-            if (resolvedConfig.httpClient == 0) {
+            if (resolvedConfig.httpClient == 0 || pinnedAddresses != null) {
                 executeWithOkHttp(
                     network = network,
                     url = url,
@@ -112,7 +125,9 @@ class AndroidNetworkStack(
                     connectTimeoutMs = connectTimeoutMs,
                     readTimeoutMs = readTimeoutMs,
                     bypassDiskCache = bypassDiskCache,
-                    followRedirects = followRedirects
+                    followRedirects = followRedirects,
+                    pinnedHost = pinnedHost,
+                    pinnedAddresses = pinnedAddresses
                 )
             } else {
                 executeWithUrlConnection(
@@ -232,7 +247,9 @@ class AndroidNetworkStack(
         connectTimeoutMs: Int,
         readTimeoutMs: Int,
         bypassDiskCache: Boolean,
-        followRedirects: Boolean = true
+        followRedirects: Boolean = true,
+        pinnedHost: String? = null,
+        pinnedAddresses: List<InetAddress>? = null
     ): AndroidNetworkResponse {
         val request = Request.Builder().url(url).apply {
             headers.forEach { (name, value) -> header(name, value) }
@@ -242,7 +259,23 @@ class AndroidNetworkStack(
                 ?: if (method in BODY_METHODS) ByteArray(0).toRequestBody(contentType) else null
             method(method, requestBody)
         }.build()
-        val client = network.clientFor(connectTimeoutMs, readTimeoutMs, bypassDiskCache, followRedirects)
+        val baseClient = network.clientFor(connectTimeoutMs, readTimeoutMs, bypassDiskCache, followRedirects)
+        val client = if (pinnedHost != null && pinnedAddresses != null) {
+            require(request.url.host.equals(pinnedHost, ignoreCase = true)) {
+                "Pinned host must match request host"
+            }
+            val canonicalHost = pinnedHost.lowercase()
+            val pinned = pinnedAddresses.toList()
+            baseClient.newBuilder()
+                .cache(null)
+                .dns(Dns { hostname ->
+                    if (hostname.equals(canonicalHost, ignoreCase = true)) pinned
+                    else Dns.SYSTEM.lookup(hostname)
+                })
+                .build()
+        } else {
+            baseClient
+        }
         val response = client.newCall(request).execute()
         return AndroidNetworkResponse(response, onClose = network::release)
     }
@@ -306,6 +339,8 @@ class AndroidNetworkStack(
         private val activeCalls = AtomicInteger(0)
         private val retired = AtomicBoolean(false)
         private val closedResources = AtomicBoolean(false)
+        private val idleLock = java.lang.Object()
+        private val closeCompleted = CountDownLatch(1)
 
         fun tryAcquire(): Boolean {
             while (true) {
@@ -320,9 +355,17 @@ class AndroidNetworkStack(
         }
 
         fun release() {
-            if (activeCalls.decrementAndGet() == 0 && retired.get()) {
-                closeNow()
+            if (activeCalls.decrementAndGet() == 0) {
+                if (retired.get()) closeNow()
+                synchronized(idleLock) { idleLock.notifyAll() }
             }
+        }
+
+        fun awaitIdle() {
+            synchronized(idleLock) {
+                while (activeCalls.get() != 0) idleLock.wait()
+            }
+            if (retired.get()) closeCompleted.await()
         }
 
         fun clientFor(
@@ -361,10 +404,14 @@ class AndroidNetworkStack(
 
         private fun closeNow() {
             if (!closedResources.compareAndSet(false, true)) return
-            runCatching { okHttp.dispatcher.executorService.shutdown() }
-            runCatching { okHttp.connectionPool.evictAll() }
-            runCatching { okHttpCache?.close() }
-            runCatching { cronet?.shutdown() }
+            try {
+                runCatching { okHttp.dispatcher.executorService.shutdown() }
+                runCatching { okHttp.connectionPool.evictAll() }
+                runCatching { okHttpCache?.close() }
+                runCatching { cronet?.shutdown() }
+            } finally {
+                closeCompleted.countDown()
+            }
         }
     }
 

@@ -584,14 +584,12 @@ actual fun PlatformPlayer(
                         } else if (playbackState == Player.STATE_READY) {
                             statusText = null
                             isBuffering = false
-                            retryCount = 0
                         }
                     }
 
                     override fun onRenderedFirstFrame() {
                         firstFrameRendered = true
                         statusText = null
-                        retryCount = 0
                     }
 
                     override fun onVideoSizeChanged(videoSize: VideoSize) {

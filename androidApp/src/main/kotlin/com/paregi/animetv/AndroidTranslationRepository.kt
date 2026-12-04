@@ -14,7 +14,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
-import java.util.concurrent.ConcurrentHashMap
 
 /** Uses the same Google Translate service as the original app for summaries and soft subtitles. */
 class AndroidTranslationRepository(
@@ -24,8 +23,28 @@ class AndroidTranslationRepository(
     private val appContext = context.applicationContext
     private val translatedSubtitleDirectory =
         appContext.cacheDir.resolve("translated-subtitles")
-    private val subtitleKeyLocks = ConcurrentHashMap<String, Mutex>()
+    private val subtitleKeyLocks = mutableMapOf<String, SubtitleKeyLock>()
     private val pruneLock = Any()
+
+    private class SubtitleKeyLock(
+        val mutex: Mutex,
+        var references: Int = 0
+    )
+
+    private fun acquireSubtitleKeyLock(cacheKey: String): SubtitleKeyLock = synchronized(subtitleKeyLocks) {
+        val entry = subtitleKeyLocks.getOrPut(cacheKey) { SubtitleKeyLock(Mutex()) }
+        entry.references++
+        entry
+    }
+
+    private fun releaseSubtitleKeyLock(cacheKey: String, entry: SubtitleKeyLock) {
+        synchronized(subtitleKeyLocks) {
+            if (subtitleKeyLocks[cacheKey] === entry) {
+                entry.references--
+                if (entry.references == 0) subtitleKeyLocks.remove(cacheKey)
+            }
+        }
+    }
 
     override suspend fun translateText(text: String, targetLanguage: String): String =
         withContext(Dispatchers.IO) {
@@ -57,47 +76,51 @@ class AndroidTranslationRepository(
         val cacheKey = sha256("${track.url}\n$targetLanguage")
         val outputExtension = if (extension == "srt") "vtt" else extension
         val subtitleFile = translatedSubtitleDirectory.resolve("$cacheKey.$outputExtension")
-        val keyMutex = subtitleKeyLocks.getOrPut(cacheKey) { Mutex() }
-        val ready = keyMutex.withLock {
-            if (subtitleFile.isFile && subtitleFile.length() > 0L) {
-                subtitleFile.setLastModified(System.currentTimeMillis())
-                true
-            } else {
-                val requestHeaders = headers + mapOf(
-                    "Accept" to "text/vtt, application/x-subrip, text/plain, */*",
-                    "User-Agent" to "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36"
-                )
-                val document = networkStack.execute(track.url, headers = requestHeaders).use { response ->
-                    check(response.responseCode in 200..299) { "Subtitle request failed (${response.responseCode})" }
-                    response.inputStream?.use {
-                        it.readBoundedBytes(MAX_SUBTITLE_BYTES).toString(Charsets.UTF_8)
-                    } ?: error("Subtitle response was empty")
-                }
-                val translatedDocument = translateSubtitleDocument(document, extension, targetLanguage)
-                    ?: return@withLock false
-                val tempFile = translatedSubtitleDirectory.resolve("$cacheKey.$outputExtension.tmp")
-                try {
-                    tempFile.writeText(translatedDocument, Charsets.UTF_8)
-                    if (!tempFile.renameTo(subtitleFile)) {
-                        tempFile.copyTo(subtitleFile, overwrite = true)
+        val keyLock = acquireSubtitleKeyLock(cacheKey)
+        try {
+            val ready = keyLock.mutex.withLock {
+                if (subtitleFile.isFile && subtitleFile.length() > 0L) {
+                    subtitleFile.setLastModified(System.currentTimeMillis())
+                    true
+                } else {
+                    val requestHeaders = headers + mapOf(
+                        "Accept" to "text/vtt, application/x-subrip, text/plain, */*",
+                        "User-Agent" to "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36"
+                    )
+                    val document = networkStack.execute(track.url, headers = requestHeaders).use { response ->
+                        check(response.responseCode in 200..299) { "Subtitle request failed (${response.responseCode})" }
+                        response.inputStream?.use {
+                            it.readBoundedBytes(MAX_SUBTITLE_BYTES).toString(Charsets.UTF_8)
+                        } ?: error("Subtitle response was empty")
                     }
-                } finally {
-                    runCatching { tempFile.delete() }
+                    val translatedDocument = translateSubtitleDocument(document, extension, targetLanguage)
+                        ?: return@withLock false
+                    val tempFile = translatedSubtitleDirectory.resolve("$cacheKey.$outputExtension.tmp")
+                    try {
+                        tempFile.writeText(translatedDocument, Charsets.UTF_8)
+                        if (!tempFile.renameTo(subtitleFile)) {
+                            tempFile.copyTo(subtitleFile, overwrite = true)
+                        }
+                    } finally {
+                        runCatching { tempFile.delete() }
+                    }
+                    pruneSubtitleCache()
+                    true
                 }
-                pruneSubtitleCache()
-                true
             }
+            if (!ready) return@withContext null
+            val languageLabel = SubtitleLanguageCatalog.all.firstOrNull { it.code == targetLanguage }?.label
+                ?: targetLanguage
+            track.copy(
+                id = "${track.id}:translated:$targetLanguage",
+                language = targetLanguage,
+                label = "$languageLabel (translated)",
+                url = Uri.fromFile(subtitleFile).toString(),
+                defaultSelected = true
+            )
+        } finally {
+            releaseSubtitleKeyLock(cacheKey, keyLock)
         }
-        if (!ready) return@withContext null
-        val languageLabel = SubtitleLanguageCatalog.all.firstOrNull { it.code == targetLanguage }?.label
-            ?: targetLanguage
-        track.copy(
-            id = "${track.id}:translated:$targetLanguage",
-            language = targetLanguage,
-            label = "$languageLabel (translated)",
-            url = Uri.fromFile(subtitleFile).toString(),
-            defaultSelected = true
-        )
     }
 
     private suspend fun translateSubtitleDocument(

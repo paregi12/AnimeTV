@@ -931,13 +931,17 @@ internal fun isPassthroughKeyUri(uri: String): Boolean =
     uri.startsWith("data:", ignoreCase = true) || uri.startsWith("skd:", ignoreCase = true)
 
 internal fun isAllowedUpstreamUrl(url: String): Boolean {
-    val parsed = url.toHttpUrlOrNull() ?: return false
-    if (parsed.scheme != "http" && parsed.scheme != "https") return false
+    return allowedUpstreamAddresses(url) != null
+}
+
+private fun allowedUpstreamAddresses(url: String): Pair<String, List<InetAddress>>? {
+    val parsed = url.toHttpUrlOrNull() ?: return null
+    if (parsed.scheme != "http" && parsed.scheme != "https") return null
     val host = parsed.host.removePrefix("[").removeSuffix("]").lowercase(Locale.ROOT)
-    if (host.isEmpty()) return false
-    if (host == "localhost" || host.endsWith(".localhost")) return false
-    val addresses = runCatching { InetAddress.getAllByName(host) }.getOrNull() ?: return false
-    return addresses.isNotEmpty() && addresses.none(::isBlockedProxyAddress)
+    if (host.isEmpty() || host == "localhost" || host.endsWith(".localhost")) return null
+    val addresses = runCatching { InetAddress.getAllByName(host).toList() }.getOrNull() ?: return null
+    if (addresses.isEmpty() || addresses.any(::isBlockedProxyAddress)) return null
+    return host to addresses
 }
 
 private fun isBlockedProxyAddress(address: InetAddress): Boolean {
@@ -999,9 +1003,8 @@ internal fun executeValidatedUpstream(
     var currentUrl = url
     var hops = 0
     while (true) {
-        if (!isAllowedUpstreamUrl(currentUrl)) {
-            throw IOException("Blocked upstream URL")
-        }
+        val resolved = allowedUpstreamAddresses(currentUrl)
+            ?: throw IOException("Blocked upstream URL")
         val response = networkStack.execute(
             url = currentUrl,
             method = method,
@@ -1009,7 +1012,9 @@ internal fun executeValidatedUpstream(
             connectTimeoutMs = connectTimeoutMs,
             readTimeoutMs = readTimeoutMs,
             bypassDiskCache = bypassDiskCache,
-            followRedirects = false
+            followRedirects = false,
+            pinnedHost = resolved.first,
+            pinnedAddresses = resolved.second
         )
         if (response.responseCode !in PROXY_REDIRECT_CODES) {
             return response
