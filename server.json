@@ -1,14 +1,14 @@
 {
   "domain": "gotaku.to",
-  "update": "1.0.4",
-  "appnum": 10004,
-  "appver": "1.0.4",
-  "appsize": "34MB",
-  "appurl": "https://github.com/paregi12/AnimeTV/releases/download/kmp-v1.0.4/animetv.apk",
-  "appnote": "- Added Episode Navigator popup (hold episode bar) for fast episode jumping and search\n- Fixed stale player seek, OSD, and mouse wheel callbacks across episode transitions",
-  "pcnum": 10004,
-  "pcver": "1.0.4",
-  "pcsize": "34MB",
-  "pcurl": "https://github.com/paregi12/AnimeTV/releases/download/kmp-v1.0.4/animetv.apk",
-  "pcnote": "AnimeTV KMP 1.0.4 update"
+  "update": "1.0.5",
+  "appnum": 10005,
+  "appver": "1.0.5",
+  "appsize": "33.3 MB",
+  "appurl": "https://github.com/paregi12/AnimeTV/releases/download/kmp-v1.0.5/animetv.apk",
+  "appnote": "- Updated Gotaku source with mirror domains, captions, and download mirrors\n- Improved episode selector, profile PIN input, D-pad focus, and player controls\n- Fixed security, caching, and playback stability issues",
+  "pcnum": 10005,
+  "pcver": "1.0.5",
+  "pcsize": "33.3 MB",
+  "pcurl": "https://github.com/paregi12/AnimeTV/releases/download/kmp-v1.0.5/animetv.apk",
+  "pcnote": "AnimeTV KMP 1.0.5 update"
 }
