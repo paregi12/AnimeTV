@@ -141,12 +141,28 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
         )
     }
 
-    fun createSubtitleUrl(source: String, referer: String? = null): String {
+    @JvmOverloads
+    fun createSubtitleUrl(
+        source: String,
+        referer: String? = null,
+        nonce: ByteArray? = null
+    ): String {
         val (activePort, activeToken) = ensureEndpoint()
+        val sourceExt = source.substringBefore('?')
+            .substringBefore('#')
+            .substringAfterLast('.', "")
+            .lowercase(Locale.ROOT)
+        val proxyExt = when (sourceExt) {
+            "ass", "ssa", "srt", "vtt" -> sourceExt
+            else -> "vtt"
+        }
         val query = StringBuilder("url=").append(URLEncoder.encode(source, "UTF-8")).append("&sub=1")
         if (referer != null) query.append("&ref=").append(URLEncoder.encode(referer, "UTF-8"))
+        if (nonce != null && nonce.isNotEmpty()) {
+            query.append("&cn=").append(URLEncoder.encode(AndroidGotakuCrypto.encodeUrlSafe(nonce), "UTF-8"))
+        }
         query.append("&st=").append(activeToken)
-        return "http://127.0.0.1:" + activePort + "/proxy/subtitles.vtt?" + query
+        return "http://127.0.0.1:" + activePort + "/proxy/subtitles." + proxyExt + "?" + query
     }
 
     fun updateReAnimeMask(mask: ByteArray) {
@@ -298,7 +314,16 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
                             )
                         }
                         local.getQueryParameter("sub") == "1" -> {
-                            serveSubtitle(out, upstreamUrl, referer, isHead, markHeadersSent)
+                            val rawNonce = local.getQueryParameter("cn")
+                            val nonce = if (rawNonce != null) {
+                                AndroidGotakuCrypto.decodeUrlSafe(rawNonce)?.takeIf { it.isNotEmpty() } ?: run {
+                                    markHeadersSent()
+                                    return badRequest(out, headOnly = isHead)
+                                }
+                            } else {
+                                null
+                            }
+                            serveSubtitle(out, upstreamUrl, referer, nonce, isHead, markHeadersSent)
                         }
                         local.getQueryParameter("m3u8") == "1" -> {
                             servePlaylist(out, upstreamUrl, key, segmentBytes, referer, isHead, markHeadersSent)
@@ -725,13 +750,16 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
         out: OutputStream,
         url: String,
         referer: String?,
+        nonce: ByteArray?,
         headOnly: Boolean,
         onHeadersSent: () -> Unit
     ) {
+        val accept = if (nonce != null) "text/plain, */*" else "*/*"
         val connection = upstream(
             url = url,
             referer = referer,
-            method = if (headOnly) "HEAD" else "GET"
+            method = if (headOnly) "HEAD" else "GET",
+            accept = accept
         ).also(::trackResource)
         try {
             val status = connection.responseCode
@@ -739,17 +767,18 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
                 onHeadersSent()
                 return response(out, status, "Upstream Error", "text/plain", ByteArray(0), headOnly = headOnly)
             }
-            val path = url.substringBefore('?')
-            val contentType = sanitizeHeaderValue(
-                when {
-                    path.endsWith(".ass", ignoreCase = true) -> "text/x-ass"
-                    path.endsWith(".srt", ignoreCase = true) -> "application/x-subrip"
-                    path.endsWith(".vtt", ignoreCase = true) -> "text/vtt"
-                    else -> connection.getHeaderField("Content-Type") ?: "text/plain"
-                }
-            )
+            val path = url.substringBefore('?').substringBefore('#')
+            val detectedType = when {
+                path.endsWith(".ass", ignoreCase = true) || path.endsWith(".ssa", ignoreCase = true) -> "text/x-ass"
+                path.endsWith(".srt", ignoreCase = true) -> "application/x-subrip"
+                path.endsWith(".vtt", ignoreCase = true) -> "text/vtt"
+                else -> null
+            }
             if (headOnly) {
-                val length = connection.getHeaderFieldLong("Content-Length", -1)
+                val contentType = sanitizeHeaderValue(
+                    detectedType ?: if (nonce != null) "text/vtt" else (connection.getHeaderField("Content-Type") ?: "text/plain")
+                )
+                val length = if (nonce != null) -1L else connection.getHeaderFieldLong("Content-Length", -1)
                 val headers = buildStreamHeaders(
                     partial = false,
                     contentType = contentType,
@@ -766,7 +795,7 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
                 onHeadersSent()
                 return response(out, 502, "Bad Gateway", "text/plain", ByteArray(0), headOnly = false)
             }
-            val bytes = try {
+            val rawBytes = try {
                 input.use { stream -> readStreamBounded(stream, MAX_SUBTITLE_BYTES) }
             } catch (_: Exception) {
                 onHeadersSent()
@@ -779,8 +808,26 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
                     headOnly = false
                 )
             }
+            val decryptedText = if (nonce != null) {
+                val bodyText = String(rawBytes, StandardCharsets.UTF_8).trim()
+                AndroidGotakuCrypto.decryptCaption(bodyText, nonce)
+                    ?: AndroidGotakuCrypto.decryptManifest(bodyText, nonce)
+            } else {
+                null
+            }
+            val outputBytes = decryptedText?.toByteArray(StandardCharsets.UTF_8) ?: rawBytes
+            val contentType = sanitizeHeaderValue(
+                detectedType ?: if (nonce != null) {
+                    val preview = (decryptedText ?: String(outputBytes, StandardCharsets.UTF_8))
+                        .removePrefix("\uFEFF")
+                        .trimStart()
+                    if (preview.startsWith("[Script Info]", ignoreCase = true)) "text/x-ass" else "text/vtt"
+                } else {
+                    connection.getHeaderField("Content-Type") ?: "text/plain"
+                }
+            )
             onHeadersSent()
-            response(out, 200, "OK", contentType, bytes, headOnly = false)
+            response(out, 200, "OK", contentType, outputBytes, headOnly = false)
         } finally {
             untrackResource(connection)
             connection.close()
@@ -793,20 +840,29 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
         rangeEnd: Long? = null,
         sendRange: Boolean = rangeStart > 0L,
         referer: String? = null,
-        method: String = "GET"
+        method: String = "GET",
+        accept: String = "*/*"
     ): AndroidNetworkResponse {
         val headers = buildMap {
-            put("Accept", "*/*")
+            put("Accept", accept)
             if (!referer.isNullOrBlank()) {
                 val origin = runCatching {
                     val parsed = URL(referer)
                     "${parsed.protocol}://${parsed.authority}"
                 }.getOrElse { referer.trimEnd('/') }
+                val sameOrigin = runCatching {
+                    val targetUrl = URL(url)
+                    val refUrl = URL(referer)
+                    targetUrl.protocol.equals(refUrl.protocol, ignoreCase = true) &&
+                        targetUrl.host.equals(refUrl.host, ignoreCase = true) &&
+                        (targetUrl.port.takeIf { it != -1 } ?: targetUrl.defaultPort) ==
+                        (refUrl.port.takeIf { it != -1 } ?: refUrl.defaultPort)
+                }.getOrDefault(false)
                 put("Referer", referer)
                 put("Origin", origin)
                 put("Sec-Fetch-Dest", "empty")
                 put("Sec-Fetch-Mode", "cors")
-                put("Sec-Fetch-Site", "cross-site")
+                put("Sec-Fetch-Site", if (sameOrigin) "same-origin" else "cross-site")
             } else {
                 put("Referer", "https://gotaku.to/")
             }
@@ -828,7 +884,7 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
     }
 
     private fun redactProxyTarget(target: String): String =
-        TOKEN_LOG_REGEX.replace(target, "$1st=redacted")
+        TOKEN_LOG_REGEX.replace(target, "$1$2=redacted")
 
     private fun segmentCipher(key: ByteArray, url: String, fullPath: Boolean, rangeStart: Long): Cipher? =
         runCatching {
@@ -920,7 +976,7 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
         const val MAX_SUBTITLE_BYTES = 512 * 1024
         const val USER_AGENT = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/136.0.0.0 Mobile Safari/537.36"
         val URI_REGEX = Regex("URI=\"([^\"]+)\"")
-        val TOKEN_LOG_REGEX = Regex("([?&])st=[^&\\s]*")
+        val TOKEN_LOG_REGEX = Regex("([?&])(st|cn)=[^&\\s]*")
     }
 }
 

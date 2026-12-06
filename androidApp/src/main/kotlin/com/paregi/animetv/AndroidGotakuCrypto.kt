@@ -40,6 +40,7 @@ internal object AndroidGotakuCrypto {
     )
     private val manifestSeed = "458e5403c40a73332706df406193dd6b040a2ea97a6bb59b52b294a61006e6ef"
         .chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+    private val captionHkdfInfos = listOf("captions-resp|v1", "manifest-resp|v1")
     private val secureRandom = object : ThreadLocal<SecureRandom>() {
         override fun initialValue(): SecureRandom = SecureRandom()
     }
@@ -119,6 +120,27 @@ internal object AndroidGotakuCrypto {
             ?.toString(StandardCharsets.UTF_8)
     }
 
+    fun decryptCaption(body: String, nonce: ByteArray): String? {
+        val blob = decodeUrlSafe(body) ?: return null
+        if (blob.size < 28) return null
+        val iv = blob.copyOfRange(0, 12)
+        for (info in captionHkdfInfos) {
+            val key = hkdf(manifestSeed, nonce, info.toByteArray(StandardCharsets.UTF_8), 32) ?: continue
+            val plain = gcmSlice(Cipher.DECRYPT_MODE, key, iv, blob, 12, blob.size - 12) ?: continue
+            val inflated = inflate(plain) ?: plain.toString(StandardCharsets.UTF_8)
+            val trimmed = inflated.trimStart().removePrefix("\uFEFF").trimStart()
+            if (trimmed.startsWith("{")) {
+                val unwrapped = runCatching {
+                    val obj = JSONObject(trimmed)
+                    if (obj.has("vtt") && !obj.isNull("vtt")) obj.optString("vtt") else null
+                }.getOrNull()
+                if (unwrapped != null) return unwrapped
+            }
+            return inflated
+        }
+        return null
+    }
+
     private fun cachedApiKey(version: Int, seed: ByteArray, info: String): ByteArray? {
         val key = DerivedKeyCacheKey(version, seed, info)
         apiKeyCache.get(key)?.let { return it }
@@ -133,7 +155,7 @@ internal object AndroidGotakuCrypto {
         Base64.decode(padded, Base64.NO_WRAP)
     }.getOrNull()
 
-    private fun encodeUrlSafe(value: ByteArray): String =
+    internal fun encodeUrlSafe(value: ByteArray): String =
         Base64.encodeToString(value, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP).trim()
 
     internal fun hkdf(ikm: ByteArray, salt: ByteArray, info: ByteArray, length: Int): ByteArray? {

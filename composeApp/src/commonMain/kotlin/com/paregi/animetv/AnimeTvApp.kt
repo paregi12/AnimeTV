@@ -2432,9 +2432,6 @@ fun AnimeTvApp(
                                                         onSettingsChange(appSettings.copy(audioLanguage = language))
                                                     },
                                                     subtitleStyle = appSettings.subtitleStyle,
-                                                    onSubtitleStyleChange = { style ->
-                                                        onSettingsChange(appSettings.copy(subtitleStyle = style))
-                                                    },
                                                     playbackQuality = appSettings.playbackQuality,
                                                     onPlaybackQualityChange = { quality ->
                                                         onSettingsChange(appSettings.copy(playbackQuality = quality))
@@ -2461,9 +2458,6 @@ fun AnimeTvApp(
                                                     },
                                                     seekSeconds = appSettings.seekSeconds,
                                                     videoScale = appSettings.videoScale,
-                                                    onVideoScaleChange = { scale ->
-                                                        onSettingsChange(appSettings.copy(videoScale = scale))
-                                                    },
                                                     videoBuffer = appSettings.videoBuffer,
                                                     progressiveCache = appSettings.progressiveCache,
                                                     cacheSizeMb = appSettings.cacheSizeMb,
@@ -2696,13 +2690,12 @@ fun AnimeTvApp(
                                                     ?: if (appSettings.preferDub && activeEpisode.hasDub) PlaybackStreamType.DUB
                                                     else PlaybackStreamType.SUB
                                                 val errorStreamServers = if (activeAnime?.sourceIndex == SourceCatalog.GOTAKU_INDEX) {
-                                                    listOf(
-                                                        if (errorStreamType == PlaybackStreamType.DUB && activeEpisode.hasDub) {
-                                                            "Gotaku Dub"
-                                                        } else {
-                                                            "Gotaku Sub"
-                                                        }
-                                                    )
+                                                    val baseLabel = if (errorStreamType == PlaybackStreamType.DUB && activeEpisode.hasDub) {
+                                                        "Gotaku Dub"
+                                                    } else {
+                                                        "Gotaku Sub"
+                                                    }
+                                                    listOf(baseLabel, "$baseLabel (Download)")
                                                 } else {
                                                     listOf("Main", "Mirror")
                                                 }

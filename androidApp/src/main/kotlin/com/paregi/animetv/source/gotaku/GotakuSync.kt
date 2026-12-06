@@ -401,7 +401,7 @@ internal class GotakuSync(private val networkStack: AndroidNetworkStack) {
         if (url.isNullOrEmpty() || trustedHost.isEmpty()) return false
         return try {
             val parsed = url.toHttpUrl()
-            parsed.scheme == "https" && parsed.host == trustedHost
+            parsed.scheme == "https" && parsed.host.equals(trustedHost, ignoreCase = true)
         } catch (_: Exception) {
             false
         }
@@ -445,7 +445,7 @@ internal class GotakuSync(private val networkStack: AndroidNetworkStack) {
             hostChanged ||
             stored == null ||
             credsVer > storedVer ||
-            (creds.version == stored.version && creds != stored)
+            (credsVer == storedVer && creds != stored)
         if (better) {
             saveStoredCredentials(creds, host)
             return creds

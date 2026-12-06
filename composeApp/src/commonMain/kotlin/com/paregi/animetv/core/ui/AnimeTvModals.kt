@@ -58,8 +58,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -67,6 +69,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -93,6 +96,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
@@ -197,18 +202,28 @@ internal fun AnimeTvModalScrim(
     } else {
         remember { mutableFloatStateOf(1f) }
     }
+    val keyboardControllerHolder = remember { arrayOfNulls<SoftwareKeyboardController?>(1) }
+    val currentOnDismiss by rememberUpdatedState(onDismiss)
+    val dismissWithKeyboardHide = remember {
+        {
+            keyboardControllerHolder[0]?.hide()
+            currentOnDismiss()
+        }
+    }
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = dismissWithKeyboardHide,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        val dialogKeyboardController = LocalSoftwareKeyboardController.current
+        SideEffect { keyboardControllerHolder[0] = dialogKeyboardController }
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .drawBehind {
                     drawRect(Color.Black, alpha = 0.7f * animProgress.value)
                 }
-                .pointerInput(onDismiss) {
-                    detectTapGestures { onDismiss() }
+                .pointerInput(Unit) {
+                    detectTapGestures { dismissWithKeyboardHide() }
                 },
             contentAlignment = Alignment.Center
         ) {
@@ -448,6 +463,7 @@ fun ListOrderDialog(
     }
 
     AnimeTvModalScrim(onDismiss = onDismiss) { animProgress, tokens, colors ->
+        val isWindowFocused = LocalWindowInfo.current.isWindowFocused
         val dialogWidth = (tokens.u * 40f).coerceAtMost(tokens.screenWidth * 0.90f)
         val dialogRadius = modalDialogRadius(tokens)
         val cardShape = RoundedCornerShape(modalCardRadius(tokens))
@@ -595,10 +611,14 @@ fun ListOrderDialog(
                         val rowHovered by interactionSource.collectIsHoveredAsState()
                         var rowHeightPx by remember { mutableFloatStateOf(0f) }
 
-                        LaunchedEffect(pendingFocusIndex) {
-                            if (pendingFocusIndex == index) {
+                        LaunchedEffect(pendingFocusIndex, isWindowFocused) {
+                            if (isWindowFocused && pendingFocusIndex == index) {
                                 yield()
-                                runCatching { requester.requestFocus() }
+                                val focusAcquired = runCatching { requester.requestFocus() }.getOrDefault(false)
+                                if (!focusAcquired && !tokens.isTouch) {
+                                    withFrameNanos {}
+                                    runCatching { requester.requestFocus() }
+                                }
                                 pendingFocusIndex = null
                             }
                         }
@@ -969,12 +989,20 @@ fun ConfirmDialog(
     val yesRequester = remember { FocusRequester() }
     val noRequester = remember { FocusRequester() }
 
-    LaunchedEffect(Unit) {
-        yield()
-        runCatching { yesRequester.requestFocus() }
-    }
-
     AnimeTvModalScrim(onDismiss = onDismiss) { animProgress, tokens, _ ->
+        val isWindowFocused = LocalWindowInfo.current.isWindowFocused
+        var initialFocusAttempted by remember { mutableStateOf(false) }
+        LaunchedEffect(isWindowFocused) {
+            if (isWindowFocused && !initialFocusAttempted) {
+                initialFocusAttempted = true
+                yield()
+                val focused = runCatching { yesRequester.requestFocus() }.getOrDefault(false)
+                if (!focused && !tokens.isTouch) {
+                    withFrameNanos {}
+                    runCatching { yesRequester.requestFocus() }
+                }
+            }
+        }
         val baseWidth = if (tokens.portrait) tokens.vh * 36f else tokens.vw * 40f
         val dialogWidth = baseWidth.coerceAtMost(tokens.screenWidth * 0.90f)
         val btnWidth = dialogWidth * (if (tokens.portrait) 0.40f else 0.45f)
@@ -1252,24 +1280,64 @@ fun TextPromptDialog(
     isPin: Boolean = false,
     okLabel: String = "OK",
     cancelLabel: String = "Cancel",
+    promptKey: Any? = Unit,
+    shouldHideKeyboardOnConfirm: (String) -> Boolean = { true },
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val currentOnDismiss by rememberUpdatedState(onDismiss)
+    AnimeTvModalScrim(onDismiss = currentOnDismiss) { animProgress, tokens, colors ->
+        key(promptKey) {
+            TextPromptDialogContent(
+                animProgress = animProgress,
+                tokens = tokens,
+                colors = colors,
+                title = title,
+                initialValue = initialValue,
+                placeholder = placeholder,
+                maxLength = maxLength,
+                isPin = isPin,
+                okLabel = okLabel,
+                cancelLabel = cancelLabel,
+                shouldHideKeyboardOnConfirm = shouldHideKeyboardOnConfirm,
+                onConfirm = onConfirm,
+                onDismiss = currentOnDismiss
+            )
+        }
+    }
+}
+
+@Composable
+internal fun TextPromptDialogContent(
+    animProgress: State<Float>,
+    tokens: AnimeTvTokens,
+    colors: AnimeTvThemeColors,
+    title: String,
+    initialValue: String = "",
+    placeholder: String = "",
+    maxLength: Int = 18,
+    isPin: Boolean = false,
+    okLabel: String = "OK",
+    cancelLabel: String = "Cancel",
+    shouldHideKeyboardOnConfirm: (String) -> Boolean = { true },
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val shadowsDisabled = LocalPerformanceEffects.current.getOrElse(2) { true }
     val playClickSound = LocalNavigationSound.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val currentOnDismiss by rememberUpdatedState(onDismiss)
-    val dismissPrompt = remember(keyboardController) {
-        {
-            keyboardController?.hide()
-            currentOnDismiss()
-        }
-    }
     val focusManager = LocalFocusManager.current
+    val isWindowFocused = LocalWindowInfo.current.isWindowFocused
+    val isTouch = tokens.isTouch
+    val currentOnConfirm by rememberUpdatedState(onConfirm)
+    val currentOnDismiss by rememberUpdatedState(onDismiss)
+    val currentShouldHideKeyboardOnConfirm by rememberUpdatedState(shouldHideKeyboardOnConfirm)
+
     var boxFocused by remember { mutableStateOf(false) }
     var inputFocused by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
     var pendingReturnFocus by remember { mutableStateOf(false) }
+    var appliedInitialFocusForMode by remember { mutableStateOf<Boolean?>(null) }
     var value by remember(initialValue, isPin) {
         mutableStateOf(
             if (isPin) initialValue.filter { it.isDigit() }.take(maxLength)
@@ -1289,241 +1357,296 @@ fun TextPromptDialog(
     val okRequester = remember { FocusRequester() }
     val cancelRequester = remember { FocusRequester() }
 
-    LaunchedEffect(editing) {
-        if (editing) {
-            yield()
-            runCatching { inputRequester.requestFocus() }
-            keyboardController?.show()
+    val dismissPrompt: () -> Unit = {
+        keyboardController?.hide()
+        currentOnDismiss()
+    }
+    val submitPrompt: (Boolean) -> Unit = { playSound ->
+        if (playSound) playClickSound()
+        editing = false
+        if (!isTouch || currentShouldHideKeyboardOnConfirm(value)) {
+            keyboardController?.hide()
+        }
+        currentOnConfirm(value)
+    }
+
+    // Wait for Dialog window focus so initial focus and IME show do not drop during window swaps.
+    LaunchedEffect(isTouch, isWindowFocused) {
+        if (!isWindowFocused) return@LaunchedEffect
+        if (appliedInitialFocusForMode == isTouch) return@LaunchedEffect
+        yield()
+        if (isTouch) {
+            var focused = runCatching { inputRequester.requestFocus() }.getOrDefault(false)
+            if (!focused) {
+                withFrameNanos {}
+                focused = runCatching { inputRequester.requestFocus() }.getOrDefault(false)
+            }
+            if (focused || inputFocused) {
+                appliedInitialFocusForMode = true
+                keyboardController?.show()
+            }
+        } else {
+            val switchingFromTouch = appliedInitialFocusForMode == true
+            if (switchingFromTouch) {
+                editing = false
+                keyboardController?.hide()
+            }
+            if (!editing) {
+                var focused = runCatching { boxRequester.requestFocus() }.getOrDefault(false)
+                if (!focused) {
+                    withFrameNanos {}
+                    if (!editing) {
+                        focused = runCatching { boxRequester.requestFocus() }.getOrDefault(false)
+                    }
+                }
+                if (focused || boxFocused) {
+                    appliedInitialFocusForMode = false
+                }
+            }
         }
     }
 
-    LaunchedEffect(pendingReturnFocus) {
-        if (pendingReturnFocus) {
+    LaunchedEffect(editing, isWindowFocused) {
+        if (editing && isWindowFocused) {
             yield()
-            runCatching { boxRequester.requestFocus() }
+            var focused = runCatching { inputRequester.requestFocus() }.getOrDefault(false)
+            if (!focused) {
+                withFrameNanos {}
+                focused = runCatching { inputRequester.requestFocus() }.getOrDefault(false)
+            }
+            if (focused || inputFocused) {
+                keyboardController?.show()
+            } else {
+                editing = false
+            }
+        }
+    }
+
+    LaunchedEffect(pendingReturnFocus, isWindowFocused) {
+        if (pendingReturnFocus && isWindowFocused) {
+            yield()
+            var focused = runCatching { boxRequester.requestFocus() }.getOrDefault(false)
+            if (!focused) {
+                withFrameNanos {}
+                runCatching { boxRequester.requestFocus() }
+            }
             pendingReturnFocus = false
         }
     }
 
-    AnimeTvModalScrim(onDismiss = dismissPrompt) { animProgress, tokens, colors ->
-        val isTouch = tokens.isTouch
-        LaunchedEffect(isTouch) {
-            yield()
-            if (isTouch) {
-                runCatching { inputRequester.requestFocus() }
-            } else {
-                runCatching { boxRequester.requestFocus() }
+    val baseWidth = if (tokens.portrait) tokens.vh * 36f else tokens.vw * 40f
+    val dialogWidth = baseWidth.coerceAtMost(tokens.screenWidth * 0.90f)
+    val dialogRadius = modalDialogRadius(tokens)
+    val cardShape = RoundedCornerShape(modalCardRadius(tokens))
+    val inputShape = RoundedCornerShape((tokens.u * 1.2f).coerceIn(10.dp, 16.dp))
+    val fieldActive = boxFocused || inputFocused
+
+    Column(
+        modifier = Modifier
+            .modalWindowSurface(
+                width = dialogWidth,
+                cornerRadius = dialogRadius,
+                animProgress = animProgress,
+                minScale = 0.8f,
+                backgroundColor = ModalWindowBg,
+                shadowEnabled = !shadowsDisabled,
+                shadowElevation = tokens.u * 0.6f,
+                borderColor = ModalBorderColor
+            )
+            .onPreviewKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown && (event.key == Key.Back || event.key == Key.Escape)) {
+                    playClickSound()
+                    dismissPrompt()
+                    true
+                } else false
             }
-        }
-        val baseWidth = if (tokens.portrait) tokens.vh * 36f else tokens.vw * 40f
-        val dialogWidth = baseWidth.coerceAtMost(tokens.screenWidth * 0.90f)
-        val dialogRadius = modalDialogRadius(tokens)
-        val cardShape = RoundedCornerShape(modalCardRadius(tokens))
-        val inputShape = RoundedCornerShape((tokens.u * 1.2f).coerceIn(10.dp, 16.dp))
-        val fieldActive = boxFocused || inputFocused
+    ) {
+        ModalHeaderBar(title = title)
 
         Column(
             modifier = Modifier
-                .modalWindowSurface(
-                    width = dialogWidth,
-                    cornerRadius = dialogRadius,
-                    animProgress = animProgress,
-                    minScale = 0.8f,
-                    backgroundColor = ModalWindowBg,
-                    shadowEnabled = !shadowsDisabled,
-                    shadowElevation = tokens.u * 0.6f,
-                    borderColor = ModalBorderColor
-                )
-                .onPreviewKeyEvent { event ->
-                    if (event.type == KeyEventType.KeyDown && (event.key == Key.Back || event.key == Key.Escape)) {
-                        playClickSound()
-                        dismissPrompt()
-                        true
-                    } else false
-                }
+                .fillMaxWidth()
+                .padding(horizontal = tokens.u * 1.0f)
+                .clip(cardShape)
+                .background(ModalCardBg)
+                .padding(horizontal = tokens.u * 1.2f, vertical = tokens.u * 1.2f),
+            verticalArrangement = Arrangement.spacedBy(tokens.u * 0.9f)
         ) {
-            ModalHeaderBar(title = title)
+            if (placeholder.isNotBlank()) {
+                val headingSize = fsSp(tokens.fs20)
+                val parsedPlaceholder = remember(placeholder, headingSize) {
+                    parseDialogMarkup(placeholder, headingSize = headingSize)
+                }
+                Text(
+                    text = parsedPlaceholder,
+                    color = Color(0xFFD1D1D6),
+                    fontSize = fsSp(tokens.fs15),
+                    lineHeight = fsSp(tokens.fs15) * 1.4f,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
 
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = tokens.u * 1.0f)
-                    .clip(cardShape)
-                    .background(ModalCardBg)
-                    .padding(horizontal = tokens.u * 1.2f, vertical = tokens.u * 1.2f),
-                verticalArrangement = Arrangement.spacedBy(tokens.u * 0.9f)
-            ) {
-                if (placeholder.isNotBlank()) {
-                    val headingSize = fsSp(tokens.fs20)
-                    val parsedPlaceholder = remember(placeholder, headingSize) {
-                        parseDialogMarkup(placeholder, headingSize = headingSize)
-                    }
-                    Text(
-                        text = parsedPlaceholder,
-                        color = Color(0xFFD1D1D6),
-                        fontSize = fsSp(tokens.fs15),
-                        lineHeight = fsSp(tokens.fs15) * 1.4f,
-                        modifier = Modifier.fillMaxWidth()
+                    .clip(inputShape)
+                    .background(Color(0xFF101012))
+                    .border(
+                        width = if (fieldActive) 1.5.dp else 1.dp,
+                        color = if (fieldActive) colors.accent1 else ModalBorderColor,
+                        shape = inputShape
                     )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(inputShape)
-                        .background(Color(0xFF101012))
-                        .border(
-                            width = if (fieldActive) 1.5.dp else 1.dp,
-                            color = if (fieldActive) colors.accent1 else ModalBorderColor,
-                            shape = inputShape
-                        )
-                        .padding(horizontal = tokens.u * 1.0f, vertical = tokens.u * 0.8f),
-                    contentAlignment = Alignment.Center
-                ) {
-                    BasicTextField(
-                        value = activeFieldValue,
-                        onValueChange = { raw ->
-                            val filtered = if (isPin) raw.text.filter { it.isDigit() } else raw.text
-                            val clamped = filtered.take(maxLength)
-                            textFieldValue = if (clamped == raw.text) {
-                                raw
-                            } else {
-                                TextFieldValue(
-                                    text = clamped,
-                                    selection = TextRange(raw.selection.end.coerceIn(0, clamped.length))
-                                )
-                            }
-                            value = clamped
-                        },
-                        singleLine = true,
-                        textStyle = TextStyle(
-                            color = Color.White,
-                            fontSize = fsSp(tokens.fs15),
-                            lineHeight = fsSp(tokens.fs15) * 1.2f,
-                            textAlign = TextAlign.Center
-                        ),
-                        cursorBrush = SolidColor(colors.accent1),
-                        visualTransformation = if (isPin) PasswordVisualTransformation() else VisualTransformation.None,
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = if (isPin) KeyboardType.NumberPassword else KeyboardType.Text,
-                            imeAction = ImeAction.Done
-                        ),
-                        keyboardActions = KeyboardActions(onDone = {
-                            keyboardController?.hide()
-                            editing = false
-                            onConfirm(value)
-                        }),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(inputRequester)
-                            .focusProperties { canFocus = isTouch || editing || pendingReturnFocus }
-                            .onFocusChanged { state ->
-                                val wasFocused = inputFocused
-                                inputFocused = state.hasFocus
-                                if (isTouch && state.hasFocus) {
+                    .then(
+                        if (isTouch) {
+                            Modifier.pointerInput(keyboardController) {
+                                detectTapGestures {
+                                    runCatching { inputRequester.requestFocus() }
                                     keyboardController?.show()
-                                } else if (wasFocused && !state.hasFocus) {
-                                    editing = false
-                                    if (!isTouch) keyboardController?.hide()
                                 }
                             }
-                            .onPreviewKeyEvent { event ->
-                                if (event.type == KeyEventType.KeyDown) {
-                                    when (event.key) {
-                                        Key.Enter, Key.NumPadEnter -> {
-                                            keyboardController?.hide()
-                                            editing = false
-                                            playClickSound()
-                                            onConfirm(value)
-                                            true
-                                        }
-                                        Key.DirectionCenter -> {
-                                            playClickSound()
-                                            keyboardController?.show()
-                                            true
-                                        }
-                                        Key.DirectionDown -> {
-                                            keyboardController?.hide()
-                                            editing = false
-                                            if (!runCatching { okRequester.requestFocus() }.getOrDefault(false)) {
-                                                focusManager.moveFocus(FocusDirection.Down)
-                                            }
-                                            true
-                                        }
-                                        Key.DirectionUp -> {
-                                            keyboardController?.hide()
-                                            editing = false
-                                            if (!isTouch) pendingReturnFocus = true
-                                            true
-                                        }
-                                        else -> false
-                                    }
-                                } else false
-                            }
+                        } else Modifier
                     )
-
-                    // Gate TV IME behind OK/tap while avoiding 1-frame focus escape before fieldRequester focuses.
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .focusRequester(boxRequester)
-                            .focusProperties { canFocus = !isTouch && (!editing || !inputFocused) }
-                            .onFocusChanged { boxFocused = it.isFocused }
-                            .navigationFocusable(enabled = !isTouch && (!editing || !inputFocused))
-                            .then(
-                                if (!isTouch && !editing) {
-                                    Modifier
-                                        .onPreviewKeyEvent { event ->
-                                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                                            when (event.key) {
-                                                Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
-                                                    playClickSound()
-                                                    editing = true
-                                                    true
-                                                }
-                                                Key.DirectionDown -> {
-                                                    runCatching { okRequester.requestFocus() }
-                                                    true
-                                                }
-                                                else -> false
-                                            }
+                    .padding(horizontal = tokens.u * 1.0f, vertical = tokens.u * 0.8f),
+                contentAlignment = Alignment.Center
+            ) {
+                BasicTextField(
+                    value = activeFieldValue,
+                    onValueChange = { raw ->
+                        val filtered = if (isPin) raw.text.filter { it.isDigit() } else raw.text
+                        val clamped = filtered.take(maxLength)
+                        textFieldValue = if (clamped == raw.text) {
+                            raw
+                        } else {
+                            TextFieldValue(
+                                text = clamped,
+                                selection = TextRange(raw.selection.end.coerceIn(0, clamped.length))
+                            )
+                        }
+                        value = clamped
+                    },
+                    singleLine = true,
+                    textStyle = TextStyle(
+                        color = Color.White,
+                        fontSize = fsSp(tokens.fs15),
+                        lineHeight = fsSp(tokens.fs15) * 1.2f,
+                        textAlign = TextAlign.Center
+                    ),
+                    cursorBrush = SolidColor(colors.accent1),
+                    visualTransformation = if (isPin) PasswordVisualTransformation() else VisualTransformation.None,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = if (isPin) KeyboardType.NumberPassword else KeyboardType.Text,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(onDone = {
+                        submitPrompt(false)
+                    }),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(inputRequester)
+                        .focusProperties { canFocus = isTouch || editing || pendingReturnFocus }
+                        .onFocusChanged { state ->
+                            val wasFocused = inputFocused
+                            inputFocused = state.hasFocus
+                            if (isTouch && state.hasFocus && isWindowFocused) {
+                                keyboardController?.show()
+                            } else if (wasFocused && !state.hasFocus) {
+                                val wasEditing = editing
+                                editing = false
+                                if (!isTouch && wasEditing) keyboardController?.hide()
+                            }
+                        }
+                        .onPreviewKeyEvent { event ->
+                            if (event.type == KeyEventType.KeyDown) {
+                                when (event.key) {
+                                    Key.Enter, Key.NumPadEnter -> {
+                                        submitPrompt(true)
+                                        true
+                                    }
+                                    Key.DirectionCenter -> {
+                                        playClickSound()
+                                        keyboardController?.show()
+                                        true
+                                    }
+                                    Key.DirectionDown -> {
+                                        keyboardController?.hide()
+                                        editing = false
+                                        if (!runCatching { okRequester.requestFocus() }.getOrDefault(false)) {
+                                            focusManager.moveFocus(FocusDirection.Down)
                                         }
-                                        .pointerInput(Unit) {
-                                            detectTapGestures {
+                                        true
+                                    }
+                                    Key.DirectionUp -> {
+                                        if (!isTouch) {
+                                            keyboardController?.hide()
+                                            editing = false
+                                            pendingReturnFocus = true
+                                        }
+                                        true
+                                    }
+                                    else -> false
+                                }
+                            } else false
+                        }
+                )
+
+                // Gate TV IME behind OK/tap while avoiding 1-frame focus escape before fieldRequester focuses.
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .focusRequester(boxRequester)
+                        .focusProperties { canFocus = !isTouch && (!editing || !inputFocused) }
+                        .onFocusChanged { boxFocused = it.isFocused }
+                        .navigationFocusable(enabled = !isTouch && (!editing || !inputFocused))
+                        .then(
+                            if (!isTouch && !editing) {
+                                Modifier
+                                    .onPreviewKeyEvent { event ->
+                                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                        when (event.key) {
+                                            Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
                                                 playClickSound()
                                                 editing = true
+                                                true
                                             }
+                                            Key.DirectionDown -> {
+                                                runCatching { okRequester.requestFocus() }
+                                                true
+                                            }
+                                            else -> false
                                         }
-                                } else Modifier
-                            )
-                    )
-                }
+                                    }
+                                    .pointerInput(Unit) {
+                                        detectTapGestures {
+                                            playClickSound()
+                                            editing = true
+                                        }
+                                    }
+                            } else Modifier
+                        )
+                )
             }
+        }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(IntrinsicSize.Min)
-                    .padding(tokens.u * 1f),
-                horizontalArrangement = Arrangement.spacedBy(tokens.u * 1f, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                DialogActionButton(
-                    label = okLabel,
-                    focusRequester = okRequester,
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                    onClick = {
-                        keyboardController?.hide()
-                        onConfirm(value)
-                    }
-                )
-                DialogActionButton(
-                    label = cancelLabel,
-                    focusRequester = cancelRequester,
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                    onClick = dismissPrompt
-                )
-            }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min)
+                .padding(tokens.u * 1f),
+            horizontalArrangement = Arrangement.spacedBy(tokens.u * 1f, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            DialogActionButton(
+                label = okLabel,
+                focusRequester = okRequester,
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+                onClick = { submitPrompt(false) }
+            )
+            DialogActionButton(
+                label = cancelLabel,
+                focusRequester = cancelRequester,
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+                onClick = dismissPrompt
+            )
         }
     }
 }
@@ -1754,6 +1877,7 @@ fun ImgPickerDialog(
     }
 
     AnimeTvModalScrim(onDismiss = onDismiss) { animProgress, tokens, colors ->
+        val isWindowFocused = LocalWindowInfo.current.isWindowFocused
         val baseWidth = if (tokens.portrait) tokens.vw * 84f else tokens.vw * 43f
         val dialogWidth = baseWidth.coerceAtMost(tokens.screenWidth * 0.94f)
         val dialogRadius = modalDialogRadius(tokens)
@@ -1815,10 +1939,14 @@ fun ImgPickerDialog(
                         val interactionSource = remember { MutableInteractionSource() }
                         val hovered by interactionSource.collectIsHoveredAsState()
 
-                        LaunchedEffect(pendingFocusIndex) {
-                            if (pendingFocusIndex == index) {
+                        LaunchedEffect(pendingFocusIndex, isWindowFocused) {
+                            if (isWindowFocused && pendingFocusIndex == index) {
                                 yield()
-                                runCatching { requester.requestFocus() }
+                                val focusAcquired = runCatching { requester.requestFocus() }.getOrDefault(false)
+                                if (!focusAcquired && !tokens.isTouch) {
+                                    withFrameNanos {}
+                                    runCatching { requester.requestFocus() }
+                                }
                                 pendingFocusIndex = null
                             }
                         }

@@ -30,13 +30,14 @@ internal object GotakuSource {
             json.optJSONArray("themes").toSourceGenreList()).distinct()
         val rating = normalizeAgeRating(json.optText("rating"))
             ?: normalizeAgeRating(json.optText("age_rating"))
+        val nameRomaji = json.optText("name_romaji")
+        val altNames = json.optJSONArray("alt_names").toSourceStringList()
+        val titleAliases = (listOfNotNull(nameRomaji) + altNames).distinct()
         return Anime(
             id = id,
-            title = json.optText("name") ?: json.optText("title") ?: id,
-            originalTitle = json.optJSONArray("alt_names")?.let { arr ->
-                if (arr.length() > 0 && !arr.isNull(0)) arr.optString(0).takeIf(String::isNotBlank) else null
-            },
-            titleAliases = json.optJSONArray("alt_names").toSourceStringList(),
+            title = json.optText("name") ?: json.optText("title") ?: nameRomaji ?: id,
+            originalTitle = nameRomaji ?: altNames.firstOrNull(),
+            titleAliases = titleAliases,
             posterUrl = json.optText("poster_url") ?: json.optText("poster"),
             bannerUrl = json.optText("backdrop_url") ?: json.optText("banner_url"),
             synopsis = json.optText("synopsis"),
@@ -127,18 +128,34 @@ internal object GotakuSource {
         }
     }
 
-    fun subtitles(items: JSONArray?): List<SubtitleTrack> {
+    fun subtitles(
+        items: JSONArray?,
+        resolveUrl: ((String) -> String?)? = null,
+        generateUrl: ((String?) -> String?)? = null
+    ): List<SubtitleTrack> {
         val array = items ?: return emptyList()
         return (0 until array.length()).mapNotNull { index ->
             val item = array.optJSONObject(index) ?: return@mapNotNull null
-            val url = item.optText("url")?.takeIf {
+            val langCode = item.optText("lang") ?: item.optText("code")
+            val rawUrl = item.optText("url") ?: item.optText("file")
+            val resolvedUrl = if (rawUrl != null) {
+                resolveUrl?.invoke(rawUrl) ?: rawUrl
+            } else {
+                generateUrl?.invoke(langCode ?: item.optText("language"))
+            }
+            val url = resolvedUrl?.takeIf {
                 it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
             } ?: return@mapNotNull null
-            val rawLanguage = item.optText("lang") ?: item.optText("language") ?: item.optText("name") ?: ""
+            val rawLanguage = langCode ?: item.optText("language") ?: item.optText("name") ?: ""
+            val label = item.optText("label")
+                ?: item.optText("name")
+                ?: item.optText("language")
+                ?: langCode
+                ?: "Subtitle"
             SubtitleTrack(
                 id = item.optText("id") ?: url,
                 language = rawLanguage.toSubtitleLanguageTag(),
-                label = item.optText("label") ?: item.optText("name") ?: rawLanguage.ifBlank { "Subtitle" },
+                label = label,
                 url = url,
                 defaultSelected = item.optSourceFlag("default")
             )
@@ -151,16 +168,19 @@ internal object GotakuSource {
             val item = array.optJSONObject(index) ?: return@mapNotNull null
             val id = item.optText("id") ?: return@mapNotNull null
             if (!currentId.isNullOrBlank() && id == currentId) return@mapNotNull null
+            val nameRomaji = item.optText("name_romaji")
             val title = if (preferFullName) {
                 item.optText("full_name") ?: item.optText("name")
             } else {
-                item.optText("name")
+                item.optText("name") ?: nameRomaji
             } ?: return@mapNotNull null
             val rating = normalizeAgeRating(item.optText("rating"))
                 ?: normalizeAgeRating(item.optText("age_rating"))
             Anime(
                 id = id,
                 title = title,
+                originalTitle = nameRomaji,
+                titleAliases = listOfNotNull(nameRomaji),
                 posterUrl = item.optText("poster_url"),
                 rating = rating,
                 format = item.optText("format"),

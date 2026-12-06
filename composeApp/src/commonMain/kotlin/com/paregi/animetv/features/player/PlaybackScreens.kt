@@ -202,7 +202,6 @@ private enum class PlaybackQuickDialog {
     STREAM_SERVER,
     AUDIO_LANGUAGE,
     QUALITY,
-    VIDEO_SCALE,
     SUBTITLES
 }
 
@@ -253,7 +252,6 @@ internal fun PlaybackScreen(
     audioLanguage: String,
     onAudioLanguageChange: (String) -> Unit,
     subtitleStyle: Int,
-    onSubtitleStyleChange: (Int) -> Unit,
     playbackQuality: Int,
     onPlaybackQualityChange: (Int) -> Unit,
     autoSkipIntro: Boolean,
@@ -261,7 +259,6 @@ internal fun PlaybackScreen(
     startPositionMs: Long,
     seekSeconds: Int,
     videoScale: Int,
-    onVideoScaleChange: (Int) -> Unit = {},
     videoBuffer: Int,
     progressiveCache: Boolean,
     cacheSizeMb: Int,
@@ -287,7 +284,6 @@ internal fun PlaybackScreen(
     autoClearPlaybackCache: Boolean = true
 ) {
     var activeDialog by remember(selectedEpisodeId, choice.url) { mutableStateOf<PlaybackQuickDialog?>(null) }
-    var subtitleStyleDialogOpen by remember(selectedEpisodeId, choice.url) { mutableStateOf(false) }
     var dialogSubtitleIndex by remember(selectedEpisodeId, choice.url) { mutableIntStateOf(-1) }
     var selectedSubtitleOverride by remember(selectedEpisodeId, choice.url, subtitleLanguage, choice.subtitles) {
         mutableStateOf<Int?>(null)
@@ -347,7 +343,6 @@ internal fun PlaybackScreen(
                     audioLanguageLabel = effectiveAudioLabel,
                     onAudioLanguageDialogRequest = { activeDialog = PlaybackQuickDialog.AUDIO_LANGUAGE },
                     subtitleStyle = subtitleStyle,
-                    onSubtitleStyleDialogRequest = { subtitleStyleDialogOpen = true },
                     playbackQuality = playbackQuality,
                     onPlaybackQualityChange = onPlaybackQualityChange,
                     onPlaybackQualityDialogRequest = { activeDialog = PlaybackQuickDialog.QUALITY },
@@ -357,7 +352,6 @@ internal fun PlaybackScreen(
                     startPositionMs = startPositionMs,
                     seekSeconds = seekSeconds,
                     videoScale = videoScale,
-                    onVideoScaleDialogRequest = { activeDialog = PlaybackQuickDialog.VIDEO_SCALE },
                     videoBuffer = videoBuffer,
                     progressiveCache = progressiveCache,
                     cacheSizeMb = cacheSizeMb,
@@ -391,7 +385,7 @@ internal fun PlaybackScreen(
                     metadataFormat = animeFormat,
                     metadataQuality = animeQuality,
                     metadataRating = animeRating,
-                    settingsOverlayOpen = settingsOverlayOpen || activeDialog != null || subtitleStyleDialogOpen
+                    settingsOverlayOpen = settingsOverlayOpen || activeDialog != null
                 )
             }
 
@@ -418,8 +412,6 @@ internal fun PlaybackScreen(
                 playbackQuality = playbackQuality,
                 detectedVideoHeights = detectedVideoHeights,
                 onPlaybackQualityChange = onPlaybackQualityChange,
-                videoScale = videoScale,
-                onVideoScaleChange = onVideoScaleChange,
                 subtitles = choice.subtitles,
                 subtitleLanguage = subtitleLanguage,
                 dialogSubtitleIndex = dialogSubtitleIndex,
@@ -428,14 +420,6 @@ internal fun PlaybackScreen(
                     onSubtitleVariantSelected(formattedVariant)
                 }
             )
-
-            if (subtitleStyleDialogOpen) {
-                SubtitleStylePickerDialog(
-                    style = subtitleStyle,
-                    onChange = onSubtitleStyleChange,
-                    onDismiss = { subtitleStyleDialogOpen = false }
-                )
-            }
         }
     }
 }
@@ -460,8 +444,6 @@ private fun PlaybackQuickOptionDialogs(
     playbackQuality: Int,
     detectedVideoHeights: List<Int>,
     onPlaybackQualityChange: (Int) -> Unit,
-    videoScale: Int = 0,
-    onVideoScaleChange: (Int) -> Unit = {},
     subtitles: List<SubtitleTrack> = emptyList(),
     subtitleLanguage: String = "",
     dialogSubtitleIndex: Int = -1,
@@ -600,27 +582,6 @@ private fun PlaybackQuickOptionDialogs(
                 onDismiss = onDismiss,
                 onSelect = { index, _ ->
                     onPlaybackQualityChange(index)
-                    onDismiss()
-                }
-            )
-        }
-        PlaybackQuickDialog.VIDEO_SCALE -> {
-            val scaleOptions = listOf("Normal", "Cover", "Stretch")
-            val selectedIndex = videoScale.coerceIn(0, scaleOptions.lastIndex)
-            ListOrderDialog(
-                title = "Video Scaling",
-                items = scaleOptions.mapIndexed { index, name ->
-                    ListOrderItem(
-                        id = "scale_$index",
-                        title = name,
-                        selected = index == selectedIndex
-                    )
-                },
-                mode = ListOrderMode.LIST,
-                initialSelectedIndex = selectedIndex,
-                onDismiss = onDismiss,
-                onSelect = { index, _ ->
-                    onVideoScaleChange(index)
                     onDismiss()
                 }
             )
@@ -855,10 +816,7 @@ internal fun PlaybackOsdContent(
     subtitles: List<SubtitleTrack> = emptyList(),
     positionMsProvider: () -> Long = { positionMs },
     durationMsProvider: () -> Long = { durationMs },
-    bufferedPositionMsProvider: () -> Long = { bufferedPositionMs },
-    videoScale: Int = 0,
-    onVideoScaleDialogRequest: (() -> Unit)? = null,
-    onSubtitleStyleDialogRequest: (() -> Unit)? = null
+    bufferedPositionMsProvider: () -> Long = { bufferedPositionMs }
 ) {
     val tokens = LocalAnimeTvTokens.current
     val colors = LocalAnimeTvColors.current
@@ -1661,9 +1619,6 @@ internal fun PlaybackOsdContent(
             onPlaybackSpeedDialogRequest = onPlaybackSpeedDialogRequest,
             onStreamServerDialogRequest = onStreamServerDialogRequest,
             onPlaybackQualityDialogRequest = onPlaybackQualityDialogRequest,
-            videoScale = videoScale,
-            onVideoScaleDialogRequest = onVideoScaleDialogRequest,
-            onSubtitleStyleDialogRequest = onSubtitleStyleDialogRequest,
             onStreamTypeDialogRequest = onStreamTypeDialogRequest,
             onSubtitlesDialogRequest = onSubtitlesDialogRequest,
             onAudioLanguageDialogRequest = onAudioLanguageDialogRequest,
@@ -2098,10 +2053,7 @@ private fun PlaybackMetaLayer(
     onStreamTypeDialogRequest: () -> Unit,
     onSubtitlesDialogRequest: (() -> Unit)?,
     onAudioLanguageDialogRequest: () -> Unit,
-    onBack: () -> Unit,
-    videoScale: Int = 0,
-    onVideoScaleDialogRequest: (() -> Unit)? = null,
-    onSubtitleStyleDialogRequest: (() -> Unit)? = null
+    onBack: () -> Unit
 ) {
     val tokens = LocalAnimeTvTokens.current
     val colors = LocalAnimeTvColors.current
@@ -2430,14 +2382,6 @@ private fun PlaybackMetaLayer(
             if (onPlaybackQualityDialogRequest != null) {
                 add(PlaybackChipSpec("quality", qualityIcon, qualityLabel) { onPlaybackQualityDialogRequest() })
             }
-            if (onVideoScaleDialogRequest != null) {
-                val scaleLabel = when (videoScale.coerceIn(0, 2)) {
-                    1 -> "Cover"
-                    2 -> "Stretch"
-                    else -> "Normal"
-                }
-                add(PlaybackChipSpec("vscale", IconGlyphs.AspectRatio, scaleLabel) { onVideoScaleDialogRequest() })
-            }
             if (hasSubStream || hasDubStream) {
                 val streamTypeIcon = when (currentStreamType) {
                     PlaybackStreamType.SUB -> ICON_SUBTITLES
@@ -2460,9 +2404,6 @@ private fun PlaybackMetaLayer(
                         subTrackChipLabel
                     ) { onSubtitlesDialogRequest() }
                 )
-            }
-            if (onSubtitleStyleDialogRequest != null) {
-                add(PlaybackChipSpec("substyle", IconGlyphs.BrandFamily, "Sub Style") { onSubtitleStyleDialogRequest() })
             }
             add(
                 PlaybackChipSpec(

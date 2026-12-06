@@ -74,13 +74,15 @@ internal class GotakuCatalogApi(
     }
 
     override suspend fun fetchTitles(sort: String, page: Int, source: CatalogSource): List<Anime> {
+        val safePage = page.coerceAtLeast(1)
         val url = Uri.parse(source.root + "/api/v1/titles").buildUpon()
             .appendQueryParameter("limit", PAGE_SIZE.toString())
-            .appendQueryParameter("page", page.toString())
+            .appendQueryParameter("page", safePage.toString())
             .appendQueryParameter("sort", sort)
             .build().toString()
         val referer = Uri.parse(source.root + "/browse").buildUpon()
             .appendQueryParameter("sort", sort)
+            .apply { if (safePage > 1) appendQueryParameter("page", safePage.toString()) }
             .build().toString()
         return requestPlainOrDecrypt(url, referer, source).optJSONArray("data").toAnimeList()
     }
