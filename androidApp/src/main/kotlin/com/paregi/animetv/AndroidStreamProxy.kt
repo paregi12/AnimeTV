@@ -835,7 +835,9 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
             val normalizedVttText = if (detectedType == null && proxyFormat == "vtt") {
                 when {
                     isAssText -> convertAssToWebVtt(candidateText)
-                    !preview.startsWith("WEBVTT", ignoreCase = true) && SRT_TIMING_LINE_REGEX.containsMatchIn(preview) ->
+                    !preview.startsWith("WEBVTT", ignoreCase = true) &&
+                        preview.replace("\r\n", "\n").replace('\r', '\n')
+                            .lineSequence().take(32).any { SRT_TIMING_LINE_REGEX.matches(it) } ->
                         convertSrtToWebVtt(candidateText)
                     else -> null
                 }
@@ -1099,7 +1101,7 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
         val ASS_DRAWING_BLOCK_REGEX = Regex("""\{[^}]*\\p[1-9]\d*[^}]*\}.*?(?=\{[^}]*\\p0[^}]*\}|$)""")
         val ASS_OVERRIDE_REGEX = Regex("""\{[^}]*\}""")
         val ASS_TIME_REGEX = Regex("""(\d+):(\d{2}):(\d{2})[.:](\d{1,3})""")
-        val MULTI_NEWLINE_REGEX = Regex("""\n{2,}""")
+        val MULTI_NEWLINE_REGEX = Regex("""\n[ \t]*\n+""")
     }
 }
 

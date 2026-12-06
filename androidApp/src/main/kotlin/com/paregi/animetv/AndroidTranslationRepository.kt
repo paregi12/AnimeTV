@@ -112,12 +112,20 @@ class AndroidTranslationRepository(
                             it.readBoundedBytes(MAX_SUBTITLE_BYTES).toString(Charsets.UTF_8)
                         } ?: error("Subtitle response was empty")
                     }
+                    val trimmedDocument = document.removePrefix("\uFEFF").trimStart()
                     val isAssDocument = extension == "ass" ||
                         extension == "ssa" ||
-                        document.removePrefix("\uFEFF").lineSequence().take(16).any { rawLine ->
-                            val line = rawLine.trim()
-                            line.equals("[Script Info]", ignoreCase = true) || line.equals("[Events]", ignoreCase = true)
-                        }
+                        (!trimmedDocument.startsWith("WEBVTT", ignoreCase = true) &&
+                            trimmedDocument.lineSequence().take(16).run {
+                                val firstHeader = firstOrNull { line ->
+                                    val t = line.trim()
+                                    t.isNotEmpty() && !t.startsWith(";")
+                                }?.trim()
+                                firstHeader != null && (
+                                    firstHeader.equals("[Script Info]", ignoreCase = true) ||
+                                        firstHeader.equals("[Events]", ignoreCase = true)
+                                    )
+                            })
                     val resolvedFile = if (isAssDocument && assFallbackFile != null) assFallbackFile else subtitleFile
                     val translatedDocument = translateSubtitleDocument(
                         document = document,
