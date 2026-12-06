@@ -295,12 +295,14 @@ internal fun DetailsScreen(
         aniListInfo != null
     ) {
         if (!isTouch && showAniListInfo) {
+            yield()
             runCatching { aniListInfoFocusRequester.requestFocus() }
         }
     }
 
     LaunchedEffect(isTouch, showAniListInfo, isLoading, firstPlayableEpisode?.id, resumeEpisode?.id) {
         if (!isTouch && !showAniListInfo && !isLoading && !episodeNavigatorOpen && !wasEpisodeNavigatorOpen && !hasPanelFocus) {
+            yield()
             runCatching { initialDetailsFocusRequester.requestFocus() }
         }
     }

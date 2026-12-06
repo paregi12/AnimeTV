@@ -1929,6 +1929,8 @@ fun AnimeTvApp(
                     )
 
                     CompositionLocalProvider(LocalAnimeTvTokens provides tokens) {
+                        val escapeBackRegistry = remember { EscapeBackRegistry() }
+                        ProvideEscapeBackRegistry(escapeBackRegistry) {
                         Box(
                             Modifier
                                 .fillMaxSize()
@@ -1950,7 +1952,9 @@ fun AnimeTvApp(
                                         !exitConfirmation &&
                                         clearHistoryStage == 0
                                     ) {
-                                        handleApplicationBack()
+                                        if (!escapeBackRegistry.dispatch()) {
+                                            handleApplicationBack()
+                                        }
                                         true
                                     } else false
                                 }
@@ -4041,6 +4045,7 @@ fun AnimeTvApp(
                             }
 
                             AppToastOverlay(appToastMessage)
+                        }
                         }
                     }
                 }
