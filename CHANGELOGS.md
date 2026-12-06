@@ -1,4 +1,8 @@
 # Changelogs
+- **1.0.5**
+  - Updated Gotaku source with mirror domains, captions, and download mirrors
+  - Improved episode selector, profile PIN input, D-pad focus, and player controls
+  - Fixed security, caching, and playback stability issues
 - **1.0.4**
   - Added Episode Navigator popup (hold episode bar) for fast episode jumping and search
   - Fixed stale player seek, OSD, and mouse wheel callbacks across episode transitions
