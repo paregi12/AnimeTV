@@ -84,6 +84,7 @@ internal class GotakuPlaybackResolver(
 
             if (downloadUrl != null && (mirrorIndex > 0 || mainAttrs == null)) {
                 val dlChoice = tryResolveDownload(
+                    episodeId = episodeId,
                     downloadUrl = downloadUrl,
                     embedHtml = embedHtml,
                     absoluteEmbed = absoluteEmbed,
@@ -99,6 +100,7 @@ internal class GotakuPlaybackResolver(
 
                 if (mainAttrs != null) {
                     val mainChoice = tryResolveMain(
+                        episodeId = episodeId,
                         mainAttrs = mainAttrs,
                         embedHtml = embedHtml,
                         absoluteEmbed = absoluteEmbed,
@@ -113,6 +115,7 @@ internal class GotakuPlaybackResolver(
             } else {
                 if (mainAttrs != null) {
                     val mainChoice = tryResolveMain(
+                        episodeId = episodeId,
                         mainAttrs = mainAttrs,
                         embedHtml = embedHtml,
                         absoluteEmbed = absoluteEmbed,
@@ -127,6 +130,7 @@ internal class GotakuPlaybackResolver(
 
                 if (downloadUrl != null) {
                     val dlChoice = tryResolveDownload(
+                        episodeId = episodeId,
                         downloadUrl = downloadUrl,
                         embedHtml = embedHtml,
                         absoluteEmbed = absoluteEmbed,
@@ -146,6 +150,7 @@ internal class GotakuPlaybackResolver(
     }
 
     private suspend fun tryResolveMain(
+        episodeId: String,
         mainAttrs: ManifestAttrs,
         embedHtml: String,
         absoluteEmbed: String,
@@ -156,6 +161,7 @@ internal class GotakuPlaybackResolver(
         onError: (Exception) -> Unit
     ): PlaybackChoice? = try {
         resolveFromManifestPage(
+            episodeId = episodeId,
             attrs = mainAttrs,
             manifestReferer = absoluteEmbed,
             streamReferer = "${source.root}/",
@@ -177,6 +183,7 @@ internal class GotakuPlaybackResolver(
     }
 
     private suspend fun tryResolveDownload(
+        episodeId: String,
         downloadUrl: String,
         embedHtml: String,
         absoluteEmbed: String,
@@ -207,6 +214,7 @@ internal class GotakuPlaybackResolver(
         val serverNames = if (mainAvailable) listOf(baseLabel, downloadLabel) else listOf(downloadLabel)
         val selectedServerIndex = if (mainAvailable) 1 else 0
         resolveFromManifestPage(
+            episodeId = episodeId,
             attrs = dlAttrs,
             manifestReferer = manifestReferer,
             streamReferer = downloadReferer,
@@ -228,6 +236,7 @@ internal class GotakuPlaybackResolver(
     }
 
     private suspend fun resolveFromManifestPage(
+        episodeId: String,
         attrs: ManifestAttrs,
         manifestReferer: String,
         streamReferer: String,
@@ -263,32 +272,38 @@ internal class GotakuPlaybackResolver(
             ?.takeIf(String::isNotBlank)
         val segmentBytes = json.optJSONObject("obf")?.optInt("segmentBytes", 0) ?: 0
 
-        val numericId = extractEmbedId(html, pageUrl)
-            ?: if (fallbackEmbedHtml != null && fallbackEmbedUrl != null) {
-                extractEmbedId(fallbackEmbedHtml, fallbackEmbedUrl)
-            } else {
-                null
-            }
+        val numericId = extractStrongEmbedId(html, pageUrl)
+            ?: fallbackEmbedHtml?.let { fh -> fallbackEmbedUrl?.let { fu -> extractStrongEmbedId(fh, fu) } }
+            ?: extractJsonEmbedId(html)
+            ?: fallbackEmbedHtml?.let(::extractJsonEmbedId)
         val capBase = attrs.captionsBase ?: numericId?.let { "${source.root}/embed/$it/captions" }
         val captionsArray = json.optJSONArray("captions")?.takeIf { it.length() > 0 }
             ?: json.optJSONArray("subtitles")
         val sourceHost = source.root.toHttpUrlOrNull()?.host
+        val mirrorKey = if (fallbackEmbedUrl != null) "dl" else "main"
         val subtitles = GotakuSource.subtitles(
             items = captionsArray,
             resolveUrl = { raw -> resolveAgainst(raw, pageUrl) },
             generateUrl = { lang -> generateCaptionUrl(capBase, attrs.stamp, nonce, lang) }
-        ).map { track ->
+        ).mapIndexed { subIndex, track ->
             val captionHost = track.url.toHttpUrlOrNull()?.host
             val captionReferer = if (sourceHost != null && captionHost.equals(sourceHost, ignoreCase = true)) {
                 "${source.root}/"
             } else {
                 streamReferer
             }
+            val stableId = if (track.id.contains("://")) {
+                "gotaku:$episodeId:${mode.type}:$mirrorKey:${track.language}:$subIndex"
+            } else {
+                "gotaku:$episodeId:${track.id}"
+            }
             track.copy(
+                id = stableId,
                 url = streamProxy.createSubtitleUrl(
                     source = track.url,
                     referer = captionReferer,
-                    nonce = nonce
+                    nonce = nonce,
+                    formatHint = track.mimeType
                 )
             )
         }
@@ -384,9 +399,13 @@ internal class GotakuPlaybackResolver(
             ?.let { resolveAgainst(it, pageUrl) }
             ?.takeIf { it.startsWith("https://", ignoreCase = true) }
 
-    private fun extractEmbedId(html: String, pageUrl: String): String? =
-        EMBED_ID_REGEX.find(html)?.groupValues?.get(1)
-            ?: EMBED_ID_REGEX.find(pageUrl)?.groupValues?.get(1)
+    private fun extractStrongEmbedId(html: String, pageUrl: String): String? =
+        EMBED_PATH_ID_REGEX.find(pageUrl)?.groupValues?.get(1)
+            ?: DATA_EMBED_ID_REGEX.find(html)?.groupValues?.get(1)
+            ?: EMBED_PATH_ID_REGEX.find(html)?.groupValues?.get(1)
+
+    private fun extractJsonEmbedId(html: String): String? =
+        JSON_ID_REGEX.find(html)?.groupValues?.get(1)
 
     private fun generateCaptionUrl(
         capBase: String?,
@@ -465,8 +484,10 @@ internal class GotakuPlaybackResolver(
             """<li\b[^>]*class=["'][^"']*\bsource-type\b[^"']*["'][^>]*>([^<]+)</li>""",
             RegexOption.IGNORE_CASE
         )
-        val EMBED_ID_REGEX = Regex(
-            """(?:data-(?:embed-)?id=["']?|id["']?\s*:\s*["']?|/embed/)(\d+)""",
+        val EMBED_PATH_ID_REGEX = Regex("""/embed/(\d+)""", RegexOption.IGNORE_CASE)
+        val DATA_EMBED_ID_REGEX = Regex("""data-(?:embed-)?id=["']?(\d+)""", RegexOption.IGNORE_CASE)
+        val JSON_ID_REGEX = Regex(
+            """(?:^|[^a-z0-9_])["']?id["']?\s*:\s*["']?(\d+)""",
             RegexOption.IGNORE_CASE
         )
     }

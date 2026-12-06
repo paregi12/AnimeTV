@@ -133,7 +133,8 @@ data class SubtitleTrack(
     val language: String,
     val label: String,
     val url: String,
-    val defaultSelected: Boolean = false
+    val defaultSelected: Boolean = false,
+    val mimeType: String? = null
 )
 
 @Immutable

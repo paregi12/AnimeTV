@@ -76,14 +76,30 @@ class AndroidTranslationRepository(
         ) {
             return@withContext null
         }
-        val cacheKey = sha256("${track.url}\n$targetLanguage")
+        val cacheKey = sha256("${resolveSubtitleCacheKey(track)}\n$targetLanguage")
         val outputExtension = if (extension == "srt") "vtt" else extension
         val subtitleFile = translatedSubtitleDirectory.resolve("$cacheKey.$outputExtension")
+        val assFallbackFile = if (outputExtension == "vtt") {
+            translatedSubtitleDirectory.resolve("$cacheKey.ass")
+        } else {
+            null
+        }
+        var targetFile = when {
+            subtitleFile.isFile && subtitleFile.length() > 0L -> subtitleFile
+            assFallbackFile != null && assFallbackFile.isFile && assFallbackFile.length() > 0L -> assFallbackFile
+            else -> subtitleFile
+        }
         val keyLock = acquireSubtitleKeyLock(cacheKey)
         try {
             val ready = keyLock.mutex.withLock {
-                if (subtitleFile.isFile && subtitleFile.length() > 0L) {
-                    subtitleFile.setLastModified(System.currentTimeMillis())
+                val cachedFile = when {
+                    subtitleFile.isFile && subtitleFile.length() > 0L -> subtitleFile
+                    assFallbackFile != null && assFallbackFile.isFile && assFallbackFile.length() > 0L -> assFallbackFile
+                    else -> null
+                }
+                if (cachedFile != null) {
+                    targetFile = cachedFile
+                    cachedFile.setLastModified(System.currentTimeMillis())
                     true
                 } else {
                     val requestHeaders = headers + mapOf(
@@ -96,17 +112,25 @@ class AndroidTranslationRepository(
                             it.readBoundedBytes(MAX_SUBTITLE_BYTES).toString(Charsets.UTF_8)
                         } ?: error("Subtitle response was empty")
                     }
-                    val translatedDocument = translateSubtitleDocument(document, extension, targetLanguage)
-                        ?: return@withLock false
-                    val tempFile = translatedSubtitleDirectory.resolve("$cacheKey.$outputExtension.tmp")
+                    val isAssDocument = extension == "ass" ||
+                        extension == "ssa" ||
+                        document.removePrefix("\uFEFF").trimStart().startsWith("[Script Info]", ignoreCase = true)
+                    val resolvedFile = if (isAssDocument && assFallbackFile != null) assFallbackFile else subtitleFile
+                    val translatedDocument = translateSubtitleDocument(
+                        document = document,
+                        extension = if (isAssDocument) "ass" else extension,
+                        targetLanguage = targetLanguage
+                    ) ?: return@withLock false
+                    val tempFile = translatedSubtitleDirectory.resolve("${resolvedFile.name}.tmp")
                     try {
                         tempFile.writeText(translatedDocument, Charsets.UTF_8)
-                        if (!tempFile.renameTo(subtitleFile)) {
-                            tempFile.copyTo(subtitleFile, overwrite = true)
+                        if (!tempFile.renameTo(resolvedFile)) {
+                            tempFile.copyTo(resolvedFile, overwrite = true)
                         }
                     } finally {
                         runCatching { tempFile.delete() }
                     }
+                    targetFile = resolvedFile
                     pruneSubtitleCache()
                     true
                 }
@@ -118,12 +142,34 @@ class AndroidTranslationRepository(
                 id = "${track.id}:translated:$targetLanguage",
                 language = targetLanguage,
                 label = "$languageLabel (translated)",
-                url = Uri.fromFile(subtitleFile).toString(),
-                defaultSelected = true
+                url = Uri.fromFile(targetFile).toString(),
+                defaultSelected = true,
+                mimeType = if (targetFile.extension.equals("ass", ignoreCase = true) ||
+                    targetFile.extension.equals("ssa", ignoreCase = true)
+                ) {
+                    "text/x-ssa"
+                } else {
+                    "text/vtt"
+                }
             )
         } finally {
             releaseSubtitleKeyLock(cacheKey, keyLock)
         }
+    }
+
+    private fun resolveSubtitleCacheKey(track: SubtitleTrack): String {
+        val parsed = runCatching { Uri.parse(track.url) }.getOrNull()
+        if (parsed != null && parsed.host == "127.0.0.1" && parsed.path?.startsWith("/proxy/") == true) {
+            if (parsed.getQueryParameter("cn") != null &&
+                track.id.isNotBlank() &&
+                !track.id.contains("://")
+            ) {
+                return track.id
+            }
+            val upstream = parsed.getQueryParameter("url")
+            if (!upstream.isNullOrBlank()) return upstream
+        }
+        return track.url
     }
 
     private suspend fun translateSubtitleDocument(

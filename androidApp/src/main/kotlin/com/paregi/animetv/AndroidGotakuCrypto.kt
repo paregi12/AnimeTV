@@ -127,7 +127,11 @@ internal object AndroidGotakuCrypto {
         for (info in captionHkdfInfos) {
             val key = hkdf(manifestSeed, nonce, info.toByteArray(StandardCharsets.UTF_8), 32) ?: continue
             val plain = gcmSlice(Cipher.DECRYPT_MODE, key, iv, blob, 12, blob.size - 12) ?: continue
-            val inflated = inflate(plain) ?: plain.toString(StandardCharsets.UTF_8)
+            val inflated = when (val result = inflate(plain)) {
+                is InflateResult.Text -> result.value
+                InflateResult.Overflow -> return null
+                InflateResult.InvalidStream -> plain.toString(StandardCharsets.UTF_8)
+            }
             val trimmed = inflated.trimStart().removePrefix("\uFEFF").trimStart()
             if (trimmed.startsWith("{")) {
                 val unwrapped = runCatching {
@@ -196,7 +200,13 @@ internal object AndroidGotakuCrypto {
         }
     }.getOrNull()
 
-    private fun inflate(data: ByteArray): String? = runCatching {
+    private sealed interface InflateResult {
+        data class Text(val value: String) : InflateResult
+        data object Overflow : InflateResult
+        data object InvalidStream : InflateResult
+    }
+
+    private fun inflate(data: ByteArray): InflateResult = try {
         InflaterInputStream(ByteArrayInputStream(data)).use { input ->
             val out = ByteArrayOutputStream(minOf(data.size * 4, 1 shl 20))
             val buf = ByteArray(8192)
@@ -205,10 +215,12 @@ internal object AndroidGotakuCrypto {
                 val n = input.read(buf)
                 if (n == -1) break
                 total += n
-                if (total > MAX_INFLATED_BYTES) return null
+                if (total > MAX_INFLATED_BYTES) return InflateResult.Overflow
                 out.write(buf, 0, n)
             }
-            out.toString("UTF-8")
+            InflateResult.Text(out.toString("UTF-8"))
         }
-    }.getOrNull()
+    } catch (_: Exception) {
+        InflateResult.InvalidStream
+    }
 }

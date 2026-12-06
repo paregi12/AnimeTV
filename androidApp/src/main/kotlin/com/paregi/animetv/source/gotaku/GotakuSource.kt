@@ -152,13 +152,29 @@ internal object GotakuSource {
                 ?: item.optText("language")
                 ?: langCode
                 ?: "Subtitle"
+            val rawFormat = item.optText("format")
+                ?: item.optText("ext")
+                ?: item.optText("type")
+                ?: item.optText("mime_type")
+                ?: item.optText("mimeType")
             SubtitleTrack(
                 id = item.optText("id") ?: url,
                 language = rawLanguage.toSubtitleLanguageTag(),
                 label = label,
                 url = url,
-                defaultSelected = item.optSourceFlag("default")
+                defaultSelected = item.optSourceFlag("default"),
+                mimeType = normalizeSubtitleMime(rawFormat)
             )
+        }
+    }
+
+    private fun normalizeSubtitleMime(raw: String?): String? {
+        val value = raw?.trim()?.lowercase() ?: return null
+        return when {
+            value == "ass" || value == "ssa" || value.contains("x-ass") || value.contains("x-ssa") -> "text/x-ssa"
+            value == "srt" || value.contains("subrip") -> "application/x-subrip"
+            value == "vtt" || value.contains("vtt") -> "text/vtt"
+            else -> null
         }
     }
 
@@ -170,7 +186,7 @@ internal object GotakuSource {
             if (!currentId.isNullOrBlank() && id == currentId) return@mapNotNull null
             val nameRomaji = item.optText("name_romaji")
             val title = if (preferFullName) {
-                item.optText("full_name") ?: item.optText("name")
+                item.optText("full_name") ?: item.optText("name") ?: nameRomaji
             } else {
                 item.optText("name") ?: nameRomaji
             } ?: return@mapNotNull null

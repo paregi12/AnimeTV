@@ -145,15 +145,26 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
     fun createSubtitleUrl(
         source: String,
         referer: String? = null,
-        nonce: ByteArray? = null
+        nonce: ByteArray? = null,
+        formatHint: String? = null
     ): String {
         val (activePort, activeToken) = ensureEndpoint()
+        val normalizedHint = formatHint?.trim()?.lowercase(Locale.ROOT)?.let { hint ->
+            when {
+                hint == "ass" || hint.contains("x-ass") || hint.endsWith("/ass") -> "ass"
+                hint == "ssa" || hint.contains("x-ssa") || hint.endsWith("/ssa") -> "ssa"
+                hint == "srt" || hint.contains("subrip") || hint.endsWith("/srt") -> "srt"
+                hint == "vtt" || hint.contains("vtt") -> "vtt"
+                else -> null
+            }
+        }
         val sourceExt = source.substringBefore('?')
             .substringBefore('#')
             .substringAfterLast('.', "")
             .lowercase(Locale.ROOT)
-        val proxyExt = when (sourceExt) {
-            "ass", "ssa", "srt", "vtt" -> sourceExt
+        val proxyExt = when {
+            sourceExt in SUBTITLE_EXTENSIONS -> sourceExt
+            normalizedHint != null -> normalizedHint
             else -> "vtt"
         }
         val query = StringBuilder("url=").append(URLEncoder.encode(source, "UTF-8")).append("&sub=1")
@@ -323,7 +334,10 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
                             } else {
                                 null
                             }
-                            serveSubtitle(out, upstreamUrl, referer, nonce, isHead, markHeadersSent)
+                            val proxyFormat = requestPath.substringAfterLast('.', "")
+                                .lowercase(Locale.ROOT)
+                                .takeIf { it in SUBTITLE_EXTENSIONS }
+                            serveSubtitle(out, upstreamUrl, referer, nonce, proxyFormat, isHead, markHeadersSent)
                         }
                         local.getQueryParameter("m3u8") == "1" -> {
                             servePlaylist(out, upstreamUrl, key, segmentBytes, referer, isHead, markHeadersSent)
@@ -751,6 +765,7 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
         url: String,
         referer: String?,
         nonce: ByteArray?,
+        proxyFormat: String?,
         headOnly: Boolean,
         onHeadersSent: () -> Unit
     ) {
@@ -768,15 +783,11 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
                 return response(out, status, "Upstream Error", "text/plain", ByteArray(0), headOnly = headOnly)
             }
             val path = url.substringBefore('?').substringBefore('#')
-            val detectedType = when {
-                path.endsWith(".ass", ignoreCase = true) || path.endsWith(".ssa", ignoreCase = true) -> "text/x-ass"
-                path.endsWith(".srt", ignoreCase = true) -> "application/x-subrip"
-                path.endsWith(".vtt", ignoreCase = true) -> "text/vtt"
-                else -> null
-            }
+            val detectedType = subtitleMimeForExtension(path.substringAfterLast('.', "").lowercase(Locale.ROOT))
+            val fallbackHintType = subtitleMimeForExtension(proxyFormat)
             if (headOnly) {
                 val contentType = sanitizeHeaderValue(
-                    detectedType ?: if (nonce != null) "text/vtt" else (connection.getHeaderField("Content-Type") ?: "text/plain")
+                    detectedType ?: fallbackHintType ?: if (nonce != null) "text/vtt" else (connection.getHeaderField("Content-Type") ?: "text/plain")
                 )
                 val length = if (nonce != null) -1L else connection.getHeaderFieldLong("Content-Length", -1)
                 val headers = buildStreamHeaders(
@@ -811,19 +822,29 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
             val decryptedText = if (nonce != null) {
                 val bodyText = String(rawBytes, StandardCharsets.UTF_8).trim()
                 AndroidGotakuCrypto.decryptCaption(bodyText, nonce)
-                    ?: AndroidGotakuCrypto.decryptManifest(bodyText, nonce)
             } else {
                 null
             }
-            val outputBytes = decryptedText?.toByteArray(StandardCharsets.UTF_8) ?: rawBytes
+            val candidateText = decryptedText ?: String(rawBytes, StandardCharsets.UTF_8)
+            val preview = candidateText.removePrefix("\uFEFF").trimStart()
+            val normalizedVttText = if (detectedType == null && proxyFormat == "vtt") {
+                when {
+                    preview.startsWith("[Script Info]", ignoreCase = true) -> convertAssToWebVtt(candidateText)
+                    !preview.startsWith("WEBVTT", ignoreCase = true) && SRT_TIMECODE_REGEX.containsMatchIn(preview) ->
+                        convertSrtToWebVtt(candidateText)
+                    else -> null
+                }
+            } else {
+                null
+            }
+            val outputBytes = (normalizedVttText ?: decryptedText)?.toByteArray(StandardCharsets.UTF_8) ?: rawBytes
             val contentType = sanitizeHeaderValue(
-                detectedType ?: if (nonce != null) {
-                    val preview = (decryptedText ?: String(outputBytes, StandardCharsets.UTF_8))
-                        .removePrefix("\uFEFF")
-                        .trimStart()
-                    if (preview.startsWith("[Script Info]", ignoreCase = true)) "text/x-ass" else "text/vtt"
-                } else {
-                    connection.getHeaderField("Content-Type") ?: "text/plain"
+                when {
+                    normalizedVttText != null -> "text/vtt"
+                    detectedType != null -> detectedType
+                    fallbackHintType != null -> fallbackHintType
+                    nonce != null -> if (preview.startsWith("[Script Info]", ignoreCase = true)) "text/x-ass" else "text/vtt"
+                    else -> connection.getHeaderField("Content-Type") ?: "text/plain"
                 }
             )
             onHeadersSent()
@@ -832,6 +853,71 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
             untrackResource(connection)
             connection.close()
         }
+    }
+
+    private fun subtitleMimeForExtension(ext: String?): String? = when (ext) {
+        "ass", "ssa" -> "text/x-ass"
+        "srt" -> "application/x-subrip"
+        "vtt" -> "text/vtt"
+        else -> null
+    }
+
+    private fun convertSrtToWebVtt(rawText: String): String {
+        val normalized = rawText.removePrefix("\uFEFF").replace("\r\n", "\n").replace('\r', '\n')
+        val converted = normalized.lineSequence().joinToString("\n") { line ->
+            if (line.contains("-->")) SRT_TIMECODE_REGEX.replace(line, "$1.$2") else line
+        }
+        return "WEBVTT\n\n$converted"
+    }
+
+    private fun convertAssToWebVtt(rawText: String): String {
+        val normalized = rawText.removePrefix("\uFEFF").replace("\r\n", "\n").replace('\r', '\n')
+        var inEvents = false
+        var startIdx = 1
+        var endIdx = 2
+        var textIdx = 9
+        var columnCount = 10
+        val out = StringBuilder("WEBVTT\n\n")
+        for (rawLine in normalized.lineSequence()) {
+            val line = rawLine.trimStart()
+            if (line.startsWith("[")) {
+                inEvents = line.equals("[Events]", ignoreCase = true)
+                continue
+            }
+            if (!inEvents) continue
+            if (line.startsWith("Format:", ignoreCase = true)) {
+                val cols = line.substringAfter(':').split(',').map { it.trim().lowercase(Locale.ROOT) }
+                if (cols.isNotEmpty()) {
+                    columnCount = cols.size
+                    cols.indexOf("start").takeIf { it >= 0 }?.let { startIdx = it }
+                    cols.indexOf("end").takeIf { it >= 0 }?.let { endIdx = it }
+                    cols.indexOf("text").takeIf { it >= 0 }?.let { textIdx = it }
+                }
+                continue
+            }
+            if (!line.startsWith("Dialogue:", ignoreCase = true)) continue
+            val fields = line.substringAfter(':').trimStart().split(',', limit = columnCount)
+            if (fields.size <= maxOf(startIdx, endIdx, textIdx)) continue
+            val start = formatAssTimestamp(fields[startIdx].trim()) ?: continue
+            val end = formatAssTimestamp(fields[endIdx].trim()) ?: continue
+            val cueText = ASS_OVERRIDE_REGEX.replace(fields[textIdx], "")
+                .replace("\\N", "\n")
+                .replace("\\n", "\n")
+                .replace("\\h", " ")
+                .trim()
+            if (cueText.isEmpty()) continue
+            out.append(start).append(" --> ").append(end).append('\n').append(cueText).append("\n\n")
+        }
+        return out.toString()
+    }
+
+    private fun formatAssTimestamp(raw: String): String? {
+        val match = ASS_TIME_REGEX.matchEntire(raw) ?: return null
+        val hours = match.groupValues[1].toIntOrNull() ?: return null
+        val minutes = match.groupValues[2]
+        val seconds = match.groupValues[3]
+        val millis = match.groupValues[4].padEnd(3, '0').take(3).toIntOrNull() ?: 0
+        return String.format(Locale.ROOT, "%02d:%s:%s.%03d", hours, minutes, seconds, millis)
     }
 
     private fun upstream(
@@ -977,6 +1063,10 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
         const val USER_AGENT = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/136.0.0.0 Mobile Safari/537.36"
         val URI_REGEX = Regex("URI=\"([^\"]+)\"")
         val TOKEN_LOG_REGEX = Regex("([?&])(st|cn)=[^&\\s]*")
+        val SUBTITLE_EXTENSIONS = setOf("ass", "ssa", "srt", "vtt")
+        val SRT_TIMECODE_REGEX = Regex("""(\d{1,2}:\d{2}:\d{2}),(\d{3})(?=\s*-->|\s*$)""")
+        val ASS_OVERRIDE_REGEX = Regex("""\{[^}]*\}""")
+        val ASS_TIME_REGEX = Regex("""(\d+):(\d{2}):(\d{2})[.:](\d{1,3})""")
     }
 }
 

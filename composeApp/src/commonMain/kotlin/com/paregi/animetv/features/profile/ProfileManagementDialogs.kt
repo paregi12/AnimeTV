@@ -101,7 +101,9 @@ internal fun ProfileOptionsFlowDialog(
             }
             val target = findProfile(targetPrefix)
             if (target == null) {
-                step = ProfileDialogStep.Options(targetPrefix, lastOptionsIndex)
+                LaunchedEffect(targetPrefix, lastOptionsIndex) {
+                    step = ProfileDialogStep.Options(targetPrefix, lastOptionsIndex)
+                }
             } else {
                 // Share one Dialog window across PIN steps so IME and window focus persist across transitions.
                 AnimeTvModalScrim(
@@ -203,7 +205,9 @@ internal fun ProfileOptionsFlowDialog(
                 is ProfileDialogStep.Options -> {
                     val target = findProfile(current.targetPrefix)
                     if (target == null) {
-                        if (isAdmin) step = ProfileDialogStep.ManageUsers(0) else onDismiss()
+                        LaunchedEffect(current.targetPrefix, isAdmin) {
+                            if (isAdmin) step = ProfileDialogStep.ManageUsers(0) else onDismiss()
+                        }
                     } else {
                         val items = remember(target, activeProfile.prefix, directory.profiles.size, isAdmin) {
                             buildList {
@@ -393,7 +397,9 @@ internal fun ProfileOptionsFlowDialog(
                 is ProfileDialogStep.EditName -> {
                     val target = findProfile(current.targetPrefix)
                     if (target == null) {
-                        step = ProfileDialogStep.Options(current.targetPrefix, lastOptionsIndex)
+                        LaunchedEffect(current.targetPrefix, lastOptionsIndex) {
+                            step = ProfileDialogStep.Options(current.targetPrefix, lastOptionsIndex)
+                        }
                     } else {
                         TextPromptDialog(
                             title = "Set Display Name",
@@ -417,7 +423,9 @@ internal fun ProfileOptionsFlowDialog(
                 is ProfileDialogStep.EditAvatar -> {
                     val target = findProfile(current.targetPrefix)
                     if (target == null) {
-                        step = ProfileDialogStep.Options(current.targetPrefix, lastOptionsIndex)
+                        LaunchedEffect(current.targetPrefix, lastOptionsIndex) {
+                            step = ProfileDialogStep.Options(current.targetPrefix, lastOptionsIndex)
+                        }
                     } else {
                         var remoteAvatars by remember(target.prefix) { mutableStateOf(emptyMap<String, String>()) }
                         var remoteAvatarsLoaded by remember(target.prefix, activeProfile.prefix) {
@@ -513,7 +521,9 @@ internal fun ProfileOptionsFlowDialog(
                 is ProfileDialogStep.RemovePin -> {
                     val target = findProfile(current.targetPrefix)
                     if (target == null) {
-                        step = ProfileDialogStep.Options(current.targetPrefix, lastOptionsIndex)
+                        LaunchedEffect(current.targetPrefix, lastOptionsIndex) {
+                            step = ProfileDialogStep.Options(current.targetPrefix, lastOptionsIndex)
+                        }
                     } else {
                         ConfirmDialog(
                             title = "Remove PIN",
@@ -533,7 +543,9 @@ internal fun ProfileOptionsFlowDialog(
                 is ProfileDialogStep.ParentalControl -> {
                     val target = findProfile(current.targetPrefix)
                     if (target == null) {
-                        step = ProfileDialogStep.Options(current.targetPrefix, lastOptionsIndex)
+                        LaunchedEffect(current.targetPrefix, lastOptionsIndex) {
+                            step = ProfileDialogStep.Options(current.targetPrefix, lastOptionsIndex)
+                        }
                     } else {
                         val currentRating = target.parentalRating.coerceIn(0, 6)
                         val items = remember(currentRating) {
@@ -562,7 +574,9 @@ internal fun ProfileOptionsFlowDialog(
                 is ProfileDialogStep.DeleteUser -> {
                     val target = findProfile(current.targetPrefix)
                     if (target == null) {
-                        step = ProfileDialogStep.ManageUsers(0)
+                        LaunchedEffect(current.targetPrefix) {
+                            step = ProfileDialogStep.ManageUsers(0)
+                        }
                     } else {
                         ConfirmDialog(
                             title = "Delete User",
