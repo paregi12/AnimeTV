@@ -25,7 +25,7 @@ object SourceCatalog {
             index = GOTAKU_INDEX,
             domain = "gotaku.to",
             displayName = "Gotaku",
-            mirrors = listOf("gotaku.to"),
+            mirrors = listOf("gotaku.to", "gotaku.ch", "gotaku.li"),
             benchmarkPath = "/api/v1/titles?limit=1",
             benchmarkKey = "data"
         ),
