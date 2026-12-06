@@ -114,7 +114,10 @@ class AndroidTranslationRepository(
                     }
                     val isAssDocument = extension == "ass" ||
                         extension == "ssa" ||
-                        document.removePrefix("\uFEFF").trimStart().startsWith("[Script Info]", ignoreCase = true)
+                        document.removePrefix("\uFEFF").lineSequence().take(16).any { rawLine ->
+                            val line = rawLine.trim()
+                            line.equals("[Script Info]", ignoreCase = true) || line.equals("[Events]", ignoreCase = true)
+                        }
                     val resolvedFile = if (isAssDocument && assFallbackFile != null) assFallbackFile else subtitleFile
                     val translatedDocument = translateSubtitleDocument(
                         document = document,

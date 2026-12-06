@@ -151,9 +151,9 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
         val (activePort, activeToken) = ensureEndpoint()
         val normalizedHint = formatHint?.trim()?.lowercase(Locale.ROOT)?.let { hint ->
             when {
-                hint == "ass" || hint.contains("x-ass") || hint.endsWith("/ass") -> "ass"
-                hint == "ssa" || hint.contains("x-ssa") || hint.endsWith("/ssa") -> "ssa"
-                hint == "srt" || hint.contains("subrip") || hint.endsWith("/srt") -> "srt"
+                hint == "ass" || hint.contains("x-ass") || hint == "text/ass" || hint.endsWith("/ass") -> "ass"
+                hint == "ssa" || hint.contains("x-ssa") || hint == "text/ssa" || hint.endsWith("/ssa") -> "ssa"
+                hint == "srt" || hint.contains("subrip") || hint == "text/srt" || hint.endsWith("/srt") -> "srt"
                 hint == "vtt" || hint.contains("vtt") -> "vtt"
                 else -> null
             }
@@ -789,7 +789,11 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
                 val contentType = sanitizeHeaderValue(
                     detectedType ?: fallbackHintType ?: if (nonce != null) "text/vtt" else (connection.getHeaderField("Content-Type") ?: "text/plain")
                 )
-                val length = if (nonce != null) -1L else connection.getHeaderFieldLong("Content-Length", -1)
+                val length = if (nonce != null || (detectedType == null && proxyFormat == "vtt")) {
+                    -1L
+                } else {
+                    connection.getHeaderFieldLong("Content-Length", -1)
+                }
                 val headers = buildStreamHeaders(
                     partial = false,
                     contentType = contentType,
@@ -827,10 +831,11 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
             }
             val candidateText = decryptedText ?: String(rawBytes, StandardCharsets.UTF_8)
             val preview = candidateText.removePrefix("\uFEFF").trimStart()
+            val isAssText = looksLikeAss(preview)
             val normalizedVttText = if (detectedType == null && proxyFormat == "vtt") {
                 when {
-                    preview.startsWith("[Script Info]", ignoreCase = true) -> convertAssToWebVtt(candidateText)
-                    !preview.startsWith("WEBVTT", ignoreCase = true) && SRT_TIMECODE_REGEX.containsMatchIn(preview) ->
+                    isAssText -> convertAssToWebVtt(candidateText)
+                    !preview.startsWith("WEBVTT", ignoreCase = true) && SRT_TIMING_LINE_REGEX.containsMatchIn(preview) ->
                         convertSrtToWebVtt(candidateText)
                     else -> null
                 }
@@ -843,8 +848,7 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
                     normalizedVttText != null -> "text/vtt"
                     detectedType != null -> detectedType
                     fallbackHintType != null -> fallbackHintType
-                    nonce != null -> if (preview.startsWith("[Script Info]", ignoreCase = true)) "text/x-ass" else "text/vtt"
-                    else -> connection.getHeaderField("Content-Type") ?: "text/plain"
+                    else -> connection.getHeaderField("Content-Type") ?: if (isAssText) "text/x-ass" else "text/plain"
                 }
             )
             onHeadersSent()
@@ -862,10 +866,30 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
         else -> null
     }
 
+    private fun looksLikeAss(preview: String): Boolean {
+        for (rawLine in preview.lineSequence().take(16)) {
+            val line = rawLine.trim()
+            if (line.isEmpty() || line.startsWith(";")) continue
+            return line.equals("[Script Info]", ignoreCase = true) || line.equals("[Events]", ignoreCase = true)
+        }
+        return false
+    }
+
     private fun convertSrtToWebVtt(rawText: String): String {
         val normalized = rawText.removePrefix("\uFEFF").replace("\r\n", "\n").replace('\r', '\n')
         val converted = normalized.lineSequence().joinToString("\n") { line ->
-            if (line.contains("-->")) SRT_TIMECODE_REGEX.replace(line, "$1.$2") else line
+            val match = SRT_TIMING_LINE_REGEX.matchEntire(line)
+            if (match != null) {
+                val h1 = match.groupValues[1].padStart(2, '0')
+                val m1 = match.groupValues[2]
+                val f1 = match.groupValues[3]
+                val h2 = match.groupValues[4].padStart(2, '0')
+                val m2 = match.groupValues[5]
+                val f2 = match.groupValues[6]
+                "$h1:$m1.$f1 --> $h2:$m2.$f2"
+            } else {
+                line.replace("-->", "--\u200B>")
+            }
         }
         return "WEBVTT\n\n$converted"
     }
@@ -879,7 +903,7 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
         var columnCount = 10
         val out = StringBuilder("WEBVTT\n\n")
         for (rawLine in normalized.lineSequence()) {
-            val line = rawLine.trimStart()
+            val line = rawLine.trim()
             if (line.startsWith("[")) {
                 inEvents = line.equals("[Events]", ignoreCase = true)
                 continue
@@ -900,10 +924,15 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
             if (fields.size <= maxOf(startIdx, endIdx, textIdx)) continue
             val start = formatAssTimestamp(fields[startIdx].trim()) ?: continue
             val end = formatAssTimestamp(fields[endIdx].trim()) ?: continue
-            val cueText = ASS_OVERRIDE_REGEX.replace(fields[textIdx], "")
+            val withoutDrawings = ASS_DRAWING_BLOCK_REGEX.replace(fields[textIdx], "")
+            val cueText = ASS_OVERRIDE_REGEX.replace(withoutDrawings, "")
                 .replace("\\N", "\n")
                 .replace("\\n", "\n")
                 .replace("\\h", " ")
+                .replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace("-->", "--\u200B>")
+                .replace(MULTI_NEWLINE_REGEX, "\n")
                 .trim()
             if (cueText.isEmpty()) continue
             out.append(start).append(" --> ").append(end).append('\n').append(cueText).append("\n\n")
@@ -1064,9 +1093,13 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
         val URI_REGEX = Regex("URI=\"([^\"]+)\"")
         val TOKEN_LOG_REGEX = Regex("([?&])(st|cn)=[^&\\s]*")
         val SUBTITLE_EXTENSIONS = setOf("ass", "ssa", "srt", "vtt")
-        val SRT_TIMECODE_REGEX = Regex("""(\d{1,2}:\d{2}:\d{2}),(\d{3})(?=\s*-->|\s*$)""")
+        val SRT_TIMING_LINE_REGEX = Regex(
+            """^\s*(\d{1,2}):(\d{2}:\d{2}),(\d{3})\s*-->\s*(\d{1,2}):(\d{2}:\d{2}),(\d{3})(?:\s+.*)?$"""
+        )
+        val ASS_DRAWING_BLOCK_REGEX = Regex("""\{[^}]*\\p[1-9]\d*[^}]*\}.*?(?=\{[^}]*\\p0[^}]*\}|$)""")
         val ASS_OVERRIDE_REGEX = Regex("""\{[^}]*\}""")
         val ASS_TIME_REGEX = Regex("""(\d+):(\d{2}):(\d{2})[.:](\d{1,3})""")
+        val MULTI_NEWLINE_REGEX = Regex("""\n{2,}""")
     }
 }
 

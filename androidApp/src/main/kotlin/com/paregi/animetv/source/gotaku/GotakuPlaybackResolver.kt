@@ -295,7 +295,7 @@ internal class GotakuPlaybackResolver(
             val stableId = if (track.id.contains("://")) {
                 "gotaku:$episodeId:${mode.type}:$mirrorKey:${track.language}:$subIndex"
             } else {
-                "gotaku:$episodeId:${track.id}"
+                "gotaku:$episodeId:${mode.type}:$mirrorKey:${track.id}"
             }
             track.copy(
                 id = stableId,
@@ -402,6 +402,7 @@ internal class GotakuPlaybackResolver(
     private fun extractStrongEmbedId(html: String, pageUrl: String): String? =
         EMBED_PATH_ID_REGEX.find(pageUrl)?.groupValues?.get(1)
             ?: DATA_EMBED_ID_REGEX.find(html)?.groupValues?.get(1)
+            ?: DATA_ID_REGEX.find(html)?.groupValues?.get(1)
             ?: EMBED_PATH_ID_REGEX.find(html)?.groupValues?.get(1)
 
     private fun extractJsonEmbedId(html: String): String? =
@@ -485,9 +486,10 @@ internal class GotakuPlaybackResolver(
             RegexOption.IGNORE_CASE
         )
         val EMBED_PATH_ID_REGEX = Regex("""/embed/(\d+)""", RegexOption.IGNORE_CASE)
-        val DATA_EMBED_ID_REGEX = Regex("""data-(?:embed-)?id=["']?(\d+)""", RegexOption.IGNORE_CASE)
+        val DATA_EMBED_ID_REGEX = Regex("""(?:^|[\s"'<])data-embed-id=["']?(\d+)""", RegexOption.IGNORE_CASE)
+        val DATA_ID_REGEX = Regex("""(?:^|[\s"'<])data-id=["']?(\d+)""", RegexOption.IGNORE_CASE)
         val JSON_ID_REGEX = Regex(
-            """(?:^|[^a-z0-9_])["']?id["']?\s*:\s*["']?(\d+)""",
+            """(?:^|[^a-z0-9_-])["']?id["']?\s*:\s*["']?(\d+)""",
             RegexOption.IGNORE_CASE
         )
     }

@@ -152,27 +152,26 @@ internal object GotakuSource {
                 ?: item.optText("language")
                 ?: langCode
                 ?: "Subtitle"
-            val rawFormat = item.optText("format")
-                ?: item.optText("ext")
-                ?: item.optText("type")
-                ?: item.optText("mime_type")
-                ?: item.optText("mimeType")
+            val mimeType = listOf("format", "ext", "mime_type", "mimeType", "type")
+                .firstNotNullOfOrNull { key -> normalizeSubtitleMime(item.optText(key)) }
             SubtitleTrack(
                 id = item.optText("id") ?: url,
                 language = rawLanguage.toSubtitleLanguageTag(),
                 label = label,
                 url = url,
                 defaultSelected = item.optSourceFlag("default"),
-                mimeType = normalizeSubtitleMime(rawFormat)
+                mimeType = mimeType
             )
         }
     }
 
     private fun normalizeSubtitleMime(raw: String?): String? {
-        val value = raw?.trim()?.lowercase() ?: return null
+        val value = raw?.trim()?.lowercase(Locale.ROOT) ?: return null
         return when {
-            value == "ass" || value == "ssa" || value.contains("x-ass") || value.contains("x-ssa") -> "text/x-ssa"
-            value == "srt" || value.contains("subrip") -> "application/x-subrip"
+            value == "ass" || value == "ssa" ||
+                value.contains("x-ass") || value.contains("x-ssa") ||
+                value.endsWith("/ass") || value.endsWith("/ssa") -> "text/x-ssa"
+            value == "srt" || value.contains("subrip") || value.endsWith("/srt") -> "application/x-subrip"
             value == "vtt" || value.contains("vtt") -> "text/vtt"
             else -> null
         }

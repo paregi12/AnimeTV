@@ -91,7 +91,7 @@ internal object AndroidGotakuCrypto {
             val iv = blob.copyOfRange(1, 13)
             val key = cachedApiKey(blobVersion, seed, hkdfInfo) ?: return null
             val compressed = gcmSlice(Cipher.DECRYPT_MODE, key, iv, blob, 13, blob.size - 13) ?: return null
-            return inflate(compressed)
+            return (inflate(compressed) as? InflateResult.Text)?.value
         }
         if (matchesVersion(body[0])) {
             decryptBlob(body)?.let { return it }

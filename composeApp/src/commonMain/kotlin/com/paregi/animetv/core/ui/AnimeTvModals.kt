@@ -235,21 +235,21 @@ internal fun AnimeTvModalScrim(
 @Composable
 private fun ModalWindowFocusRequestEffect(
     focusKey: Any?,
-    enabled: Boolean,
+    enabled: Boolean = true,
     isWindowFocused: Boolean,
     isTouch: Boolean,
-    requester: FocusRequester,
-    onAttempted: () -> Unit = {}
+    requester: FocusRequester
 ) {
+    var attempted by remember(focusKey, enabled) { mutableStateOf(false) }
     LaunchedEffect(focusKey, enabled, isWindowFocused) {
-        if (!enabled || !isWindowFocused) return@LaunchedEffect
-        onAttempted()
+        if (!enabled || attempted || !isWindowFocused) return@LaunchedEffect
         yield()
         val acquired = runCatching { requester.requestFocus() }.getOrDefault(false)
         if (!acquired && !isTouch) {
             withFrameNanos {}
             runCatching { requester.requestFocus() }
         }
+        attempted = true
     }
 }
 
@@ -484,14 +484,12 @@ fun ListOrderDialog(
     AnimeTvModalScrim(onDismiss = onDismiss) { animProgress, tokens, colors ->
         val isWindowFocused = LocalWindowInfo.current.isWindowFocused
         val hasEnabledItems = workingItems.any { it.enabled }
-        var emptyFocusAttempted by remember(workingItems) { mutableStateOf(false) }
         ModalWindowFocusRequestEffect(
             focusKey = workingItems,
-            enabled = !hasEnabledItems && !emptyFocusAttempted,
+            enabled = !hasEnabledItems,
             isWindowFocused = isWindowFocused,
             isTouch = tokens.isTouch,
-            requester = emptyListFocusRequester,
-            onAttempted = { emptyFocusAttempted = true }
+            requester = emptyListFocusRequester
         )
         val dialogWidth = (tokens.u * 40f).coerceAtMost(tokens.screenWidth * 0.90f)
         val dialogRadius = modalDialogRadius(tokens)
@@ -1020,14 +1018,11 @@ fun ConfirmDialog(
 
     AnimeTvModalScrim(onDismiss = onDismiss) { animProgress, tokens, _ ->
         val isWindowFocused = LocalWindowInfo.current.isWindowFocused
-        var initialFocusAttempted by remember { mutableStateOf(false) }
         ModalWindowFocusRequestEffect(
             focusKey = Unit,
-            enabled = !initialFocusAttempted,
             isWindowFocused = isWindowFocused,
             isTouch = tokens.isTouch,
-            requester = yesRequester,
-            onAttempted = { initialFocusAttempted = true }
+            requester = yesRequester
         )
         val baseWidth = if (tokens.portrait) tokens.vh * 36f else tokens.vw * 40f
         val dialogWidth = baseWidth.coerceAtMost(tokens.screenWidth * 0.90f)
@@ -1148,14 +1143,11 @@ fun AppUpdateDialog(
 
     AnimeTvModalScrim(onDismiss = onDismiss) { animProgress, tokens, colors ->
         val isWindowFocused = LocalWindowInfo.current.isWindowFocused
-        var initialFocusAttempted by remember { mutableStateOf(false) }
         ModalWindowFocusRequestEffect(
             focusKey = Unit,
-            enabled = !initialFocusAttempted,
             isWindowFocused = isWindowFocused,
             isTouch = tokens.isTouch,
-            requester = updateNowRequester,
-            onAttempted = { initialFocusAttempted = true }
+            requester = updateNowRequester
         )
         val baseWidth = if (tokens.portrait) tokens.vh * 40f else tokens.vw * 48f
         val dialogWidth = baseWidth.coerceAtMost(tokens.screenWidth * 0.90f)
@@ -1750,14 +1742,11 @@ fun AboutPopupDialog(
     val hasClickAction = onClick != null
     AnimeTvModalScrim(onDismiss = onDismiss) { animProgress, tokens, colors ->
         val isWindowFocused = LocalWindowInfo.current.isWindowFocused
-        var focusAttempted by remember(hasClickAction) { mutableStateOf(false) }
         ModalWindowFocusRequestEffect(
             focusKey = hasClickAction,
-            enabled = !focusAttempted,
             isWindowFocused = isWindowFocused,
             isTouch = tokens.isTouch,
-            requester = cardFocusRequester,
-            onAttempted = { focusAttempted = true }
+            requester = cardFocusRequester
         )
         val cardShape = RoundedCornerShape((tokens.u * 1.6f).coerceIn(14.dp, 22.dp))
         Column(
@@ -1915,16 +1904,6 @@ fun ImgPickerDialog(
 
     AnimeTvModalScrim(onDismiss = onDismiss) { animProgress, tokens, colors ->
         val isWindowFocused = LocalWindowInfo.current.isWindowFocused
-        val hasEnabledItems = workingItems.any { it.enabled }
-        var emptyFocusAttempted by remember(workingItems) { mutableStateOf(false) }
-        ModalWindowFocusRequestEffect(
-            focusKey = workingItems,
-            enabled = !hasEnabledItems && !emptyFocusAttempted,
-            isWindowFocused = isWindowFocused,
-            isTouch = tokens.isTouch,
-            requester = emptyListFocusRequester,
-            onAttempted = { emptyFocusAttempted = true }
-        )
         val baseWidth = if (tokens.portrait) tokens.vw * 84f else tokens.vw * 43f
         val dialogWidth = baseWidth.coerceAtMost(tokens.screenWidth * 0.94f)
         val dialogRadius = modalDialogRadius(tokens)

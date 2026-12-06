@@ -1323,16 +1323,18 @@ private fun buildPlaybackMediaItem(
     subtitles: List<SubtitleTrack>
 ): MediaItem {
     val subtitleConfigs = subtitles.map { track ->
-        val ext = track.url.substringBefore('?').substringAfterLast('.').lowercase()
-        val mimeType = when (track.mimeType?.lowercase()) {
-            "text/x-ssa", "text/x-ass", "application/x-ass" -> MimeTypes.TEXT_SSA
-            "application/x-subrip" -> MimeTypes.APPLICATION_SUBRIP
+        val ext = track.url.substringBefore('?').substringAfterLast('.').lowercase(Locale.ROOT)
+        val explicitMime = when (track.mimeType?.lowercase(Locale.ROOT)) {
+            "text/x-ssa", "text/x-ass", "text/ssa", "text/ass", "application/x-ssa", "application/x-ass" ->
+                MimeTypes.TEXT_SSA
+            "application/x-subrip", "text/srt" -> MimeTypes.APPLICATION_SUBRIP
             "text/vtt" -> MimeTypes.TEXT_VTT
-            else -> when (ext) {
-                "srt" -> MimeTypes.APPLICATION_SUBRIP
-                "ass", "ssa" -> MimeTypes.TEXT_SSA
-                else -> MimeTypes.TEXT_VTT
-            }
+            else -> null
+        }
+        val mimeType = when (ext) {
+            "srt" -> MimeTypes.APPLICATION_SUBRIP
+            "ass", "ssa" -> MimeTypes.TEXT_SSA
+            else -> explicitMime ?: MimeTypes.TEXT_VTT
         }
         MediaItem.SubtitleConfiguration.Builder(Uri.parse(track.url))
             .setMimeType(mimeType)
