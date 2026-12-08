@@ -3,6 +3,7 @@ package com.paregi.animetv.features.settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.hoverable
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -37,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -51,11 +54,13 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,7 +68,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.paregi.animetv.LocalNavigationSound
+import com.paregi.animetv.PlatformBackHandler
 import com.paregi.animetv.PlatformQrCode
+import com.paregi.animetv.isRepeatKeyDown
 import com.paregi.animetv.core.theme.ANIME_TV_THEME_IDS
 import com.paregi.animetv.core.theme.IconGlyphs
 import com.paregi.animetv.core.theme.LocalAnimeTvColors
@@ -205,12 +212,16 @@ internal fun SettingsScreen(
     val uriHandler = LocalUriHandler.current
     val inputModeManager = LocalInputModeManager.current
     val firstItemRequester = remember { FocusRequester() }
+    val panelFallbackRequester = remember { FocusRequester() }
     val groupRequesters = remember { List(8) { if (it == 0) firstItemRequester else FocusRequester() } }
     var focusedGroupIndex by remember { mutableIntStateOf(0) }
     var panelHasFocus by remember { mutableStateOf(false) }
+    var panelFallbackFocused by remember { mutableStateOf(false) }
     var lastFocusedRequester by remember { mutableStateOf<FocusRequester?>(null) }
 
+    val playClickSound = LocalNavigationSound.current
     val currentOnReloadNeeded by rememberUpdatedState(onReloadNeeded)
+    val currentOnClose by rememberUpdatedState(onClose)
 
     var activeValuePicker by remember { mutableStateOf<ValuePickerType?>(null) }
     var performanceDialog by remember { mutableStateOf(false) }
@@ -250,18 +261,37 @@ internal fun SettingsScreen(
         loginDialog != null ||
         logoutConfirmation != null
 
+    if (onClose != null) {
+        PlatformBackHandler(enabled = !anyDialogOpen) {
+            playClickSound()
+            currentOnClose?.invoke()
+        }
+    }
+
     LaunchedEffect(tokens.isTouch, tvLayout, inputModeManager.inputMode, anyDialogOpen) {
-        if (!anyDialogOpen &&
-            (!tokens.isTouch || tvLayout || inputModeManager.inputMode == InputMode.Keyboard) &&
-            !panelHasFocus
-        ) {
+        if (!anyDialogOpen && !panelHasFocus) {
             yield()
-            val targetRequester = lastFocusedRequester ?: firstItemRequester
-            val restored = runCatching { targetRequester.requestFocus() }.getOrDefault(false)
-            if (!restored && targetRequester !== firstItemRequester) {
-                val groupRestored = runCatching { groupRequesters[focusedGroupIndex].requestFocus() }.getOrDefault(false)
-                if (!groupRestored) {
-                    runCatching { firstItemRequester.requestFocus() }
+            val shouldFocusItem = !tokens.isTouch || tvLayout || inputModeManager.inputMode == InputMode.Keyboard
+            val acquired = if (shouldFocusItem) {
+                val targetRequester = lastFocusedRequester ?: firstItemRequester
+                val restored = runCatching { targetRequester.requestFocus() }.getOrDefault(false)
+                if (restored) {
+                    true
+                } else {
+                    withFrameNanos {}
+                    runCatching { targetRequester.requestFocus() }.getOrDefault(false) ||
+                        (targetRequester !== firstItemRequester && (
+                            runCatching { groupRequesters[focusedGroupIndex].requestFocus() }.getOrDefault(false) ||
+                                runCatching { firstItemRequester.requestFocus() }.getOrDefault(false)
+                            ))
+                }
+            } else {
+                false
+            }
+            if (!acquired && !panelHasFocus) {
+                withFrameNanos {}
+                if (!panelHasFocus) {
+                    runCatching { panelFallbackRequester.requestFocus() }
                 }
             }
         }
@@ -440,7 +470,6 @@ internal fun SettingsScreen(
     }
 
     val listState = rememberLazyListState()
-    val playClickSound = LocalNavigationSound.current
     val groupHeaderIndices = remember { listOf(0, 2, 4, 6, 8, 10, 12, 14) }
     val sectionSpacing = tokens.u * 1.0f
 
@@ -487,9 +516,11 @@ internal fun SettingsScreen(
                         jumpToSettingsGroup(1)
                         true
                     }
-                    Key.Escape -> if (onClose != null) {
-                        playClickSound()
-                        onClose()
+                    Key.Back, Key.Escape -> if (currentOnClose != null) {
+                        if (!event.isRepeatKeyDown()) {
+                            playClickSound()
+                            currentOnClose?.invoke()
+                        }
                         true
                     } else false
                     else -> false
@@ -497,6 +528,14 @@ internal fun SettingsScreen(
             }
             .background(SettingsScreenBg)
     ) {
+        Spacer(
+            modifier = Modifier
+                .size(0.dp)
+                .focusRequester(panelFallbackRequester)
+                .onFocusChanged { panelFallbackFocused = it.isFocused }
+                .focusProperties { canFocus = panelFallbackFocused || !panelHasFocus }
+                .focusable()
+        )
         SettingsPanelHeader(
             onBack = if (tokens.portrait && onClose != null) {
                 {
@@ -1360,14 +1399,12 @@ private fun DiagnosticLogsDialog(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val closeFocusRequester = remember { FocusRequester() }
+    val fallbackFocusRequester = remember { FocusRequester() }
+    var dialogHasFocus by remember { mutableStateOf(false) }
+    var fallbackFocused by remember { mutableStateOf(false) }
     var logsFocused by remember { mutableStateOf(false) }
     val logLines = remember(logs, loading) {
         if (loading) emptyList() else logs.lines()
-    }
-
-    LaunchedEffect(Unit) {
-        yield()
-        runCatching { closeFocusRequester.requestFocus() }
     }
 
     LaunchedEffect(loading, logLines.size) {
@@ -1381,15 +1418,49 @@ private fun DiagnosticLogsDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        val isWindowFocused = LocalWindowInfo.current.isWindowFocused
+        var initialFocusAttempted by remember { mutableStateOf(false) }
+        LaunchedEffect(isWindowFocused) {
+            if (isWindowFocused && !initialFocusAttempted) {
+                yield()
+                val acquired = runCatching { closeFocusRequester.requestFocus() }.getOrDefault(false)
+                if (!acquired) {
+                    withFrameNanos {}
+                    if (!runCatching { closeFocusRequester.requestFocus() }.getOrDefault(false) && !dialogHasFocus) {
+                        runCatching { fallbackFocusRequester.requestFocus() }
+                    }
+                }
+                initialFocusAttempted = true
+            }
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .onFocusChanged { dialogHasFocus = it.hasFocus }
                 .background(Color.Black.copy(alpha = 0.85f))
                 .pointerInput(onDismiss) {
                     detectTapGestures { onDismiss() }
+                }
+                .onKeyEvent { event ->
+                    if (event.type == KeyEventType.KeyDown &&
+                        !event.isRepeatKeyDown() &&
+                        (event.key == Key.Back || event.key == Key.Escape)
+                    ) {
+                        playClickSound()
+                        onDismiss()
+                        true
+                    } else false
                 },
             contentAlignment = Alignment.Center
         ) {
+            Spacer(
+                modifier = Modifier
+                    .size(0.dp)
+                    .focusRequester(fallbackFocusRequester)
+                    .onFocusChanged { fallbackFocused = it.isFocused }
+                    .focusProperties { canFocus = fallbackFocused || !dialogHasFocus }
+                    .focusable()
+            )
             val windowWidth = (tokens.vw * if (tokens.portrait) 92f else 82f).coerceAtMost(960.dp)
             val cornerRadius = (tokens.u * 2.2f).coerceIn(18.dp, 26.dp)
             val windowShape = RoundedCornerShape(cornerRadius)
@@ -1413,8 +1484,10 @@ private fun DiagnosticLogsDialog(
                         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         when (event.key) {
                             Key.Back, Key.Escape -> {
-                                playClickSound()
-                                onDismiss()
+                                if (!event.isRepeatKeyDown()) {
+                                    playClickSound()
+                                    onDismiss()
+                                }
                                 true
                             }
                             Key.PageUp -> {

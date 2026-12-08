@@ -88,6 +88,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
@@ -122,6 +123,7 @@ import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
 import coil3.size.Precision
 import com.paregi.animetv.LocalNavigationSound
+import com.paregi.animetv.isRepeatKeyDown
 import com.paregi.animetv.core.theme.AnimeTvThemeColors
 import com.paregi.animetv.core.theme.AnimeTvTokens
 import com.paregi.animetv.core.theme.IconGlyphs
@@ -215,18 +217,54 @@ internal fun AnimeTvModalScrim(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         val dialogKeyboardController = LocalSoftwareKeyboardController.current
+        val isWindowFocused = LocalWindowInfo.current.isWindowFocused
         SideEffect { keyboardControllerHolder[0] = dialogKeyboardController }
+        val fallbackFocusRequester = remember { FocusRequester() }
+        var modalHasFocus by remember { mutableStateOf(false) }
+        var fallbackFocused by remember { mutableStateOf(false) }
+
+        LaunchedEffect(isWindowFocused, modalHasFocus) {
+            if (isWindowFocused && !modalHasFocus) {
+                yield()
+                withFrameNanos {}
+                withFrameNanos {}
+                if (!modalHasFocus) {
+                    runCatching { fallbackFocusRequester.requestFocus() }
+                }
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .onFocusChanged { modalHasFocus = it.hasFocus }
                 .drawBehind {
                     drawRect(Color.Black, alpha = 0.7f * animProgress.value)
                 }
                 .pointerInput(Unit) {
                     detectTapGestures { dismissWithKeyboardHide() }
+                }
+                .onKeyEvent { event ->
+                    if (event.type == KeyEventType.KeyDown &&
+                        !event.isRepeatKeyDown() &&
+                        (event.key == Key.Back || event.key == Key.Escape)
+                    ) {
+                        dismissWithKeyboardHide()
+                        true
+                    } else {
+                        false
+                    }
                 },
             contentAlignment = Alignment.Center
         ) {
+            Box(
+                Modifier
+                    .size(0.dp)
+                    .focusRequester(fallbackFocusRequester)
+                    .onFocusChanged { fallbackFocused = it.isFocused }
+                    .focusProperties { canFocus = fallbackFocused || !modalHasFocus }
+                    .focusable()
+            )
             content(animProgress, tokens, colors)
         }
     }
@@ -523,11 +561,11 @@ fun ListOrderDialog(
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when (event.key) {
-                        Key.Back, Key.Escape -> {
+                        Key.Back, Key.Escape -> if (!event.isRepeatKeyDown()) {
                             playClickSound()
                             onDismiss()
                             true
-                        }
+                        } else true
                         Key.DirectionLeft -> {
                             if (workingItems.isEmpty()) return@onPreviewKeyEvent false
                             if (mode == ListOrderMode.ORDER) {
@@ -1044,9 +1082,13 @@ fun ConfirmDialog(
                     borderColor = ModalBorderColor
                 )
                 .onPreviewKeyEvent { event ->
-                    if (event.type == KeyEventType.KeyDown && (event.key == Key.Back || event.key == Key.Escape)) {
-                        playClickSound()
-                        onDismiss()
+                    if (event.type == KeyEventType.KeyDown &&
+                        (event.key == Key.Back || event.key == Key.Escape)
+                    ) {
+                        if (!event.isRepeatKeyDown()) {
+                            playClickSound()
+                            onDismiss()
+                        }
                         true
                     } else false
                 }
@@ -1169,9 +1211,13 @@ fun AppUpdateDialog(
                     borderColor = ModalBorderColor
                 )
                 .onPreviewKeyEvent { event ->
-                    if (event.type == KeyEventType.KeyDown && (event.key == Key.Back || event.key == Key.Escape)) {
-                        playClickSound()
-                        onDismiss()
+                    if (event.type == KeyEventType.KeyDown &&
+                        (event.key == Key.Back || event.key == Key.Escape)
+                    ) {
+                        if (!event.isRepeatKeyDown()) {
+                            playClickSound()
+                            onDismiss()
+                        }
                         true
                     } else false
                 }
@@ -1477,9 +1523,13 @@ internal fun TextPromptDialogContent(
                 borderColor = ModalBorderColor
             )
             .onPreviewKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown && (event.key == Key.Back || event.key == Key.Escape)) {
-                    playClickSound()
-                    dismissPrompt()
+                if (event.type == KeyEventType.KeyDown &&
+                    (event.key == Key.Back || event.key == Key.Escape)
+                ) {
+                    if (!event.isRepeatKeyDown()) {
+                        playClickSound()
+                        dismissPrompt()
+                    }
                     true
                 } else false
             }
@@ -1772,9 +1822,13 @@ fun AboutPopupDialog(
                     } else Modifier
                 )
                 .onPreviewKeyEvent { event ->
-                    if (event.type == KeyEventType.KeyDown && (event.key == Key.Back || event.key == Key.Escape)) {
-                        playClickSound()
-                        onDismiss()
+                    if (event.type == KeyEventType.KeyDown &&
+                        (event.key == Key.Back || event.key == Key.Escape)
+                    ) {
+                        if (!event.isRepeatKeyDown()) {
+                            playClickSound()
+                            onDismiss()
+                        }
                         true
                     } else false
                 }
@@ -1930,9 +1984,13 @@ fun ImgPickerDialog(
                     borderColor = ModalBorderColor
                 )
                 .onPreviewKeyEvent { event ->
-                    if (event.type == KeyEventType.KeyDown && (event.key == Key.Back || event.key == Key.Escape)) {
-                        playClickSound()
-                        onDismiss()
+                    if (event.type == KeyEventType.KeyDown &&
+                        (event.key == Key.Back || event.key == Key.Escape)
+                    ) {
+                        if (!event.isRepeatKeyDown()) {
+                            playClickSound()
+                            onDismiss()
+                        }
                         true
                     } else false
                 }

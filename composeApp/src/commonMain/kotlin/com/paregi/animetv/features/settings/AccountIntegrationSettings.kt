@@ -5,6 +5,7 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -31,6 +33,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,12 +49,14 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -67,6 +72,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.paregi.animetv.LocalNavigationSound
 import com.paregi.animetv.PlatformQrCode
+import com.paregi.animetv.isRepeatKeyDown
 import com.paregi.animetv.core.theme.IconGlyphs
 import com.paregi.animetv.core.theme.LocalAnimeTvColors
 import com.paregi.animetv.core.theme.LocalAnimeTvTokens
@@ -310,23 +316,55 @@ private fun MalPasswordLoginDialog(
     val passwordRequester = remember { FocusRequester() }
     val loginRequester = remember { FocusRequester() }
     val cancelRequester = remember { FocusRequester() }
-
-    LaunchedEffect(Unit) {
-        yield()
-        runCatching { usernameRequester.requestFocus() }
-    }
+    val fallbackRequester = remember { FocusRequester() }
+    var dialogHasFocus by remember { mutableStateOf(false) }
+    var fallbackFocused by remember { mutableStateOf(false) }
 
     Dialog(
         onDismissRequest = dismissDialog,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        val isWindowFocused = LocalWindowInfo.current.isWindowFocused
+        var initialFocusAttempted by remember { mutableStateOf(false) }
+        LaunchedEffect(isWindowFocused) {
+            if (isWindowFocused && !initialFocusAttempted) {
+                yield()
+                val acquired = runCatching { usernameRequester.requestFocus() }.getOrDefault(false)
+                if (!acquired) {
+                    withFrameNanos {}
+                    if (!runCatching { usernameRequester.requestFocus() }.getOrDefault(false) && !dialogHasFocus) {
+                        runCatching { fallbackRequester.requestFocus() }
+                    }
+                }
+                initialFocusAttempted = true
+            }
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .onFocusChanged { dialogHasFocus = it.hasFocus }
                 .background(Color.Black.copy(alpha = 0.7f * animProgress))
-                .pointerInput(dismissDialog) { detectTapGestures { dismissDialog() } },
+                .pointerInput(dismissDialog) { detectTapGestures { dismissDialog() } }
+                .onKeyEvent { event ->
+                    if (event.type == KeyEventType.KeyDown &&
+                        !event.isRepeatKeyDown() &&
+                        (event.key == Key.Back || event.key == Key.Escape)
+                    ) {
+                        playClickSound()
+                        dismissDialog()
+                        true
+                    } else false
+                },
             contentAlignment = Alignment.Center
         ) {
+            Spacer(
+                modifier = Modifier
+                    .size(0.dp)
+                    .focusRequester(fallbackRequester)
+                    .onFocusChanged { fallbackFocused = it.isFocused }
+                    .focusProperties { canFocus = fallbackFocused || !dialogHasFocus }
+                    .focusable()
+            )
             val baseWidth = if (tokens.portrait) tokens.vh * 36f else tokens.vw * 40f
             val dialogWidth = baseWidth.coerceAtMost(tokens.screenWidth * 0.90f)
             val dialogRadius = (tokens.u * 2.2f).coerceIn(18.dp, 26.dp)
@@ -353,8 +391,10 @@ private fun MalPasswordLoginDialog(
                     .pointerInput(Unit) { detectTapGestures {} }
                     .onPreviewKeyEvent { event ->
                         if (event.type == KeyEventType.KeyDown && (event.key == Key.Back || event.key == Key.Escape)) {
-                            playClickSound()
-                            dismissDialog()
+                            if (!event.isRepeatKeyDown()) {
+                                playClickSound()
+                                dismissDialog()
+                            }
                             true
                         } else false
                     }

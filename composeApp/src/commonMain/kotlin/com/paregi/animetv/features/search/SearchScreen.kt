@@ -91,6 +91,7 @@ import androidx.compose.ui.unit.dp
 import com.paregi.animetv.LocalNavigationSound
 import com.paregi.animetv.PlatformHighRefreshWhile
 import com.paregi.animetv.PlatformVoiceSearchButton
+import com.paregi.animetv.isRepeatKeyDown
 import com.paregi.animetv.core.theme.IconGlyphs
 import com.paregi.animetv.core.theme.LocalAnimeTvColors
 import com.paregi.animetv.core.theme.LocalAnimeTvTokens
@@ -484,7 +485,8 @@ internal fun SearchScreen(
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 if (!kwFocused && !clearHistoryConfirmation && pendingDeleteHistoryTerm == null &&
-                    event.key == Key.Escape
+                    !event.isRepeatKeyDown() &&
+                    (event.key == Key.Back || event.key == Key.Escape)
                 ) {
                     playClickSound()
                     onBack()

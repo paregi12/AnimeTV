@@ -1842,15 +1842,17 @@ fun AnimeTvApp(
         }
     }
 
+    val appBackEnabled = selectedEpisode != null || selectedAnime != null || playerPreviewAnime != null ||
+        profileChooserOpen || profileOptionsOpen || sidebarOpen || sidebarExitArmed ||
+        settingsOpen || section != Section.Home || navActionMenuSection != null ||
+        homeLayoutDialogOpen || myListLayoutDialogOpen || benchmarkSourceIndex != null ||
+        clearHistoryStage > 0 || trackingPrompt != null || playerTrackingDialogOpen ||
+        removeTrackingConfirm != null || pendingAppUpdate != null ||
+        closePlaybackConfirmation || exitConfirmation ||
+        (activeProfile != null && appSettings.exitMode != 0)
+
     PlatformBackHandler(
-        enabled = selectedEpisode != null || selectedAnime != null || playerPreviewAnime != null ||
-            profileChooserOpen || profileOptionsOpen || sidebarOpen || sidebarExitArmed ||
-            settingsOpen || section != Section.Home || navActionMenuSection != null ||
-            homeLayoutDialogOpen || myListLayoutDialogOpen || benchmarkSourceIndex != null ||
-            clearHistoryStage > 0 || trackingPrompt != null || playerTrackingDialogOpen ||
-            removeTrackingConfirm != null || pendingAppUpdate != null ||
-            closePlaybackConfirmation || exitConfirmation ||
-            (activeProfile != null && appSettings.exitMode != 0),
+        enabled = appBackEnabled,
         onBack = ::handleApplicationBack
     )
     PlatformPlaybackOrientation(landscape = selectedEpisode != null && activeProfile != null)
@@ -1936,7 +1938,9 @@ fun AnimeTvApp(
                                 .fillMaxSize()
                                 .onKeyEvent { event ->
                                     if (event.type == KeyEventType.KeyDown &&
-                                        event.key == Key.Escape &&
+                                        !event.isRepeatKeyDown() &&
+                                        (event.key == Key.Escape ||
+                                            (event.key == Key.Back && (appBackEnabled || escapeBackRegistry.hasActive()))) &&
                                         activeProfile != null &&
                                         !profileChooserOpen &&
                                         !profileOptionsOpen &&

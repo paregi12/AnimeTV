@@ -73,6 +73,7 @@ import coil3.request.ImageRequest
 import coil3.size.Precision
 import com.paregi.animetv.LocalNavigationSound
 import com.paregi.animetv.PlatformBackHandler
+import com.paregi.animetv.isRepeatKeyDown
 import com.paregi.animetv.core.theme.IconGlyphs
 import com.paregi.animetv.core.theme.LocalAnimeTvColors
 import com.paregi.animetv.core.theme.LocalAnimeTvTokens
@@ -376,7 +377,10 @@ internal fun DetailsScreen(
             .focusGroup()
             .onFocusChanged { hasPanelFocus = it.hasFocus }
             .onPreviewKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+                if (event.type == KeyEventType.KeyDown &&
+                    !event.isRepeatKeyDown() &&
+                    (event.key == Key.Back || event.key == Key.Escape)
+                ) {
                     playClickSound()
                     handleBack()
                     true
