@@ -1,4 +1,8 @@
 # Changelogs
+- **1.0.6**
+  - Added download progress bar and cancel controls for in-app updates
+  - Fixed Back button navigation in Settings and dialogs on FireTV
+  - Fixed releasing held OK/Enter immediately selecting an episode in the selector
 - **1.0.5**
   - Updated Gotaku source with mirror domains, captions, and download mirrors
   - Improved episode selector, profile PIN input, D-pad focus, and player controls
