@@ -64,6 +64,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -104,6 +105,7 @@ import com.paregi.animetv.core.ui.modalCardRadius
 import com.paregi.animetv.core.ui.modalDialogRadius
 import com.paregi.animetv.core.ui.modalWindowSurface
 import com.paregi.animetv.domain.Episode
+import com.paregi.animetv.isRepeatKeyDown
 import com.paregi.animetv.navigationClickable
 import com.paregi.animetv.navigationFocusable
 import kotlin.math.abs
@@ -268,6 +270,14 @@ internal fun EpisodeNavigatorDialog(
     AnimeTvModalScrim(onDismiss = onDismiss) { animProgress, tokens, colors ->
         val isTouch = tokens.isTouch
         val keyboardController = LocalSoftwareKeyboardController.current
+        val isWindowFocused = LocalWindowInfo.current.isWindowFocused
+        var confirmKeyActiveInDialog by remember { mutableStateOf(false) }
+
+        LaunchedEffect(isWindowFocused) {
+            if (!isWindowFocused) {
+                confirmKeyActiveInDialog = false
+            }
+        }
 
         LaunchedEffect(Unit) {
             if (isTouch) return@LaunchedEffect
@@ -443,25 +453,47 @@ internal fun EpisodeNavigatorDialog(
                 .focusProperties { onExit = { cancelFocusChange() } }
                 .focusGroup()
                 .onPreviewKeyEvent { event ->
-                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when (event.key) {
-                        Key.Back, Key.Escape -> {
-                            keyboardController?.hide()
-                            playClickSound()
-                            onDismiss()
-                            true
+                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> when (event.type) {
+                            KeyEventType.KeyDown -> {
+                                if (event.isRepeatKeyDown()) {
+                                    true
+                                } else {
+                                    confirmKeyActiveInDialog = true
+                                    false
+                                }
+                            }
+                            KeyEventType.KeyUp -> {
+                                val wasFreshPress = confirmKeyActiveInDialog
+                                confirmKeyActiveInDialog = false
+                                !wasFreshPress
+                            }
+                            else -> false
                         }
-                        Key.PageUp, Key.ChannelUp -> {
-                            playClickSound()
-                            pageEpisodeList(forward = false)
-                            true
+                        else -> {
+                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when (event.key) {
+                                Key.Back, Key.Escape -> {
+                                    if (!event.isRepeatKeyDown()) {
+                                        keyboardController?.hide()
+                                        playClickSound()
+                                        onDismiss()
+                                    }
+                                    true
+                                }
+                                Key.PageUp, Key.ChannelUp -> {
+                                    playClickSound()
+                                    pageEpisodeList(forward = false)
+                                    true
+                                }
+                                Key.PageDown, Key.ChannelDown -> {
+                                    playClickSound()
+                                    pageEpisodeList(forward = true)
+                                    true
+                                }
+                                else -> false
+                            }
                         }
-                        Key.PageDown, Key.ChannelDown -> {
-                            playClickSound()
-                            pageEpisodeList(forward = true)
-                            true
-                        }
-                        else -> false
                     }
                 }
         ) {

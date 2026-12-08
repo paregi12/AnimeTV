@@ -1044,7 +1044,11 @@ private fun DetailEpisodeStepper(
                 when (event.key) {
                     Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> when (event.type) {
                         KeyEventType.KeyDown -> {
-                            if (centerHoldJob?.isActive != true && !centerHoldTriggered) {
+                            if (!navigatorOpen &&
+                                !event.isRepeatKeyDown() &&
+                                centerHoldJob?.isActive != true &&
+                                !centerHoldTriggered
+                            ) {
                                 centerHoldJob = coroutineScope.launch {
                                     delay(450L)
                                     centerHoldJob = null
@@ -1059,7 +1063,7 @@ private fun DetailEpisodeStepper(
                             val hadPress = centerHoldJob != null || centerHoldTriggered
                             val wasTriggered = centerHoldTriggered
                             cancelCenterHold()
-                            if (hadPress && !wasTriggered) {
+                            if (!navigatorOpen && hadPress && !wasTriggered) {
                                 currentPlayClickSound.value()
                                 currentActiveEpisode.value?.let(currentOnPlay.value)
                             }
