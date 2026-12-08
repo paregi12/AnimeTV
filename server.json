@@ -1,14 +1,14 @@
 {
   "domain": "gotaku.to",
-  "update": "1.0.5",
-  "appnum": 10005,
-  "appver": "1.0.5",
+  "update": "1.0.6",
+  "appnum": 10006,
+  "appver": "1.0.6",
   "appsize": "33.3 MB",
-  "appurl": "https://github.com/paregi12/AnimeTV/releases/download/kmp-v1.0.5/animetv.apk",
-  "appnote": "- Updated Gotaku source with mirror domains, captions, and download mirrors\n- Improved episode selector, profile PIN input, D-pad focus, and player controls\n- Fixed security, caching, and playback stability issues",
-  "pcnum": 10005,
-  "pcver": "1.0.5",
+  "appurl": "https://github.com/paregi12/AnimeTV/releases/download/kmp-v1.0.6/animetv.apk",
+  "appnote": "- Added download progress bar and cancel controls for in-app updates\n- Fixed Back button navigation in Settings and dialogs on FireTV\n- Fixed releasing held OK/Enter immediately selecting an episode in the selector",
+  "pcnum": 10006,
+  "pcver": "1.0.6",
   "pcsize": "33.3 MB",
-  "pcurl": "https://github.com/paregi12/AnimeTV/releases/download/kmp-v1.0.5/animetv.apk",
-  "pcnote": "AnimeTV KMP 1.0.5 update"
+  "pcurl": "https://github.com/paregi12/AnimeTV/releases/download/kmp-v1.0.6/animetv.apk",
+  "pcnote": "AnimeTV KMP 1.0.6 update"
 }
