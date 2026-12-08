@@ -378,11 +378,12 @@ internal fun DetailsScreen(
             .onFocusChanged { hasPanelFocus = it.hasFocus }
             .onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown &&
-                    !event.isRepeatKeyDown() &&
                     (event.key == Key.Back || event.key == Key.Escape)
                 ) {
-                    playClickSound()
-                    handleBack()
+                    if (!event.isRepeatKeyDown()) {
+                        playClickSound()
+                        handleBack()
+                    }
                     true
                 } else false
             }

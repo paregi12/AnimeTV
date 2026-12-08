@@ -1938,9 +1938,9 @@ fun AnimeTvApp(
                                 .fillMaxSize()
                                 .onKeyEvent { event ->
                                     if (event.type == KeyEventType.KeyDown &&
-                                        !event.isRepeatKeyDown() &&
                                         (event.key == Key.Escape ||
-                                            (event.key == Key.Back && (appBackEnabled || escapeBackRegistry.hasActive()))) &&
+                                            (event.key == Key.Back &&
+                                                (event.isRepeatKeyDown() || appBackEnabled || escapeBackRegistry.hasActive()))) &&
                                         activeProfile != null &&
                                         !profileChooserOpen &&
                                         !profileOptionsOpen &&
@@ -1956,7 +1956,7 @@ fun AnimeTvApp(
                                         !exitConfirmation &&
                                         clearHistoryStage == 0
                                     ) {
-                                        if (!escapeBackRegistry.dispatch()) {
+                                        if (!event.isRepeatKeyDown() && !escapeBackRegistry.dispatch()) {
                                             handleApplicationBack()
                                         }
                                         true
@@ -3590,17 +3590,18 @@ fun AnimeTvApp(
                                 ) {
                                     val shadowsDisabled = LocalPerformanceEffects.current.getOrElse(2) { true }
                                     val settingsPanelWidth = if (portraitLayout) tokens.screenWidth else tokens.vw * 34f
+                                    val settingsActive = settingsOpen &&
+                                        pendingAppUpdate == null &&
+                                        !profileChooserOpen &&
+                                        !profileOptionsOpen &&
+                                        benchmarkSourceIndex == null &&
+                                        !exitConfirmation
                                     Surface(
                                         modifier = Modifier
                                             .width(settingsPanelWidth)
                                             .fillMaxHeight()
                                             .focusProperties {
-                                                canFocus = settingsOpen &&
-                                                    pendingAppUpdate == null &&
-                                                    !profileChooserOpen &&
-                                                    !profileOptionsOpen &&
-                                                    benchmarkSourceIndex == null &&
-                                                    !exitConfirmation
+                                                canFocus = settingsActive
                                             }
                                             .then(
                                                 if (!shadowsDisabled) {
@@ -3623,6 +3624,7 @@ fun AnimeTvApp(
                                             tvLayout = tvLayout,
                                             forceLinearLayout = true,
                                             onClose = ::closeSettings,
+                                            active = settingsActive,
                                             isAdminProfile = activeProfile?.prefix.isNullOrEmpty(),
                                             onReloadNeeded = { settingsReloadPending = true },
                                             currentVersionName = remember(appUpdateRepository) {

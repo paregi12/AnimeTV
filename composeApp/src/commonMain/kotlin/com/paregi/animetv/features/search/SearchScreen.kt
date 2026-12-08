@@ -485,11 +485,12 @@ internal fun SearchScreen(
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 if (!kwFocused && !clearHistoryConfirmation && pendingDeleteHistoryTerm == null &&
-                    !event.isRepeatKeyDown() &&
                     (event.key == Key.Back || event.key == Key.Escape)
                 ) {
-                    playClickSound()
-                    onBack()
+                    if (!event.isRepeatKeyDown()) {
+                        playClickSound()
+                        onBack()
+                    }
                     return@onPreviewKeyEvent true
                 }
                 val remotePadFocused = remoteKeyboardFocused || remoteKeypadFocused

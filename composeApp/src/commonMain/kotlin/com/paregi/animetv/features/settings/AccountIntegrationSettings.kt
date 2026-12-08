@@ -28,6 +28,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,6 +58,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -287,11 +289,11 @@ private fun MalPasswordLoginDialog(
     val colors = LocalAnimeTvColors.current
     val playClickSound = LocalNavigationSound.current
     val shadowsDisabled = LocalPerformanceEffects.current.performanceEffectDisabled(2)
-    val keyboardController = LocalSoftwareKeyboardController.current
+    val keyboardControllerHolder = remember { arrayOfNulls<SoftwareKeyboardController?>(1) }
     val currentOnDismiss by rememberUpdatedState(onDismiss)
-    val dismissDialog = remember(keyboardController) {
+    val dismissDialog = remember {
         {
-            keyboardController?.hide()
+            keyboardControllerHolder[0]?.hide()
             currentOnDismiss()
         }
     }
@@ -324,19 +326,22 @@ private fun MalPasswordLoginDialog(
         onDismissRequest = dismissDialog,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        val dialogKeyboardController = LocalSoftwareKeyboardController.current
         val isWindowFocused = LocalWindowInfo.current.isWindowFocused
-        var initialFocusAttempted by remember { mutableStateOf(false) }
-        LaunchedEffect(isWindowFocused) {
-            if (isWindowFocused && !initialFocusAttempted) {
+        SideEffect { keyboardControllerHolder[0] = dialogKeyboardController }
+        LaunchedEffect(isWindowFocused, submitting, dialogHasFocus) {
+            if (isWindowFocused && !submitting && !dialogHasFocus) {
                 yield()
                 val acquired = runCatching { usernameRequester.requestFocus() }.getOrDefault(false)
-                if (!acquired) {
+                if (!acquired && !dialogHasFocus) {
                     withFrameNanos {}
-                    if (!runCatching { usernameRequester.requestFocus() }.getOrDefault(false) && !dialogHasFocus) {
+                    if (!dialogHasFocus &&
+                        !runCatching { usernameRequester.requestFocus() }.getOrDefault(false) &&
+                        !dialogHasFocus
+                    ) {
                         runCatching { fallbackRequester.requestFocus() }
                     }
                 }
-                initialFocusAttempted = true
             }
         }
         Box(
@@ -347,11 +352,12 @@ private fun MalPasswordLoginDialog(
                 .pointerInput(dismissDialog) { detectTapGestures { dismissDialog() } }
                 .onKeyEvent { event ->
                     if (event.type == KeyEventType.KeyDown &&
-                        !event.isRepeatKeyDown() &&
                         (event.key == Key.Back || event.key == Key.Escape)
                     ) {
-                        playClickSound()
-                        dismissDialog()
+                        if (!event.isRepeatKeyDown()) {
+                            playClickSound()
+                            dismissDialog()
+                        }
                         true
                     } else false
                 },

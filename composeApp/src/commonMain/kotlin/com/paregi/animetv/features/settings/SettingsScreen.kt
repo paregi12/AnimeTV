@@ -201,6 +201,7 @@ internal fun SettingsScreen(
     tvLayout: Boolean = false,
     forceLinearLayout: Boolean = false,
     onClose: (() -> Unit)? = null,
+    active: Boolean = true,
     isAdminProfile: Boolean = true,
     onReloadNeeded: () -> Unit = {},
     currentVersionName: String = "",
@@ -262,16 +263,17 @@ internal fun SettingsScreen(
         logoutConfirmation != null
 
     if (onClose != null) {
-        PlatformBackHandler(enabled = !anyDialogOpen) {
+        PlatformBackHandler(enabled = active && !anyDialogOpen) {
             playClickSound()
             currentOnClose?.invoke()
         }
     }
 
-    LaunchedEffect(tokens.isTouch, tvLayout, inputModeManager.inputMode, anyDialogOpen) {
-        if (!anyDialogOpen && !panelHasFocus) {
+    LaunchedEffect(tokens.isTouch, tvLayout, inputModeManager.inputMode, active, anyDialogOpen) {
+        if (!active || anyDialogOpen) return@LaunchedEffect
+        val shouldFocusItem = !tokens.isTouch || tvLayout || inputModeManager.inputMode == InputMode.Keyboard
+        if (!panelHasFocus || (shouldFocusItem && panelFallbackFocused)) {
             yield()
-            val shouldFocusItem = !tokens.isTouch || tvLayout || inputModeManager.inputMode == InputMode.Keyboard
             val acquired = if (shouldFocusItem) {
                 val targetRequester = lastFocusedRequester ?: firstItemRequester
                 val restored = runCatching { targetRequester.requestFocus() }.getOrDefault(false)
@@ -516,7 +518,7 @@ internal fun SettingsScreen(
                         jumpToSettingsGroup(1)
                         true
                     }
-                    Key.Back, Key.Escape -> if (currentOnClose != null) {
+                    Key.Back, Key.Escape -> if (active && currentOnClose != null) {
                         if (!event.isRepeatKeyDown()) {
                             playClickSound()
                             currentOnClose?.invoke()
@@ -1419,18 +1421,19 @@ private fun DiagnosticLogsDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         val isWindowFocused = LocalWindowInfo.current.isWindowFocused
-        var initialFocusAttempted by remember { mutableStateOf(false) }
-        LaunchedEffect(isWindowFocused) {
-            if (isWindowFocused && !initialFocusAttempted) {
+        LaunchedEffect(isWindowFocused, dialogHasFocus) {
+            if (isWindowFocused && !dialogHasFocus) {
                 yield()
                 val acquired = runCatching { closeFocusRequester.requestFocus() }.getOrDefault(false)
-                if (!acquired) {
+                if (!acquired && !dialogHasFocus) {
                     withFrameNanos {}
-                    if (!runCatching { closeFocusRequester.requestFocus() }.getOrDefault(false) && !dialogHasFocus) {
+                    if (!dialogHasFocus &&
+                        !runCatching { closeFocusRequester.requestFocus() }.getOrDefault(false) &&
+                        !dialogHasFocus
+                    ) {
                         runCatching { fallbackFocusRequester.requestFocus() }
                     }
                 }
-                initialFocusAttempted = true
             }
         }
         Box(
@@ -1443,11 +1446,12 @@ private fun DiagnosticLogsDialog(
                 }
                 .onKeyEvent { event ->
                     if (event.type == KeyEventType.KeyDown &&
-                        !event.isRepeatKeyDown() &&
                         (event.key == Key.Back || event.key == Key.Escape)
                     ) {
-                        playClickSound()
-                        onDismiss()
+                        if (!event.isRepeatKeyDown()) {
+                            playClickSound()
+                            onDismiss()
+                        }
                         true
                     } else false
                 },

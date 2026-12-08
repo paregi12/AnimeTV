@@ -191,6 +191,7 @@ internal fun AnimeTvModalScrim(
 ) {
     val tokens = LocalAnimeTvTokens.current
     val colors = LocalAnimeTvColors.current
+    val playClickSound = LocalNavigationSound.current
     val animEnabled = tokens.tim3s > 0
     var visible by remember { mutableStateOf(!animEnabled) }
     if (animEnabled) {
@@ -246,10 +247,12 @@ internal fun AnimeTvModalScrim(
                 }
                 .onKeyEvent { event ->
                     if (event.type == KeyEventType.KeyDown &&
-                        !event.isRepeatKeyDown() &&
                         (event.key == Key.Back || event.key == Key.Escape)
                     ) {
-                        dismissWithKeyboardHide()
+                        if (!event.isRepeatKeyDown()) {
+                            playClickSound()
+                            dismissWithKeyboardHide()
+                        }
                         true
                     } else {
                         false
