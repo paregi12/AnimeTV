@@ -119,6 +119,7 @@ import com.paregi.animetv.domain.AnimeRepository
 import com.paregi.animetv.domain.AnimeTrackingState
 import com.paregi.animetv.domain.AppSettings
 import com.paregi.animetv.domain.AppUpdateCheckResult
+import com.paregi.animetv.domain.AppUpdateDownloadProgress
 import com.paregi.animetv.domain.AppUpdateDownloadResult
 import com.paregi.animetv.domain.AppUpdateInfo
 import com.paregi.animetv.domain.AppUpdateRepository
@@ -161,6 +162,7 @@ import com.paregi.animetv.features.search.SearchScreen
 import com.paregi.animetv.features.settings.SettingsScreen
 import com.paregi.animetv.features.settings.SourceMirrorBenchmarkDialog
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -313,6 +315,13 @@ fun AnimeTvApp(
 
     val coroutineScope = rememberCoroutineScope()
     var pendingAppUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+    var appUpdateDialogVisible by remember { mutableStateOf(false) }
+    var appUpdateDownloading by remember { mutableStateOf(false) }
+    var appUpdateDownloadProgress by remember { mutableStateOf<AppUpdateDownloadProgress?>(null) }
+    var appUpdateDownloadError by remember { mutableStateOf<String?>(null) }
+    var appUpdateDownloadJob by remember { mutableStateOf<Job?>(null) }
+    var appUpdateDownloadGeneration by remember { mutableIntStateOf(0) }
+    val showAppUpdateDialog = pendingAppUpdate != null && appUpdateDialogVisible
     var checkingForUpdate by remember { mutableStateOf(false) }
     var startupUpdateChecked by remember(appUpdateRepository) { mutableStateOf(false) }
     var didStartupPlaybackCacheSweep by remember { mutableStateOf(false) }
@@ -334,8 +343,10 @@ fun AnimeTvApp(
             is AppUpdateCheckResult.Available -> {
                 if (result.autoRemindDisabled) {
                     showToast("Update version ${result.update.versionName} is available...")
-                } else {
+                } else if (!appUpdateDownloading) {
+                    appUpdateDownloadError = null
                     pendingAppUpdate = result.update
+                    appUpdateDialogVisible = true
                 }
             }
             else -> Unit
@@ -343,13 +354,24 @@ fun AnimeTvApp(
     }
 
     fun checkForAppUpdates() {
+        if (appUpdateDownloading || appUpdateDownloadJob?.isActive == true) {
+            appUpdateDownloadError = null
+            appUpdateDialogVisible = true
+            return
+        }
         if (checkingForUpdate) return
         checkingForUpdate = true
         showToast("Checking for updates...")
         coroutineScope.launch {
             try {
                 when (val result = appUpdateRepository.checkForUpdate(cleanDownloadedApk = true)) {
-                    is AppUpdateCheckResult.Available -> pendingAppUpdate = result.update
+                    is AppUpdateCheckResult.Available -> {
+                        if (!appUpdateDownloading) {
+                            appUpdateDownloadError = null
+                            pendingAppUpdate = result.update
+                            appUpdateDialogVisible = true
+                        }
+                    }
                     AppUpdateCheckResult.UpToDate -> showToast("AnimeTV already up to date...")
                     is AppUpdateCheckResult.Error -> showToast(result.message)
                 }
@@ -360,18 +382,97 @@ fun AnimeTvApp(
     }
 
     fun downloadAppUpdate(update: AppUpdateInfo) {
-        pendingAppUpdate = null
-        showToast("Downloading Update...")
-        coroutineScope.launch {
-            when (val result = appUpdateRepository.downloadAndInstall(update)) {
-                is AppUpdateDownloadResult.Downloaded ->
-                    showToast("Update has been downloaded (${result.sizeLabel})")
-                AppUpdateDownloadResult.AlreadyInProgress ->
-                    showToast("Update already in progress")
-                is AppUpdateDownloadResult.Error ->
-                    showToast("Download Update Failed: ${result.message}")
+        if (appUpdateDownloadJob?.isActive == true || appUpdateDownloading) {
+            pendingAppUpdate = pendingAppUpdate ?: update
+            appUpdateDialogVisible = true
+            return
+        }
+        val gen = appUpdateDownloadGeneration + 1
+        appUpdateDownloadGeneration = gen
+        pendingAppUpdate = update
+        appUpdateDownloading = true
+        appUpdateDownloadProgress = null
+        appUpdateDownloadError = null
+        appUpdateDialogVisible = true
+        val job = coroutineScope.launch {
+            try {
+                when (
+                    val result = appUpdateRepository.downloadAndInstall(update) { progress ->
+                        if (appUpdateDownloadGeneration == gen && appUpdateDownloading) {
+                            appUpdateDownloadProgress = progress
+                        }
+                    }
+                ) {
+                    is AppUpdateDownloadResult.Downloaded -> {
+                        if (appUpdateDownloadGeneration == gen) {
+                            appUpdateDownloading = false
+                            appUpdateDownloadProgress = null
+                            appUpdateDownloadError = null
+                            appUpdateDialogVisible = false
+                            pendingAppUpdate = null
+                            showToast("Update has been downloaded (${result.sizeLabel})")
+                        }
+                    }
+                    AppUpdateDownloadResult.AlreadyInProgress -> {
+                        if (appUpdateDownloadGeneration == gen) {
+                            appUpdateDownloading = false
+                            appUpdateDownloadError = null
+                            if (!appUpdateDialogVisible) {
+                                pendingAppUpdate = null
+                            }
+                            showToast("Update already in progress")
+                        }
+                    }
+                    is AppUpdateDownloadResult.Error -> {
+                        if (appUpdateDownloadGeneration == gen) {
+                            appUpdateDownloading = false
+                            appUpdateDownloadProgress = null
+                            if (appUpdateDialogVisible) {
+                                appUpdateDownloadError = result.message
+                            } else {
+                                appUpdateDownloadError = null
+                                pendingAppUpdate = null
+                            }
+                            showToast("Download Update Failed: ${result.message}")
+                        }
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } finally {
+                if (appUpdateDownloadGeneration == gen) {
+                    appUpdateDownloadJob = null
+                    appUpdateDownloading = false
+                    appUpdateDownloadProgress = null
+                }
             }
         }
+        if (appUpdateDownloadGeneration == gen && job.isActive) {
+            appUpdateDownloadJob = job
+        }
+    }
+
+    fun hideAppUpdateDialog() {
+        appUpdateDownloadError = null
+        if (appUpdateDownloading) {
+            appUpdateDialogVisible = false
+            showToast("Downloading update in background...")
+        } else {
+            pendingAppUpdate = null
+            appUpdateDialogVisible = false
+        }
+    }
+
+    fun cancelAppUpdateDownload() {
+        appUpdateDownloadGeneration += 1
+        appUpdateDownloadJob?.cancel()
+        appUpdateDownloadJob = null
+        appUpdateDownloading = false
+        appUpdateDownloadProgress = null
+        appUpdateDownloadError = null
+        appUpdateDialogVisible = false
+        pendingAppUpdate = null
+        showToast("Update download cancelled")
     }
 
     fun selectMainSection(next: Section) {
@@ -1682,7 +1783,7 @@ fun AnimeTvApp(
 
     fun handleApplicationBack() {
         when {
-            pendingAppUpdate != null -> pendingAppUpdate = null
+            showAppUpdateDialog -> hideAppUpdateDialog()
             removeTrackingConfirm != null -> removeTrackingConfirm = null
             playerTrackingDialogOpen -> playerTrackingDialogOpen = false
             trackingPrompt != null -> trackingPrompt = null
@@ -1847,7 +1948,7 @@ fun AnimeTvApp(
         settingsOpen || section != Section.Home || navActionMenuSection != null ||
         homeLayoutDialogOpen || myListLayoutDialogOpen || benchmarkSourceIndex != null ||
         clearHistoryStage > 0 || trackingPrompt != null || playerTrackingDialogOpen ||
-        removeTrackingConfirm != null || pendingAppUpdate != null ||
+        removeTrackingConfirm != null || showAppUpdateDialog ||
         closePlaybackConfirmation || exitConfirmation ||
         (activeProfile != null && appSettings.exitMode != 0)
 
@@ -1944,7 +2045,7 @@ fun AnimeTvApp(
                                         activeProfile != null &&
                                         !profileChooserOpen &&
                                         !profileOptionsOpen &&
-                                        pendingAppUpdate == null &&
+                                        !showAppUpdateDialog &&
                                         benchmarkSourceIndex == null &&
                                         navActionMenuSection == null &&
                                         !homeLayoutDialogOpen &&
@@ -2076,7 +2177,7 @@ fun AnimeTvApp(
                                     trackingPrompt != null ||
                                     playerTrackingDialogOpen ||
                                     removeTrackingConfirm != null ||
-                                    pendingAppUpdate != null ||
+                                    showAppUpdateDialog ||
                                     closePlaybackConfirmation ||
                                     exitConfirmation
                                 val inWindowOverlayActive = settingsOpen ||
@@ -2244,7 +2345,7 @@ fun AnimeTvApp(
                                     trackingPrompt != null ||
                                     playerTrackingDialogOpen ||
                                     removeTrackingConfirm != null ||
-                                    pendingAppUpdate != null ||
+                                    showAppUpdateDialog ||
                                     closePlaybackConfirmation ||
                                     exitConfirmation
 
@@ -3591,7 +3692,7 @@ fun AnimeTvApp(
                                     val shadowsDisabled = LocalPerformanceEffects.current.getOrElse(2) { true }
                                     val settingsPanelWidth = if (portraitLayout) tokens.screenWidth else tokens.vw * 34f
                                     val settingsActive = settingsOpen &&
-                                        pendingAppUpdate == null &&
+                                        !showAppUpdateDialog &&
                                         !profileChooserOpen &&
                                         !profileOptionsOpen &&
                                         benchmarkSourceIndex == null &&
@@ -4024,23 +4125,33 @@ fun AnimeTvApp(
                                 }
                             }
 
-                            pendingAppUpdate?.let { update ->
-                                AppUpdateDialog(
-                                    update = update,
-                                    onUpdateNow = {
-                                        appUpdateRepository.setAutoUpdateDisabled(false)
-                                        downloadAppUpdate(update)
-                                    },
-                                    onLater = {
-                                        appUpdateRepository.setAutoUpdateDisabled(false)
-                                        pendingAppUpdate = null
-                                    },
-                                    onDontRemind = {
-                                        appUpdateRepository.setAutoUpdateDisabled(true)
-                                        pendingAppUpdate = null
-                                    },
-                                    onDismiss = { pendingAppUpdate = null }
-                                )
+                            if (showAppUpdateDialog) {
+                                pendingAppUpdate?.let { update ->
+                                    AppUpdateDialog(
+                                        update = update,
+                                        isDownloading = appUpdateDownloading,
+                                        downloadProgress = appUpdateDownloadProgress,
+                                        downloadError = appUpdateDownloadError,
+                                        onUpdateNow = {
+                                            appUpdateRepository.setAutoUpdateDisabled(false)
+                                            downloadAppUpdate(update)
+                                        },
+                                        onLater = {
+                                            appUpdateRepository.setAutoUpdateDisabled(false)
+                                            appUpdateDownloadError = null
+                                            pendingAppUpdate = null
+                                            appUpdateDialogVisible = false
+                                        },
+                                        onDontRemind = {
+                                            appUpdateRepository.setAutoUpdateDisabled(true)
+                                            appUpdateDownloadError = null
+                                            pendingAppUpdate = null
+                                            appUpdateDialogVisible = false
+                                        },
+                                        onCancelDownload = ::cancelAppUpdateDownload,
+                                        onDismiss = ::hideAppUpdateDialog
+                                    )
+                                }
                             }
 
                             AppToastOverlay(appToastMessage)

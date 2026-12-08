@@ -80,6 +80,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
@@ -132,6 +135,7 @@ import com.paregi.animetv.core.theme.LocalAnimeTvTokens
 import com.paregi.animetv.core.theme.LocalIconFont
 import com.paregi.animetv.core.theme.LocalPerformanceEffects
 import com.paregi.animetv.core.theme.fsSp
+import com.paregi.animetv.domain.AppUpdateDownloadProgress
 import com.paregi.animetv.domain.AppUpdateInfo
 import com.paregi.animetv.navigationClickable
 import com.paregi.animetv.navigationFocusable
@@ -141,6 +145,8 @@ import kotlinx.coroutines.yield
 
 private val DIALOG_BR_REGEX = Regex("(?i)<br\\s*/?>")
 private val DIALOG_C_TAG_REGEX = Regex("(?i)<c>.*?</c>")
+private const val BYTES_PER_KIB = 1024L
+private const val BYTES_PER_MIB = 1024L * 1024L
 
 internal val ModalWindowBg = Color(0xFF0E0E10)
 internal val ModalCardBg = Color(0xFF1C1C1E)
@@ -1163,9 +1169,13 @@ fun ConfirmDialog(
 @Composable
 fun AppUpdateDialog(
     update: AppUpdateInfo,
+    isDownloading: Boolean = false,
+    downloadProgress: AppUpdateDownloadProgress? = null,
+    downloadError: String? = null,
     onUpdateNow: () -> Unit,
     onLater: () -> Unit,
     onDontRemind: () -> Unit,
+    onCancelDownload: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val shadowsDisabled = LocalPerformanceEffects.current.getOrElse(2) { true }
@@ -1173,6 +1183,8 @@ fun AppUpdateDialog(
     val updateNowRequester = remember { FocusRequester() }
     val laterRequester = remember { FocusRequester() }
     val dontRemindRequester = remember { FocusRequester() }
+    val hideRequester = remember { FocusRequester() }
+    val cancelRequester = remember { FocusRequester() }
     val changelogScroll = rememberScrollState()
     val changelogScope = rememberCoroutineScope()
     var changelogFocused by remember { mutableStateOf(false) }
@@ -1189,10 +1201,10 @@ fun AppUpdateDialog(
     AnimeTvModalScrim(onDismiss = onDismiss) { animProgress, tokens, colors ->
         val isWindowFocused = LocalWindowInfo.current.isWindowFocused
         ModalWindowFocusRequestEffect(
-            focusKey = Unit,
+            focusKey = isDownloading,
             isWindowFocused = isWindowFocused,
             isTouch = tokens.isTouch,
-            requester = updateNowRequester
+            requester = if (isDownloading) hideRequester else updateNowRequester
         )
         val baseWidth = if (tokens.portrait) tokens.vh * 40f else tokens.vw * 48f
         val dialogWidth = baseWidth.coerceAtMost(tokens.screenWidth * 0.90f)
@@ -1290,7 +1302,52 @@ fun AppUpdateDialog(
                 )
             }
 
-            if (tokens.portrait) {
+            if (isDownloading) {
+                AppUpdateDownloadProgressPanel(
+                    downloadProgress = downloadProgress,
+                    tokens = tokens,
+                    colors = colors,
+                    cardShape = cardShape
+                )
+            } else if (!downloadError.isNullOrBlank()) {
+                Text(
+                    text = downloadError,
+                    color = Color(0xFFFF7A7A),
+                    fontSize = fsSp(tokens.fs13),
+                    lineHeight = fsSp(tokens.fs13) * 1.25f,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = tokens.u * 1.2f, vertical = tokens.u * 0.4f)
+                )
+            }
+
+            if (isDownloading) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min)
+                        .padding(tokens.u * 1f),
+                    horizontalArrangement = Arrangement.spacedBy(tokens.u * 0.8f, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    DialogActionButton(
+                        label = "Hide",
+                        focusRequester = hideRequester,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        onClick = onDismiss
+                    )
+                    DialogActionButton(
+                        label = "Cancel",
+                        focusRequester = cancelRequester,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        onClick = onCancelDownload
+                    )
+                }
+            } else if (tokens.portrait) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1330,17 +1387,139 @@ fun AppUpdateDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     allActions.forEach { (label, requester, action) ->
-                            DialogActionButton(
-                                label = label,
-                                focusRequester = requester,
-                                modifier = Modifier.weight(1f).fillMaxHeight(),
-                                onClick = action
-                            )
-                        }
+                        DialogActionButton(
+                            label = label,
+                            focusRequester = requester,
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                            onClick = action
+                        )
+                    }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun AppUpdateDownloadProgressPanel(
+    downloadProgress: AppUpdateDownloadProgress?,
+    tokens: AnimeTvTokens,
+    colors: AnimeTvThemeColors,
+    cardShape: RoundedCornerShape
+) {
+    val trackHeight = (tokens.u * 0.65f).coerceIn(6.dp, 10.dp)
+    val statusLabel = formatUpdateProgressLabel(downloadProgress)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = tokens.u * 1.0f, end = tokens.u * 1.0f, top = tokens.u * 0.8f)
+            .clip(cardShape)
+            .background(ModalCardBg)
+            .border(1.dp, ModalBorderColor, cardShape)
+            .padding(horizontal = tokens.u * 1.4f, vertical = tokens.u * 1.0f),
+        verticalArrangement = Arrangement.spacedBy(tokens.u * 0.65f)
+    ) {
+        Text(
+            text = statusLabel,
+            color = Color.White,
+            fontSize = fsSp(tokens.fs14),
+            lineHeight = fsSp(tokens.fs14) * 1.25f,
+            fontWeight = FontWeight.Medium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(trackHeight)
+                .clip(CircleShape)
+                .background(Color(0xFF2C2C32))
+        ) {
+            if (downloadProgress != null && downloadProgress.totalBytes > 0L) {
+                val targetFraction =
+                    (downloadProgress.downloadedBytes.toDouble() / downloadProgress.totalBytes.toDouble())
+                        .toFloat()
+                        .coerceIn(0f, 1f)
+                val animatedFraction by animateFloatAsState(
+                    targetValue = targetFraction,
+                    animationSpec = if (tokens.tim2s > 0) {
+                        tween(durationMillis = tokens.tim2s, easing = tokens.easing)
+                    } else {
+                        snap()
+                    },
+                    label = "app-update-progress"
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(animatedFraction.coerceIn(0f, 1f))
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .background(colors.accent1)
+                )
+            } else {
+                val sweepFraction = 0.36f
+                val sweepProgressState: State<Float> = if (tokens.tim10s > 0) {
+                    val transition = rememberInfiniteTransition(label = "app-update-indeterminate")
+                    transition.animateFloat(
+                        initialValue = -sweepFraction,
+                        targetValue = 1f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(durationMillis = 1200, easing = LinearEasing),
+                            repeatMode = RepeatMode.Restart
+                        ),
+                        label = "app-update-sweep"
+                    )
+                } else {
+                    remember { mutableFloatStateOf(0.32f) }
+                }
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val barWidth = size.width * sweepFraction
+                    val startX = size.width * sweepProgressState.value
+                    val corner = CornerRadius(size.height / 2f, size.height / 2f)
+                    drawRoundRect(
+                        color = colors.accent1,
+                        topLeft = Offset(startX, 0f),
+                        size = Size(barWidth, size.height),
+                        cornerRadius = corner
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun formatUpdateProgressLabel(progress: AppUpdateDownloadProgress?): String {
+    if (progress == null) return "Starting download..."
+    val downloaded = progress.downloadedBytes.coerceAtLeast(0L)
+    val total = progress.totalBytes
+    if (total > 0L) {
+        val clamped = downloaded.coerceAtMost(total)
+        val percent = ((clamped.toDouble() / total.toDouble()) * 100.0).toInt().coerceIn(0, 100)
+        return if (total >= BYTES_PER_MIB) {
+            "Downloading update... $percent% (${formatUpdateMegabytes(clamped)} / ${formatUpdateMegabytes(total)} MB)"
+        } else {
+            val downloadedKb = if (clamped == 0L) 0L else maxOf(1L, clamped / BYTES_PER_KIB)
+            val totalKb = maxOf(1L, total / BYTES_PER_KIB)
+            "Downloading update... $percent% ($downloadedKb / $totalKb KB)"
+        }
+    }
+    if (downloaded <= 0L) return "Starting download..."
+    return if (downloaded >= BYTES_PER_MIB) {
+        "Downloading update... ${formatUpdateMegabytes(downloaded)} MB"
+    } else {
+        "Downloading update... ${maxOf(1L, downloaded / BYTES_PER_KIB)} KB"
+    }
+}
+
+private fun formatUpdateMegabytes(bytes: Long): String {
+    val clamped = bytes.coerceAtLeast(0L)
+    val whole = clamped / BYTES_PER_MIB
+    val rem = clamped % BYTES_PER_MIB
+    val tenths = (rem * 10L + BYTES_PER_MIB / 2L) / BYTES_PER_MIB
+    val adjustedWhole = whole + tenths / 10L
+    val adjustedTenth = tenths % 10L
+    return "$adjustedWhole.$adjustedTenth"
 }
 
 @Composable

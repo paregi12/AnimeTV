@@ -27,6 +27,12 @@ sealed interface AppUpdateDownloadResult {
     data class Error(val message: String) : AppUpdateDownloadResult
 }
 
+/** Progress snapshot emitted while downloading an update APK (`totalBytes <= 0L` if unknown). */
+data class AppUpdateDownloadProgress(
+    val downloadedBytes: Long,
+    val totalBytes: Long
+)
+
 /** Checks, downloads, and installs self-hosted APK updates for the current platform. */
 interface AppUpdateRepository {
     fun currentVersionName(): String = ""
@@ -34,6 +40,9 @@ interface AppUpdateRepository {
     suspend fun checkForUpdate(cleanDownloadedApk: Boolean = false): AppUpdateCheckResult =
         AppUpdateCheckResult.UpToDate
     fun setAutoUpdateDisabled(disabled: Boolean) {}
-    suspend fun downloadAndInstall(update: AppUpdateInfo): AppUpdateDownloadResult =
+    suspend fun downloadAndInstall(
+        update: AppUpdateInfo,
+        onProgress: (AppUpdateDownloadProgress) -> Unit = {}
+    ): AppUpdateDownloadResult =
         AppUpdateDownloadResult.Error("In-app updates are unavailable on this platform")
 }

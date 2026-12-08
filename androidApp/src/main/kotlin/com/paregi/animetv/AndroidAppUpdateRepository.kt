@@ -8,16 +8,25 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
 import com.paregi.animetv.domain.AppUpdateCheckResult
+import com.paregi.animetv.domain.AppUpdateDownloadProgress
 import com.paregi.animetv.domain.AppUpdateDownloadResult
 import com.paregi.animetv.domain.AppUpdateInfo
 import com.paregi.animetv.domain.AppUpdateRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
@@ -85,7 +94,10 @@ class AndroidAppUpdateRepository(
             }
         }
 
-    override suspend fun downloadAndInstall(update: AppUpdateInfo): AppUpdateDownloadResult {
+    override suspend fun downloadAndInstall(
+        update: AppUpdateInfo,
+        onProgress: (AppUpdateDownloadProgress) -> Unit
+    ): AppUpdateDownloadResult {
         if (!downloading.compareAndSet(false, true)) {
             return AppUpdateDownloadResult.AlreadyInProgress
         }
@@ -96,54 +108,92 @@ class AndroidAppUpdateRepository(
                 return AppUpdateDownloadResult.Error("Allow 'Install unknown apps' for AnimeTV and retry")
             }
             val sizeLabel = withContext(Dispatchers.IO) {
+                currentCoroutineContext().ensureActive()
                 partFile.parentFile?.mkdirs()
                 partFile.delete()
                 apkFile.delete()
-                val totalBytes = networkStack.execute(
-                    url = update.apkUrl,
-                    connectTimeoutMs = 20_000,
-                    readTimeoutMs = 60_000
-                ).use { response ->
-                    val status = response.responseCode
-                    check(status in 200..299) { "HTTP $status" }
-                    val stream = checkNotNull(response.inputStream) { "Empty download stream" }
-                    stream.use { input ->
-                        FileOutputStream(partFile).use { output ->
-                            val buffer = ByteArray(DOWNLOAD_BUFFER_SIZE)
-                            val header = ByteArray(2)
-                            var headerLen = 0
-                            var written = 0L
-                            var checkedMagic = false
-                            while (true) {
-                                val read = input.read(buffer)
-                                if (read < 0) break
-                                if (read == 0) continue
-                                if (!checkedMagic) {
-                                    val toCopy = minOf(read, 2 - headerLen)
-                                    System.arraycopy(buffer, 0, header, headerLen, toCopy)
-                                    headerLen += toCopy
-                                    if (headerLen == 2) {
-                                        check(header[0] == ZIP_MAGIC_P && header[1] == ZIP_MAGIC_K) {
-                                            "Downloaded file is not a valid APK"
-                                        }
-                                        checkedMagic = true
-                                    }
+                val (writtenBytes, knownTotalBytes) = runInterruptible {
+                    networkStack.execute(
+                        url = update.apkUrl,
+                        connectTimeoutMs = 20_000,
+                        readTimeoutMs = 60_000
+                    )
+                }.use { response ->
+                    currentCoroutineContext().ensureActive()
+                    coroutineScope {
+                        val closingNormally = AtomicBoolean(false)
+                        val closeWatcher = launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
+                            try {
+                                awaitCancellation()
+                            } finally {
+                                if (!closingNormally.get()) {
+                                    runCatching { response.close() }
                                 }
-                                output.write(buffer, 0, read)
-                                written += read
                             }
-                            output.fd.sync()
-                            check(written > 0L) { "Downloaded APK is empty" }
-                            check(checkedMagic) { "Downloaded file is not a valid APK" }
-                            written
+                        }
+                        try {
+                            val status = response.responseCode
+                            check(status in 200..299) { "HTTP $status" }
+                            val totalBytes = response.getHeaderFieldLong("Content-Length", -1L)
+                                .takeIf { it > 0L } ?: -1L
+                            val stream = checkNotNull(response.inputStream) { "Empty download stream" }
+                            stream.use { input ->
+                                emitProgress(onProgress, 0L, totalBytes)
+                                var lastEmitMs = SystemClock.elapsedRealtime()
+                                FileOutputStream(partFile).use { output ->
+                                    val buffer = ByteArray(DOWNLOAD_BUFFER_SIZE)
+                                    val header = ByteArray(2)
+                                    var headerLen = 0
+                                    var written = 0L
+                                    var checkedMagic = false
+                                    while (true) {
+                                        currentCoroutineContext().ensureActive()
+                                        val read = runInterruptible { input.read(buffer) }
+                                        if (read < 0) break
+                                        if (read == 0) continue
+                                        if (!checkedMagic) {
+                                            val toCopy = minOf(read, 2 - headerLen)
+                                            System.arraycopy(buffer, 0, header, headerLen, toCopy)
+                                            headerLen += toCopy
+                                            if (headerLen == 2) {
+                                                check(header[0] == ZIP_MAGIC_P && header[1] == ZIP_MAGIC_K) {
+                                                    "Downloaded file is not a valid APK"
+                                                }
+                                                checkedMagic = true
+                                            }
+                                        }
+                                        output.write(buffer, 0, read)
+                                        written += read
+                                        val now = SystemClock.elapsedRealtime()
+                                        if (now - lastEmitMs >= PROGRESS_EMIT_INTERVAL_MS) {
+                                            emitProgress(onProgress, written, totalBytes)
+                                            lastEmitMs = SystemClock.elapsedRealtime()
+                                        }
+                                    }
+                                    output.fd.sync()
+                                    check(written > 0L) { "Downloaded APK is empty" }
+                                    check(checkedMagic) { "Downloaded file is not a valid APK" }
+                                    written to totalBytes
+                                }
+                            }
+                        } finally {
+                            closingNormally.set(true)
+                            closeWatcher.cancel()
                         }
                     }
                 }
+                currentCoroutineContext().ensureActive()
                 if (!partFile.renameTo(apkFile)) {
                     partFile.copyTo(apkFile, overwrite = true)
                     partFile.delete()
                 }
-                formatDownloadSize(totalBytes)
+                val finalTotal = if (knownTotalBytes > 0L) {
+                    maxOf(writtenBytes, knownTotalBytes)
+                } else {
+                    writtenBytes
+                }
+                emitProgress(onProgress, writtenBytes, finalTotal)
+                formatDownloadSize(writtenBytes)
             }
             val installed = if (ensurePackageInstallAllowed()) {
                 withContext(Dispatchers.Main) { launchApkInstaller(apkFile) }
@@ -156,14 +206,29 @@ class AndroidAppUpdateRepository(
             } else {
                 AppUpdateDownloadResult.Downloaded(sizeLabel)
             }
-        } catch (error: Exception) {
-            if (error is CancellationException) throw error
-            Log.w(TAG, "Failed to download or launch update APK", error)
+        } catch (error: CancellationException) {
             runCatching { partFile.delete() }
             runCatching { apkFile.delete() }
+            throw error
+        } catch (error: Exception) {
+            runCatching { partFile.delete() }
+            runCatching { apkFile.delete() }
+            // Unblocking input.read via response.close() surfaces as an IO exception on cancel.
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Failed to download or launch update APK", error)
             AppUpdateDownloadResult.Error(error.message ?: "Download failed")
         } finally {
             downloading.set(false)
+        }
+    }
+
+    private suspend fun emitProgress(
+        onProgress: (AppUpdateDownloadProgress) -> Unit,
+        downloadedBytes: Long,
+        totalBytes: Long
+    ) {
+        withContext(Dispatchers.Main.immediate) {
+            onProgress(AppUpdateDownloadProgress(downloadedBytes, totalBytes))
         }
     }
 
@@ -261,6 +326,7 @@ class AndroidAppUpdateRepository(
         private const val UPDATE_PART_NAME = "update.apk.part"
         private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
         private const val DOWNLOAD_BUFFER_SIZE = 64 * 1024
+        private const val PROGRESS_EMIT_INTERVAL_MS = 120L
         private const val ZIP_MAGIC_P = 0x50.toByte()
         private const val ZIP_MAGIC_K = 0x4B.toByte()
         private const val TAG = "AnimeTVUpdate"
