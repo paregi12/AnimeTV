@@ -952,7 +952,7 @@ internal fun SettingsScreen(
                         )
                         add(
                             SettingsCardItem.Value(
-                                item = SettingValue("Discord Server", "") { aboutUri = "https://discord.gg/M76sBtFpH" },
+                                item = SettingValue("Discord Server", "") { aboutUri = "https://discord.gg/T2nQkd3rQV" },
                                 modifier = groupRowModifier(7)
                             )
                         )
