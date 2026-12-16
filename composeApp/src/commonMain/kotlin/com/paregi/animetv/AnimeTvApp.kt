@@ -1405,8 +1405,7 @@ fun AnimeTvApp(
 
     val hardSubOnlyPreference = !appSettings.preferDub &&
         playbackStreamOverride == null &&
-        selectedAnime?.sourceIndex != SourceCatalog.REANIME_INDEX &&
-        appSettings.subtitleLanguage == "hard"
+        prefersHardSub(appSettings.subtitleLanguage)
 
     LaunchedEffect(
         appSettings.preferDub,
@@ -1457,8 +1456,7 @@ fun AnimeTvApp(
         fun requestIsCurrent(): Boolean {
             val currentHardSub = !appSettings.preferDub &&
                 playbackStreamOverride == null &&
-                selectedAnime?.sourceIndex != SourceCatalog.REANIME_INDEX &&
-                appSettings.subtitleLanguage == "hard"
+                prefersHardSub(appSettings.subtitleLanguage)
             val currentMirror = playbackMirrorOverride ?: appSettings.mirrorServer
             return selectedEpisode?.id == episode.id &&
                 appSettings.selectedSource == requestedSource &&
@@ -2616,8 +2614,7 @@ fun AnimeTvApp(
                                                                     val requestedStreamType = playbackStreamOverride ?: when {
                                                                         appSettings.preferDub && targetNext.hasDub -> PlaybackStreamType.DUB
                                                                         !appSettings.preferDub &&
-                                                                            selectedAnime?.sourceIndex != SourceCatalog.REANIME_INDEX &&
-                                                                            appSettings.subtitleLanguage == "hard" &&
+                                                                            prefersHardSub(appSettings.subtitleLanguage) &&
                                                                             targetNext.hasSub -> PlaybackStreamType.SUB
                                                                         else -> null
                                                                     }
@@ -2792,8 +2789,11 @@ fun AnimeTvApp(
                                                 }
                                             } else {
                                                 val errorStreamType = playbackStreamOverride
-                                                    ?: if (appSettings.preferDub && activeEpisode.hasDub) PlaybackStreamType.DUB
-                                                    else PlaybackStreamType.SUB
+                                                    ?: when {
+                                                        appSettings.preferDub && activeEpisode.hasDub -> PlaybackStreamType.DUB
+                                                        prefersHardSub(appSettings.subtitleLanguage) && activeEpisode.hasSub -> PlaybackStreamType.SUB
+                                                        else -> PlaybackStreamType.SOFTSUB
+                                                    }
                                                 val errorStreamServers = when (activeAnime?.sourceIndex) {
                                                     SourceCatalog.GOTAKU_INDEX -> listOf("Server 1", "Download")
                                                     SourceCatalog.REANIME_INDEX -> listOf("HD-1", "HD-2")
@@ -4158,6 +4158,9 @@ fun AnimeTvApp(
         }
     }
 }
+
+private fun prefersHardSub(subtitleLanguage: String): Boolean =
+    subtitleLanguage.isBlank() || subtitleLanguage.equals("hard", ignoreCase = true)
 
 private fun formatPlaybackEpisodeLabel(episode: Episode): String {
     val defaultTitle = "Episode ${episode.number}"

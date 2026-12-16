@@ -52,6 +52,7 @@ internal class ReAnimePlaybackResolver(
         episodeId: String,
         preferDub: Boolean,
         mirrorIndex: Int,
+        subtitleLanguage: String = "",
         requestedStreamType: PlaybackStreamType? = null,
         source: CatalogSource
     ): PlaybackChoice = coroutineScope {
@@ -100,7 +101,12 @@ internal class ReAnimePlaybackResolver(
             if (hasDub) add(PlaybackStreamType.DUB)
         }.distinct()
 
-        val wantDub = when (requestedStreamType) {
+        val effectiveRequestedType = requestedStreamType ?: when {
+            preferDub -> PlaybackStreamType.DUB
+            subtitleLanguage.isBlank() || subtitleLanguage.equals("hard", ignoreCase = true) -> PlaybackStreamType.SUB
+            else -> null
+        }
+        val wantDub = when (effectiveRequestedType) {
             PlaybackStreamType.DUB -> true
             PlaybackStreamType.SUB, PlaybackStreamType.SOFTSUB -> false
             null -> preferDub
@@ -108,10 +114,7 @@ internal class ReAnimePlaybackResolver(
         val audioServers = if (wantDub) dubServers else subServers
         val preferredServers = when {
             wantDub -> dubServers
-            requestedStreamType == PlaybackStreamType.SUB -> {
-                if (hasHardSub) hardSubServers
-                else softSubServers.sortedBy { it.optSourceFlag("softsub") }
-            }
+            effectiveRequestedType == PlaybackStreamType.SUB && hasHardSub -> hardSubServers
             else -> softSubServers.sortedByDescending { it.optSourceFlag("softsub") }
                 .ifEmpty { hardSubServers }
         }

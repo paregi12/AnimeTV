@@ -426,7 +426,8 @@ internal class GotakuPlaybackResolver(
     ): List<AudioMode> {
         val effectiveType = requestedStreamType ?: when {
             preferDub -> PlaybackStreamType.DUB
-            subtitleLanguage.equals("hard", ignoreCase = true) && hasSub -> PlaybackStreamType.SUB
+            (subtitleLanguage.isBlank() || subtitleLanguage.equals("hard", ignoreCase = true)) && hasSub ->
+                PlaybackStreamType.SUB
             else -> null
         }
         if (flags != null) {

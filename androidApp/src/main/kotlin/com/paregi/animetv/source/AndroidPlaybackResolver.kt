@@ -56,6 +56,7 @@ internal class AndroidPlaybackResolver(
                 episodeId = episodeId,
                 preferDub = preferDub,
                 mirrorIndex = mirrorIndex,
+                subtitleLanguage = subtitleLanguage,
                 requestedStreamType = requestedStreamType,
                 source = source
             )
