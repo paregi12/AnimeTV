@@ -55,8 +55,6 @@ internal class GotakuPlaybackResolver(
 
         var lastError: Exception? = null
         for (mode in modes) {
-            val baseLabel = if (mode.streamType == PlaybackStreamType.DUB) "Gotaku Dub" else "Gotaku Sub"
-            val downloadLabel = "$baseLabel (Download)"
             val loadedPages = mutableListOf<ResolvedEmbedPage>()
 
             for (serverIdx in orderedServerIndices) {
@@ -111,8 +109,6 @@ internal class GotakuPlaybackResolver(
                 if (preferDownload) {
                     if (downloadUrl != null) {
                         val serverNames = buildServerNames(
-                            baseLabel = baseLabel,
-                            downloadLabel = downloadLabel,
                             serverNumbers = serverNumbers,
                             includeMainForSingle = mainAttrs != null,
                             includeDownload = true
@@ -130,8 +126,6 @@ internal class GotakuPlaybackResolver(
                 } else {
                     if (mainAttrs != null) {
                         val serverNames = buildServerNames(
-                            baseLabel = baseLabel,
-                            downloadLabel = downloadLabel,
                             serverNumbers = serverNumbers,
                             includeMainForSingle = true,
                             includeDownload = downloadUrl != null
@@ -147,8 +141,6 @@ internal class GotakuPlaybackResolver(
                         )?.let { return it }
                     } else if (downloadUrl != null && serverNumbers.size == 1) {
                         val serverNames = buildServerNames(
-                            baseLabel = baseLabel,
-                            downloadLabel = downloadLabel,
                             serverNumbers = serverNumbers,
                             includeMainForSingle = false,
                             includeDownload = true
@@ -171,8 +163,6 @@ internal class GotakuPlaybackResolver(
                 if (preferDownload) {
                     if (page.mainAttrs != null) {
                         val serverNames = buildServerNames(
-                            baseLabel = baseLabel,
-                            downloadLabel = downloadLabel,
                             serverNumbers = serverNumbers,
                             includeMainForSingle = true,
                             includeDownload = page.downloadUrl != null
@@ -189,8 +179,6 @@ internal class GotakuPlaybackResolver(
                     }
                 } else if (page.downloadUrl != null && (page.mainAttrs != null || serverNumbers.size > 1)) {
                     val serverNames = buildServerNames(
-                        baseLabel = baseLabel,
-                        downloadLabel = downloadLabel,
                         serverNumbers = serverNumbers,
                         includeMainForSingle = page.mainAttrs != null,
                         includeDownload = true
@@ -220,19 +208,17 @@ internal class GotakuPlaybackResolver(
     }
 
     private fun buildServerNames(
-        baseLabel: String,
-        downloadLabel: String,
         serverNumbers: List<Int>,
         includeMainForSingle: Boolean,
         includeDownload: Boolean
     ): List<String> = buildList {
         if (serverNumbers.size > 1) {
-            serverNumbers.forEach { add("$baseLabel - Server $it") }
+            serverNumbers.forEach { add("Server $it") }
         } else if (includeMainForSingle) {
-            add(baseLabel)
+            add("Server ${serverNumbers.first()}")
         }
         if (includeDownload || isEmpty()) {
-            add(downloadLabel)
+            add("Download")
         }
     }
 

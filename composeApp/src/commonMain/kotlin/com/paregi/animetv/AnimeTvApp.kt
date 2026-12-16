@@ -2795,12 +2795,7 @@ fun AnimeTvApp(
                                                     ?: if (appSettings.preferDub && activeEpisode.hasDub) PlaybackStreamType.DUB
                                                     else PlaybackStreamType.SUB
                                                 val errorStreamServers = if (activeAnime?.sourceIndex == SourceCatalog.GOTAKU_INDEX) {
-                                                    val baseLabel = if (errorStreamType == PlaybackStreamType.DUB && activeEpisode.hasDub) {
-                                                        "Gotaku Dub"
-                                                    } else {
-                                                        "Gotaku Sub"
-                                                    }
-                                                    listOf(baseLabel, "$baseLabel (Download)")
+                                                    listOf("Server 1", "Download")
                                                 } else {
                                                     listOf("Main", "Mirror")
                                                 }
