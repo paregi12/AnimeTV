@@ -1,4 +1,8 @@
 # Changelogs
+- **1.0.7**
+  - Updated Gotaku source with multi-server support, CDN fallbacks, and caption fixes
+  - Updated Reanime source with Hardsub stream type, server naming, and direct downloads
+  - Fixed Hardsub setting preference and updated Discord invite link
 - **1.0.6**
   - Added download progress bar and cancel controls for in-app updates
   - Fixed Back button navigation in Settings and dialogs on FireTV
