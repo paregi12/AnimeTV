@@ -571,6 +571,9 @@ class AndroidNetworkResponse internal constructor(
 ) : Closeable {
     private val closed = AtomicBoolean(false)
 
+    val finalUrl: String?
+        get() = okHttpResponse?.request?.url?.toString() ?: connection?.url?.toString()
+
     internal constructor(response: Response, onClose: () -> Unit = {}) : this(
         responseCode = response.code,
         okHttpResponse = response,

@@ -144,9 +144,9 @@ internal class ReAnimeHlsProxy(
 
     private fun fixBandwidth(line: String): String {
         val peak = BANDWIDTH_REGEX.find(line)?.groupValues?.get(1)?.toLongOrNull() ?: return line
-        if (peak >= 10_000L) return line
+        if (peak >= 100_000L) return line
         val avg = AVERAGE_BANDWIDTH_REGEX.find(line)?.groupValues?.get(1)?.toLongOrNull()
-        val fixed = if (avg != null && avg > 10_000L) avg else peak * 1000L
+        val fixed = if (avg != null && avg > 100_000L) avg else peak * 1000L
         return BANDWIDTH_REGEX.replaceFirst(line, "BANDWIDTH=$fixed")
     }
 
@@ -176,8 +176,14 @@ internal class ReAnimeHlsProxy(
 
     private fun isMasterPlaylist(url: String): Boolean {
         if (isEncDecHost(url)) return false
-        val path = runCatching { URL(url).path.lowercase(Locale.ROOT) }.getOrNull() ?: return false
-        return path.endsWith(".m3u8") && path.substringAfterLast('/') == "master.m3u8"
+        val parsed = runCatching { URL(url) }.getOrNull() ?: return false
+        val path = parsed.path.lowercase(Locale.ROOT)
+        if (!path.endsWith(".m3u8")) return false
+        val host = parsed.host.lowercase(Locale.ROOT)
+        val isFlixHost = host == "flixcloud.cc" || host.endsWith(".flixcloud.cc")
+        val fileName = path.substringAfterLast('/')
+        return fileName == "master.m3u8" ||
+            (isFlixHost && fileName != "audio.m3u8" && fileName != "video.m3u8")
     }
 
     private fun isPlaylistUrl(url: String, depth: Int = 0): Boolean {

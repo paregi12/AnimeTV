@@ -1,5 +1,7 @@
 package com.paregi.animetv.source
 
+import android.content.Context
+import com.paregi.animetv.AndroidNetworkStack
 import com.paregi.animetv.AndroidStreamProxy
 import com.paregi.animetv.domain.PlaybackChoice
 import com.paregi.animetv.domain.PlaybackStreamType
@@ -9,6 +11,7 @@ import com.paregi.animetv.source.gotaku.GotakuPlaybackResolver
 import com.paregi.animetv.source.reanime.ReAnimePlaybackResolver
 import com.paregi.animetv.source.shared.SourceRequestJson
 import com.paregi.animetv.source.shared.SourceRequestText
+import com.paregi.animetv.source.shared.SourceRequestTextWithUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -21,10 +24,23 @@ internal class AndroidPlaybackResolver(
     requestText: SourceRequestText,
     requestJsonCall: SourceRequestJson,
     private val translationRepository: TranslationRepository,
-    cacheGeneration: () -> Long = { 0L }
+    cacheGeneration: () -> Long = { 0L },
+    context: Context? = null,
+    networkStack: AndroidNetworkStack? = null,
+    requestTextWithUrl: SourceRequestTextWithUrl = { url, body, contentType, accept, source, referer, origin ->
+        url to requestText(url, body, contentType, accept, source, referer, origin)
+    }
 ) {
-    private val gotakuResolver = GotakuPlaybackResolver(streamProxy, catalogApi, requestText)
-    private val reAnimeResolver = ReAnimePlaybackResolver(streamProxy, catalogApi, requestText, requestJsonCall, cacheGeneration)
+    private val gotakuResolver = GotakuPlaybackResolver(streamProxy, catalogApi, requestText, requestTextWithUrl)
+    private val reAnimeResolver = ReAnimePlaybackResolver(
+        streamProxy = streamProxy,
+        catalogApi = catalogApi,
+        requestText = requestText,
+        requestJsonCall = requestJsonCall,
+        cacheGeneration = cacheGeneration,
+        context = context ?: networkStack?.context,
+        networkStack = networkStack
+    )
 
     suspend fun resolvePlayback(
         episodeId: String,

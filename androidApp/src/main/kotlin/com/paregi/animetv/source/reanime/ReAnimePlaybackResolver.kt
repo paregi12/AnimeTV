@@ -1,8 +1,10 @@
 package com.paregi.animetv.source.reanime
 
+import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
 import android.util.LruCache
+import com.paregi.animetv.AndroidNetworkStack
 import com.paregi.animetv.AndroidStreamProxy
 import com.paregi.animetv.domain.PlaybackChoice
 import com.paregi.animetv.domain.PlaybackStreamType
@@ -25,7 +27,9 @@ internal class ReAnimePlaybackResolver(
     private val catalogApi: AndroidCatalogApi,
     private val requestText: SourceRequestText,
     private val requestJsonCall: SourceRequestJson,
-    private val cacheGeneration: () -> Long = { 0L }
+    private val cacheGeneration: () -> Long = { 0L },
+    private val context: Context? = null,
+    private val networkStack: AndroidNetworkStack? = null
 ) {
     private data class MetaCacheKey(val cacheGen: Long, val root: String, val animeId: String)
     private data class CachedMeta(val meta: AnimeMeta, val timestampMs: Long)
@@ -97,11 +101,67 @@ internal class ReAnimePlaybackResolver(
                 .ifEmpty { audioServers }
             else -> audioServers
         }
-        val candidates = preferredServers.ifEmpty { allServers }
-        val selectedServerIndex = mirrorIndex.coerceIn(0, candidates.lastIndex.coerceAtLeast(0))
-        val selected = candidates.getOrNull(selectedServerIndex)
-            ?: error("ReAnime did not return any stream servers")
-        val serverNames = candidates.mapIndexed { index, server -> formatServerLabel(server, index) }
+        val hlsCandidates = preferredServers.ifEmpty { allServers }
+        check(hlsCandidates.isNotEmpty()) { "ReAnime did not return any stream servers" }
+        val hlsLabels = hlsCandidates.mapIndexed { index, server -> formatServerLabel(server, index) }
+        val ddlPairs = if (networkStack != null) {
+            hlsCandidates.indices
+                .filter { idx -> FlixCloudDdl.EMBED_AID_REGEX.containsMatchIn(hlsCandidates[idx].optString("dataLink")) }
+                .map { idx -> hlsCandidates[idx] to "${hlsLabels[idx]} Download" }
+        } else {
+            emptyList()
+        }
+        val ddlCandidates = ddlPairs.map { it.first }
+        val serverNames = hlsLabels + ddlPairs.map { it.second }
+
+        val preferDdl = mirrorIndex >= hlsCandidates.size && ddlCandidates.isNotEmpty()
+        val orderedAttempts = buildList {
+            if (preferDdl) {
+                val requestedDdl = (mirrorIndex - hlsCandidates.size).coerceIn(0, ddlCandidates.lastIndex)
+                add(true to requestedDdl)
+                ddlCandidates.indices.filter { it != requestedDdl }.forEach { add(true to it) }
+                hlsCandidates.indices.forEach { add(false to it) }
+            } else {
+                val requestedHls = mirrorIndex.coerceIn(0, hlsCandidates.lastIndex)
+                add(false to requestedHls)
+                hlsCandidates.indices.filter { it != requestedHls }.forEach { add(false to it) }
+                ddlCandidates.indices.forEach { add(true to it) }
+            }
+        }
+
+        var lastError: Exception? = null
+        for ((isDdl, candidateIdx) in orderedAttempts) {
+            try {
+                if (isDdl) {
+                    return@coroutineScope resolveDdlCandidate(
+                        selected = ddlCandidates[candidateIdx],
+                        source = source,
+                        serverNames = serverNames,
+                        selectedServerIndex = hlsCandidates.size + candidateIdx
+                    )
+                } else {
+                    return@coroutineScope resolveHlsCandidate(
+                        selected = hlsCandidates[candidateIdx],
+                        source = source,
+                        serverNames = serverNames,
+                        selectedServerIndex = candidateIdx
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                lastError = error
+            }
+        }
+        throw (lastError ?: IllegalStateException("ReAnime did not return a playable stream"))
+    }
+
+    private suspend fun resolveHlsCandidate(
+        selected: JSONObject,
+        source: CatalogSource,
+        serverNames: List<String>,
+        selectedServerIndex: Int
+    ): PlaybackChoice = coroutineScope {
         val embedUrl = selected.optString("dataLink").takeIf { it.isNotBlank() }
             ?: error("ReAnime stream server did not include an embed URL")
 
@@ -112,7 +172,7 @@ internal class ReAnimePlaybackResolver(
             origin = FLIXCLOUD_ORIGIN,
             source = source
         )
-        val maskDeferred = async { extractXorMask(html, embedUrl, source) }
+        val maskDeferred = async { resolveXorMask(html, embedUrl, source) }
 
         val rawEmbed = EMBED_DATA_REGEX.find(html)?.groupValues?.get(1)
             ?: error("FlixCloud embed data was not found")
@@ -175,6 +235,35 @@ internal class ReAnimePlaybackResolver(
             selectedStreamType = when {
                 selected.optString("dataType").equals("dub", ignoreCase = true) -> PlaybackStreamType.DUB
                 subtitles.isNotEmpty() -> PlaybackStreamType.SOFTSUB
+                else -> PlaybackStreamType.SUB
+            },
+            streamServerNames = serverNames,
+            selectedStreamServerIndex = selectedServerIndex
+        )
+    }
+
+    private suspend fun resolveDdlCandidate(
+        selected: JSONObject,
+        source: CatalogSource,
+        serverNames: List<String>,
+        selectedServerIndex: Int
+    ): PlaybackChoice {
+        val dataLink = selected.optString("dataLink").takeIf { it.isNotBlank() }
+            ?: error("ReAnime download server did not include an embed URL")
+        val aid = FlixCloudDdl.EMBED_AID_REGEX.find(dataLink)?.groupValues?.get(1)
+            ?: error("ReAnime download server did not include an asset id")
+        val ddlData = FlixCloudDdl.fetchMetadata(requestText, aid, dataLink, source)
+            ?: error("FlixCloud download metadata unavailable")
+        val fileUrl = FlixCloudDdl.resolveUrl(networkStack, ddlData)
+            ?: error("FlixCloud download was not ready")
+        return PlaybackChoice(
+            url = fileUrl,
+            headers = mapOf("Referer" to FLIXCLOUD_REFERER),
+            subtitles = emptyList(),
+            skipRanges = emptyList(),
+            selectedStreamType = when {
+                selected.optString("dataType").equals("dub", ignoreCase = true) -> PlaybackStreamType.DUB
+                selected.optSourceFlag("softsub") -> PlaybackStreamType.SOFTSUB
                 else -> PlaybackStreamType.SUB
             },
             streamServerNames = serverNames,
@@ -293,6 +382,33 @@ internal class ReAnimePlaybackResolver(
             append(serverName)
             if (softsub) append(" [Softsub]")
         }.trim()
+    }
+
+    private suspend fun resolveXorMask(html: String, embedUrl: String, source: CatalogSource): ByteArray {
+        extractXorMask(html, embedUrl, source)?.let { extracted ->
+            saveXorMask(extracted)
+            return extracted
+        }
+        return loadSavedXorMask() ?: FALLBACK_MASK.copyOf()
+    }
+
+    private fun loadSavedXorMask(): ByteArray? {
+        val saved = context?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            ?.getString(PREF_XOR_MASK_KEY, null)
+            ?: return null
+        val bytes = saved.split(',').mapNotNull { token ->
+            token.trim().toIntOrNull()?.takeIf { it in 0..255 }?.toByte()
+        }
+        return bytes.toByteArray().takeIf { it.size == MASK_SIZE }
+    }
+
+    private fun saveXorMask(mask: ByteArray) {
+        if (mask.size != MASK_SIZE) return
+        val encoded = mask.joinToString(",") { (it.toInt() and 0xFF).toString() }
+        context?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            ?.edit()
+            ?.putString(PREF_XOR_MASK_KEY, encoded)
+            ?.apply()
     }
 
     private suspend fun extractXorMask(html: String, embedUrl: String, source: CatalogSource): ByteArray? {
@@ -455,8 +571,15 @@ internal class ReAnimePlaybackResolver(
         const val MASK_SIZE = 16
         const val META_CACHE_TTL_MS = 5 * 60_000L
         const val MASK_CACHE_TTL_MS = 10 * 60_000L
+        const val PREFS_NAME = "reanime_prefs"
+        const val PREF_XOR_MASK_KEY = "flixcloud_xor_mask"
         const val FLIXCLOUD_ORIGIN = "https://flixcloud.cc"
         const val FLIXCLOUD_REFERER = "https://flixcloud.cc/"
+
+        val FALLBACK_MASK = byteArrayOf(
+            157.toByte(), 42, 241.toByte(), 71, 179.toByte(), 142.toByte(), 92, 112,
+            166.toByte(), 25, 228.toByte(), 59, 216.toByte(), 98, 15, 197.toByte()
+        )
 
         val ANILIST_ID_REGEX = Regex("""(?<!\w)"?anilist_id"?\s*:\s*(\d+)""")
         val MAL_ID_REGEX = Regex("""(?<!\w)"?mal_id"?\s*:\s*(\d+)""")

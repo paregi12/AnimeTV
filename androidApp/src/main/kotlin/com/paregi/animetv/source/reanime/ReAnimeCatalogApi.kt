@@ -25,7 +25,10 @@ internal class ReAnimeCatalogApi(
 ) : SourceCatalogApi {
     private data class DetailCacheKey(val cacheGen: Long, val root: String, val sourceId: String)
     private data class CachedDetail(val root: JSONObject, val timestampMs: Long)
+    private data class LatestCursorKey(val cacheGen: Long, val root: String, val page: Int)
+    private data class LatestCursorValue(val cursor: String, val timestampMs: Long)
     private val animeDetailCache = LruCache<DetailCacheKey, CachedDetail>(32)
+    private val latestCursorCache = LruCache<LatestCursorKey, LatestCursorValue>(16)
     override suspend fun search(filters: SearchFilters, page: Int, source: CatalogSource): SearchPage {
         val safePage = page.coerceAtLeast(1)
         val offset = (safePage - 1) * PAGE_SIZE
@@ -65,16 +68,42 @@ internal class ReAnimeCatalogApi(
     override suspend fun fetchTitles(sort: String, page: Int, source: CatalogSource): List<Anime> {
         val safePage = page.coerceAtLeast(1)
         val offset = (safePage - 1) * HOME_PAGE_SIZE
-        if (safePage == 1 && (sort == "latest_aired" || sort == "latest")) {
-            val latest = try {
-                val root = json(source.root + "/api/v1/home/latest-aired?limit=$HOME_PAGE_SIZE&lang=sub", source)
-                (root.optJSONArray("data") ?: root.optJSONArray("results")).toAnimeList()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                emptyList()
+        if (sort == "latest_aired" || sort == "latest") {
+            val cacheGen = cacheGeneration()
+            val cursor = if (safePage > 1) {
+                latestCursorCache.get(LatestCursorKey(cacheGen, source.root, safePage))
+                    ?.takeIf { SystemClock.elapsedRealtime() - it.timestampMs < DETAIL_CACHE_TTL_MS }
+                    ?.cursor
+            } else {
+                null
             }
-            if (latest.isNotEmpty()) return latest
+            if (safePage == 1 || !cursor.isNullOrBlank()) {
+                val latest = try {
+                    val builder = Uri.parse(source.root + "/api/v1/home/latest-aired").buildUpon()
+                        .appendQueryParameter("limit", HOME_PAGE_SIZE.toString())
+                        .appendQueryParameter("lang", "sub")
+                    if (!cursor.isNullOrBlank()) {
+                        builder.appendQueryParameter("cursor", cursor)
+                    }
+                    val root = json(builder.build().toString(), source)
+                    val hasMore = root.optBoolean("has_more", false)
+                    val nextCursor = root.takeIf { !it.isNull("next_cursor") }
+                        ?.optString("next_cursor")
+                        ?.takeIf { it.isNotBlank() }
+                    val nextKey = LatestCursorKey(cacheGen, source.root, safePage + 1)
+                    if (hasMore && nextCursor != null) {
+                        latestCursorCache.put(nextKey, LatestCursorValue(nextCursor, SystemClock.elapsedRealtime()))
+                    } else {
+                        latestCursorCache.remove(nextKey)
+                    }
+                    (root.optJSONArray("data") ?: root.optJSONArray("results")).toAnimeList()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                if (latest.isNotEmpty()) return latest
+            }
         }
         if (sort == "trending_day" || sort == "trending_today") {
             val trending = try {

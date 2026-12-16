@@ -47,17 +47,30 @@ internal class AndroidSourceHttpClient(
         source: CatalogSource = sourceSnapshot(),
         referer: String = if (source.isReAnime) source.root + "/home" else source.root + "/",
         origin: String? = null
-    ): String = requestBytes(
-        url = url,
-        body = body,
-        contentType = contentType,
-        headers = buildMap {
-            put("Accept", accept)
-            put("Referer", referer)
-            origin?.let { put("Origin", it) }
-        },
-        source = source
-    ).toString(StandardCharsets.UTF_8)
+    ): String = requestWithUrl(url, body, contentType, accept, source, referer, origin).second
+
+    suspend fun requestWithUrl(
+        url: String,
+        body: String? = null,
+        contentType: String? = null,
+        accept: String = "*/*",
+        source: CatalogSource = sourceSnapshot(),
+        referer: String = if (source.isReAnime) source.root + "/home" else source.root + "/",
+        origin: String? = null
+    ): Pair<String, String> {
+        val (resolvedUrl, bytes) = requestBytesWithUrl(
+            url = url,
+            body = body,
+            contentType = contentType,
+            headers = buildMap {
+                put("Accept", accept)
+                put("Referer", referer)
+                origin?.let { put("Origin", it) }
+            },
+            source = source
+        )
+        return resolvedUrl to bytes.toString(StandardCharsets.UTF_8)
+    }
 
     suspend fun requestBytes(
         url: String,
@@ -65,7 +78,15 @@ internal class AndroidSourceHttpClient(
         contentType: String? = null,
         headers: Map<String, String> = emptyMap(),
         source: CatalogSource = sourceSnapshot()
-    ): ByteArray = withContext(Dispatchers.IO) {
+    ): ByteArray = requestBytesWithUrl(url, body, contentType, headers, source).second
+
+    suspend fun requestBytesWithUrl(
+        url: String,
+        body: String? = null,
+        contentType: String? = null,
+        headers: Map<String, String> = emptyMap(),
+        source: CatalogSource = sourceSnapshot()
+    ): Pair<String, ByteArray> = withContext(Dispatchers.IO) {
         fun Map<String, String>.hasHeader(name: String): Boolean =
             keys.any { it.equals(name, ignoreCase = true) }
 
@@ -110,7 +131,9 @@ internal class AndroidSourceHttpClient(
         try {
             val status = response.responseCode
             check(status in 200..299) { "Request failed with HTTP " + status }
-            response.inputStream?.use { it.readBoundedBytes() } ?: ByteArray(0)
+            val resolvedUrl = response.finalUrl ?: url
+            val bytes = response.inputStream?.use { it.readBoundedBytes() } ?: ByteArray(0)
+            resolvedUrl to bytes
         } finally {
             response.close()
         }

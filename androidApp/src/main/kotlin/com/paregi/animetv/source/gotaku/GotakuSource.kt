@@ -128,16 +128,28 @@ internal object GotakuSource {
         }
     }
 
+    data class ParsedSubtitle(
+        val track: SubtitleTrack,
+        val usesSegmentObfuscation: Boolean
+    )
+
     fun subtitles(
         items: JSONArray?,
         resolveUrl: ((String) -> String?)? = null,
         generateUrl: ((String?) -> String?)? = null
-    ): List<SubtitleTrack> {
+    ): List<SubtitleTrack> = parsedSubtitles(items, resolveUrl, generateUrl).map { it.track }
+
+    fun parsedSubtitles(
+        items: JSONArray?,
+        resolveUrl: ((String) -> String?)? = null,
+        generateUrl: ((String?) -> String?)? = null
+    ): List<ParsedSubtitle> {
         val array = items ?: return emptyList()
         return (0 until array.length()).mapNotNull { index ->
             val item = array.optJSONObject(index) ?: return@mapNotNull null
             val langCode = item.optText("lang") ?: item.optText("code")
-            val rawUrl = item.optText("url") ?: item.optText("file")
+            val srcUrl = item.optText("src")
+            val rawUrl = srcUrl ?: item.optText("url") ?: item.optText("file")
             val resolvedUrl = if (rawUrl != null) {
                 resolveUrl?.invoke(rawUrl) ?: rawUrl
             } else {
@@ -154,13 +166,16 @@ internal object GotakuSource {
                 ?: "Subtitle"
             val mimeType = listOf("format", "ext", "mime_type", "mimeType", "type")
                 .firstNotNullOfOrNull { key -> normalizeSubtitleMime(item.optText(key)) }
-            SubtitleTrack(
-                id = item.optText("id") ?: url,
-                language = rawLanguage.toSubtitleLanguageTag(),
-                label = label,
-                url = url,
-                defaultSelected = item.optSourceFlag("default"),
-                mimeType = mimeType
+            ParsedSubtitle(
+                track = SubtitleTrack(
+                    id = item.optText("id") ?: url,
+                    language = rawLanguage.toSubtitleLanguageTag(),
+                    label = label,
+                    url = url,
+                    defaultSelected = item.optSourceFlag("default"),
+                    mimeType = mimeType
+                ),
+                usesSegmentObfuscation = srcUrl != null
             )
         }
     }

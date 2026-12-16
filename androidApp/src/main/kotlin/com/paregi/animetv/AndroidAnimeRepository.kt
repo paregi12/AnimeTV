@@ -91,7 +91,10 @@ class AndroidAnimeRepository(
             sourceHttpClient.requestJson(url, body, referer, origin, source ?: sourceSnapshot())
         },
         translationRepository = translationRepository,
-        cacheGeneration = networkStack.cacheGeneration::get
+        cacheGeneration = networkStack.cacheGeneration::get,
+        context = networkStack.context,
+        networkStack = networkStack,
+        requestTextWithUrl = sourceHttpClient::requestWithUrl
     )
 
     private fun sourceSnapshot() = sourceSelector.snapshot()

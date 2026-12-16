@@ -9,6 +9,7 @@ import com.paregi.animetv.domain.SkipRange
 import com.paregi.animetv.source.AndroidCatalogApi
 import com.paregi.animetv.source.CatalogSource
 import com.paregi.animetv.source.shared.SourceRequestText
+import com.paregi.animetv.source.shared.SourceRequestTextWithUrl
 import kotlinx.coroutines.CancellationException
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
@@ -17,7 +18,10 @@ import org.json.JSONObject
 internal class GotakuPlaybackResolver(
     private val streamProxy: AndroidStreamProxy,
     private val catalogApi: AndroidCatalogApi,
-    private val requestText: SourceRequestText
+    private val requestText: SourceRequestText,
+    private val requestTextWithUrl: SourceRequestTextWithUrl = { url, body, contentType, accept, source, referer, origin ->
+        url to requestText(url, body, contentType, accept, source, referer, origin)
+    }
 ) {
     suspend fun resolvePlayback(
         episodeId: String,
@@ -40,204 +44,292 @@ internal class GotakuPlaybackResolver(
             it.has("soft_sub") || it.has("hard_sub") || it.has("dub")
         }
         val modes = resolveModes(flags, preferDub, hasSub, subtitleLanguage, requestedStreamType)
+        val serverNumbers = extractServerNumbers(flags)
+        val preferDownload = mirrorIndex >= serverNumbers.size
+        val orderedServerIndices = if (!preferDownload) {
+            val requested = mirrorIndex.coerceIn(0, serverNumbers.lastIndex)
+            listOf(requested) + serverNumbers.indices.filter { it != requested }
+        } else {
+            serverNumbers.indices.toList()
+        }
 
         var lastError: Exception? = null
         for (mode in modes) {
-            val embedData = try {
-                catalogApi.json(
-                    "${source.root}/api/v1/episodes/$episodeId/embed?type=${mode.type}&k=$defaultApiVersion",
-                    source
-                ).optJSONObject("data")
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                lastError = error
-                null
-            }
-            val url = embedData?.takeIf { !it.isNull("url") }
-                ?.optString("url")
-                ?.takeIf(String::isNotBlank)
-            if (embedData == null || url == null) continue
-
-            val absoluteEmbed = resolveUrl(url, source.root)
-            val embedHtml = try {
-                request(absoluteEmbed, source = source)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                lastError = error
-                continue
-            }
-
-            val skipRanges = embedData.optJSONObject("skip")?.toSkipRanges().orEmpty()
-            val mainAttrs = extractManifestAttrsOrNull(embedHtml, absoluteEmbed)
-            val downloadUrl = extractDownloadUrl(embedHtml, absoluteEmbed)
             val baseLabel = if (mode.streamType == PlaybackStreamType.DUB) "Gotaku Dub" else "Gotaku Sub"
             val downloadLabel = "$baseLabel (Download)"
+            val loadedPages = mutableListOf<ResolvedEmbedPage>()
 
-            if (mainAttrs == null && downloadUrl == null) {
-                if (lastError == null) {
-                    lastError = IllegalStateException("Video page did not include a manifest endpoint")
+            for (serverIdx in orderedServerIndices) {
+                val serverNum = serverNumbers[serverIdx]
+                val serverParam = if (serverNum > 1) "&server=$serverNum" else ""
+                val embedData = try {
+                    catalogApi.json(
+                        "${source.root}/api/v1/episodes/$episodeId/embed?type=${mode.type}$serverParam&k=$defaultApiVersion",
+                        source
+                    ).optJSONObject("data")
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    lastError = error
+                    null
                 }
-                continue
+                val url = embedData?.takeIf { !it.isNull("url") }
+                    ?.optString("url")
+                    ?.takeIf(String::isNotBlank)
+                if (embedData == null || url == null) continue
+
+                val absoluteEmbed = resolveUrl(url, source.root)
+                val embedHtml = try {
+                    request(absoluteEmbed, source = source)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    lastError = error
+                    continue
+                }
+
+                val skipRanges = embedData.optJSONObject("skip")?.toSkipRanges().orEmpty()
+                val mainAttrs = extractManifestAttrsOrNull(embedHtml, absoluteEmbed)
+                val downloadUrl = extractDownloadUrl(embedHtml, absoluteEmbed)
+                if (mainAttrs == null && downloadUrl == null) {
+                    if (lastError == null) {
+                        lastError = IllegalStateException("Video page did not include a manifest endpoint")
+                    }
+                    continue
+                }
+
+                val page = ResolvedEmbedPage(
+                    serverIdx = serverIdx,
+                    absoluteEmbed = absoluteEmbed,
+                    embedHtml = embedHtml,
+                    skipRanges = skipRanges,
+                    mainAttrs = mainAttrs,
+                    downloadUrl = downloadUrl
+                )
+                loadedPages += page
+
+                if (preferDownload) {
+                    if (downloadUrl != null) {
+                        val serverNames = buildServerNames(
+                            baseLabel = baseLabel,
+                            downloadLabel = downloadLabel,
+                            serverNumbers = serverNumbers,
+                            includeMainForSingle = mainAttrs != null,
+                            includeDownload = true
+                        )
+                        tryResolveDownload(
+                            episodeId = episodeId,
+                            page = page,
+                            mode = mode,
+                            source = source,
+                            serverNames = serverNames,
+                            selectedServerIndex = serverNames.lastIndex,
+                            onError = { lastError = it }
+                        )?.let { return it }
+                    }
+                } else {
+                    if (mainAttrs != null) {
+                        val serverNames = buildServerNames(
+                            baseLabel = baseLabel,
+                            downloadLabel = downloadLabel,
+                            serverNumbers = serverNumbers,
+                            includeMainForSingle = true,
+                            includeDownload = downloadUrl != null
+                        )
+                        tryResolveMain(
+                            episodeId = episodeId,
+                            page = page,
+                            mode = mode,
+                            source = source,
+                            serverNames = serverNames,
+                            selectedServerIndex = serverIdx.coerceIn(0, serverNames.lastIndex),
+                            onError = { lastError = it }
+                        )?.let { return it }
+                    } else if (downloadUrl != null && serverNumbers.size == 1) {
+                        val serverNames = buildServerNames(
+                            baseLabel = baseLabel,
+                            downloadLabel = downloadLabel,
+                            serverNumbers = serverNumbers,
+                            includeMainForSingle = false,
+                            includeDownload = true
+                        )
+                        tryResolveDownload(
+                            episodeId = episodeId,
+                            page = page,
+                            mode = mode,
+                            source = source,
+                            serverNames = serverNames,
+                            selectedServerIndex = serverNames.lastIndex,
+                            onError = { lastError = it }
+                        )?.let { return it }
+                    }
+                }
             }
 
-            if (downloadUrl != null && (mirrorIndex > 0 || mainAttrs == null)) {
-                val dlChoice = tryResolveDownload(
-                    episodeId = episodeId,
-                    downloadUrl = downloadUrl,
-                    embedHtml = embedHtml,
-                    absoluteEmbed = absoluteEmbed,
-                    mode = mode,
-                    skipRanges = skipRanges,
-                    source = source,
-                    mainAvailable = mainAttrs != null,
-                    baseLabel = baseLabel,
-                    downloadLabel = downloadLabel,
-                    onError = { lastError = it }
-                )
-                if (dlChoice != null) return dlChoice
-
-                if (mainAttrs != null) {
-                    val mainChoice = tryResolveMain(
-                        episodeId = episodeId,
-                        mainAttrs = mainAttrs,
-                        embedHtml = embedHtml,
-                        absoluteEmbed = absoluteEmbed,
-                        mode = mode,
-                        skipRanges = skipRanges,
-                        source = source,
-                        serverNames = listOf(baseLabel),
-                        onError = { lastError = it }
-                    )
-                    if (mainChoice != null) return mainChoice
-                }
-            } else {
-                if (mainAttrs != null) {
-                    val mainChoice = tryResolveMain(
-                        episodeId = episodeId,
-                        mainAttrs = mainAttrs,
-                        embedHtml = embedHtml,
-                        absoluteEmbed = absoluteEmbed,
-                        mode = mode,
-                        skipRanges = skipRanges,
-                        source = source,
-                        serverNames = if (downloadUrl != null) listOf(baseLabel, downloadLabel) else listOf(baseLabel),
-                        onError = { lastError = it }
-                    )
-                    if (mainChoice != null) return mainChoice
-                }
-
-                if (downloadUrl != null) {
-                    val dlChoice = tryResolveDownload(
-                        episodeId = episodeId,
-                        downloadUrl = downloadUrl,
-                        embedHtml = embedHtml,
-                        absoluteEmbed = absoluteEmbed,
-                        mode = mode,
-                        skipRanges = skipRanges,
-                        source = source,
-                        mainAvailable = false,
+            // Secondary fallback across already-loaded embeds if primary flavor failed on every server.
+            for (page in loadedPages) {
+                if (preferDownload) {
+                    if (page.mainAttrs != null) {
+                        val serverNames = buildServerNames(
+                            baseLabel = baseLabel,
+                            downloadLabel = downloadLabel,
+                            serverNumbers = serverNumbers,
+                            includeMainForSingle = true,
+                            includeDownload = page.downloadUrl != null
+                        )
+                        tryResolveMain(
+                            episodeId = episodeId,
+                            page = page,
+                            mode = mode,
+                            source = source,
+                            serverNames = serverNames,
+                            selectedServerIndex = page.serverIdx.coerceIn(0, serverNames.lastIndex),
+                            onError = { lastError = it }
+                        )?.let { return it }
+                    }
+                } else if (page.downloadUrl != null && (page.mainAttrs != null || serverNumbers.size > 1)) {
+                    val serverNames = buildServerNames(
                         baseLabel = baseLabel,
                         downloadLabel = downloadLabel,
-                        onError = { lastError = it }
+                        serverNumbers = serverNumbers,
+                        includeMainForSingle = page.mainAttrs != null,
+                        includeDownload = true
                     )
-                    if (dlChoice != null) return dlChoice
+                    tryResolveDownload(
+                        episodeId = episodeId,
+                        page = page,
+                        mode = mode,
+                        source = source,
+                        serverNames = serverNames,
+                        selectedServerIndex = serverNames.lastIndex,
+                        onError = { lastError = it }
+                    )?.let { return it }
                 }
             }
         }
         throw (lastError ?: IllegalStateException("Episode has no playable stream"))
     }
 
+    private fun extractServerNumbers(flags: JSONObject?): List<Int> {
+        val raw = flags?.optJSONArray("servers")?.let { arr ->
+            (0 until arr.length()).mapNotNull { i ->
+                arr.optInt(i, -1).takeIf { it in 1..10 }
+            }
+        }?.distinct()?.take(5).orEmpty()
+        return raw.ifEmpty { listOf(1) }
+    }
+
+    private fun buildServerNames(
+        baseLabel: String,
+        downloadLabel: String,
+        serverNumbers: List<Int>,
+        includeMainForSingle: Boolean,
+        includeDownload: Boolean
+    ): List<String> = buildList {
+        if (serverNumbers.size > 1) {
+            serverNumbers.forEach { add("$baseLabel - Server $it") }
+        } else if (includeMainForSingle) {
+            add(baseLabel)
+        }
+        if (includeDownload || isEmpty()) {
+            add(downloadLabel)
+        }
+    }
+
     private suspend fun tryResolveMain(
         episodeId: String,
-        mainAttrs: ManifestAttrs,
-        embedHtml: String,
-        absoluteEmbed: String,
+        page: ResolvedEmbedPage,
         mode: AudioMode,
-        skipRanges: List<SkipRange>,
         source: CatalogSource,
         serverNames: List<String>,
+        selectedServerIndex: Int,
         onError: (Exception) -> Unit
-    ): PlaybackChoice? = try {
-        resolveFromManifestPage(
-            episodeId = episodeId,
-            attrs = mainAttrs,
-            manifestReferer = absoluteEmbed,
-            streamReferer = "${source.root}/",
-            pageUrl = absoluteEmbed,
-            html = embedHtml,
-            fallbackEmbedHtml = null,
-            fallbackEmbedUrl = null,
-            mode = mode,
-            skipRanges = skipRanges,
-            serverNames = serverNames,
-            selectedServerIndex = 0,
-            source = source
-        )
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (error: Exception) {
-        onError(error)
-        null
+    ): PlaybackChoice? {
+        val mainAttrs = page.mainAttrs ?: return null
+        return try {
+            resolveFromManifestPage(
+                episodeId = episodeId,
+                attrs = mainAttrs,
+                fallbackCaptionsBase = null,
+                manifestReferer = page.absoluteEmbed,
+                streamReferer = "${source.root}/",
+                pageUrl = page.absoluteEmbed,
+                html = page.embedHtml,
+                fallbackEmbedHtml = null,
+                fallbackEmbedUrl = null,
+                mode = mode,
+                skipRanges = page.skipRanges,
+                serverNames = serverNames,
+                selectedServerIndex = selectedServerIndex,
+                source = source
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            onError(error)
+            null
+        }
     }
 
     private suspend fun tryResolveDownload(
         episodeId: String,
-        downloadUrl: String,
-        embedHtml: String,
-        absoluteEmbed: String,
+        page: ResolvedEmbedPage,
         mode: AudioMode,
-        skipRanges: List<SkipRange>,
         source: CatalogSource,
-        mainAvailable: Boolean,
-        baseLabel: String,
-        downloadLabel: String,
+        serverNames: List<String>,
+        selectedServerIndex: Int,
         onError: (Exception) -> Unit
-    ): PlaybackChoice? = try {
-        val downloadHtml = request(downloadUrl, referer = absoluteEmbed, source = source)
-        val sourceTypes = SOURCE_TYPE_REGEX.findAll(downloadHtml)
-            .map { it.groupValues[1].trim() }
-            .toList()
-        if (sourceTypes.isNotEmpty() && sourceTypes.none { it.equals(mode.downloadLabel, ignoreCase = true) }) {
-            error("Download mirror does not offer ${mode.downloadLabel}")
+    ): PlaybackChoice? {
+        val downloadUrl = page.downloadUrl ?: return null
+        return try {
+            val (finalDownloadUrl, downloadHtml) = requestWithUrl(
+                downloadUrl,
+                referer = page.absoluteEmbed,
+                source = source
+            )
+            val sourceTypes = SOURCE_TYPE_REGEX.findAll(downloadHtml)
+                .map { it.groupValues[1].trim() }
+                .toList()
+            if (sourceTypes.isNotEmpty() && sourceTypes.none { it.equals(mode.downloadLabel, ignoreCase = true) }) {
+                error("Download mirror does not offer ${mode.downloadLabel}")
+            }
+            val dlAttrs = extractManifestAttrsOrNull(downloadHtml, finalDownloadUrl)
+                ?: error("Download page did not include a manifest endpoint")
+            val dlUrl = dlAttrs.base.toHttpUrlOrNull() ?: error("Invalid download manifest URL")
+            val downloadReferer = "${dlUrl.scheme}://${dlUrl.host}/"
+            val manifestReferer = if (finalDownloadUrl.toHttpUrlOrNull()?.host.equals(dlUrl.host, ignoreCase = true)) {
+                finalDownloadUrl
+            } else {
+                downloadReferer
+            }
+            resolveFromManifestPage(
+                episodeId = episodeId,
+                attrs = dlAttrs,
+                fallbackCaptionsBase = page.mainAttrs?.captionsBase,
+                manifestReferer = manifestReferer,
+                streamReferer = downloadReferer,
+                pageUrl = finalDownloadUrl,
+                html = downloadHtml,
+                fallbackEmbedHtml = page.embedHtml,
+                fallbackEmbedUrl = page.absoluteEmbed,
+                mode = mode,
+                skipRanges = page.skipRanges,
+                serverNames = serverNames,
+                selectedServerIndex = selectedServerIndex,
+                source = source
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            onError(error)
+            null
         }
-        val dlAttrs = extractManifestAttrsOrNull(downloadHtml, downloadUrl)
-            ?: error("Download page did not include a manifest endpoint")
-        val dlUrl = dlAttrs.base.toHttpUrlOrNull() ?: error("Invalid download manifest URL")
-        val downloadReferer = "${dlUrl.scheme}://${dlUrl.host}/"
-        val manifestReferer = if (downloadUrl.toHttpUrlOrNull()?.host.equals(dlUrl.host, ignoreCase = true)) {
-            downloadUrl
-        } else {
-            downloadReferer
-        }
-        val serverNames = if (mainAvailable) listOf(baseLabel, downloadLabel) else listOf(downloadLabel)
-        val selectedServerIndex = if (mainAvailable) 1 else 0
-        resolveFromManifestPage(
-            episodeId = episodeId,
-            attrs = dlAttrs,
-            manifestReferer = manifestReferer,
-            streamReferer = downloadReferer,
-            pageUrl = downloadUrl,
-            html = downloadHtml,
-            fallbackEmbedHtml = embedHtml,
-            fallbackEmbedUrl = absoluteEmbed,
-            mode = mode,
-            skipRanges = skipRanges,
-            serverNames = serverNames,
-            selectedServerIndex = selectedServerIndex,
-            source = source
-        )
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (error: Exception) {
-        onError(error)
-        null
     }
 
     private suspend fun resolveFromManifestPage(
         episodeId: String,
         attrs: ManifestAttrs,
+        fallbackCaptionsBase: String?,
         manifestReferer: String,
         streamReferer: String,
         pageUrl: String,
@@ -271,21 +363,28 @@ internal class GotakuPlaybackResolver(
             ?.optString("keySeed")
             ?.takeIf(String::isNotBlank)
         val segmentBytes = json.optJSONObject("obf")?.optInt("segmentBytes", 0) ?: 0
+        val cdnHosts = (json.optStringList("hosts") + json.optStringList("fallbacks")).distinct()
 
-        val numericId = extractStrongEmbedId(html, pageUrl)
+        val embedId = extractStrongEmbedId(html, pageUrl)
             ?: fallbackEmbedHtml?.let { fh -> fallbackEmbedUrl?.let { fu -> extractStrongEmbedId(fh, fu) } }
             ?: extractJsonEmbedId(html)
             ?: fallbackEmbedHtml?.let(::extractJsonEmbedId)
-        val capBase = attrs.captionsBase ?: numericId?.let { "${source.root}/embed/$it/captions" }
+        val pageHostBase = pageUrl.toHttpUrlOrNull()?.let { "${it.scheme}://${it.host}" } ?: source.root
+        val capBase = fallbackCaptionsBase
+            ?: attrs.captionsBase
+            ?: embedId?.let { "$pageHostBase/embed/$it/captions" }
+            ?: pageUrl.takeIf { it.contains("/embed/") || it.contains("/download/") }
+                ?.substringBefore('?')?.trimEnd('/')?.let { "$it/captions" }
         val captionsArray = json.optJSONArray("captions")?.takeIf { it.length() > 0 }
             ?: json.optJSONArray("subtitles")
         val sourceHost = source.root.toHttpUrlOrNull()?.host
         val mirrorKey = if (fallbackEmbedUrl != null) "dl" else "main"
-        val subtitles = GotakuSource.subtitles(
+        val subtitles = GotakuSource.parsedSubtitles(
             items = captionsArray,
             resolveUrl = { raw -> resolveAgainst(raw, pageUrl) },
             generateUrl = { lang -> generateCaptionUrl(capBase, attrs.stamp, nonce, lang) }
-        ).mapIndexed { subIndex, track ->
+        ).mapIndexed { subIndex, parsed ->
+            val track = parsed.track
             val captionHost = track.url.toHttpUrlOrNull()?.host
             val captionReferer = if (sourceHost != null && captionHost.equals(sourceHost, ignoreCase = true)) {
                 "${source.root}/"
@@ -297,19 +396,30 @@ internal class GotakuPlaybackResolver(
             } else {
                 "gotaku:$episodeId:${mode.type}:$mirrorKey:${track.id}"
             }
-            track.copy(
-                id = stableId,
-                url = streamProxy.createSubtitleUrl(
+            val proxyUrl = if (parsed.usesSegmentObfuscation) {
+                streamProxy.createSubtitleUrl(
+                    source = track.url,
+                    referer = captionReferer,
+                    nonce = null,
+                    formatHint = track.mimeType,
+                    key = keySeed,
+                    segmentBytes = segmentBytes,
+                    hosts = cdnHosts
+                )
+            } else {
+                streamProxy.createSubtitleUrl(
                     source = track.url,
                     referer = captionReferer,
                     nonce = nonce,
-                    formatHint = track.mimeType
+                    formatHint = track.mimeType,
+                    hosts = cdnHosts
                 )
-            )
+            }
+            track.copy(id = stableId, url = proxyUrl)
         }
 
         return PlaybackChoice(
-            url = streamProxy.createPlaylistUrl(streamSource, keySeed, segmentBytes, referer = streamReferer),
+            url = streamProxy.createPlaylistUrl(streamSource, keySeed, segmentBytes, referer = streamReferer, hosts = cdnHosts),
             headers = mapOf("Referer" to streamReferer),
             subtitles = subtitles,
             skipRanges = skipRanges,
@@ -438,6 +548,20 @@ internal class GotakuPlaybackResolver(
         referer: String = "${source.root}/"
     ): String = requestText(url, null, null, accept, source, referer, null)
 
+    private suspend fun requestWithUrl(
+        url: String,
+        accept: String = "*/*",
+        source: CatalogSource,
+        referer: String = "${source.root}/"
+    ): Pair<String, String> = requestTextWithUrl(url, null, null, accept, source, referer, null)
+
+    private fun JSONObject.optStringList(key: String): List<String> {
+        val array = optJSONArray(key) ?: return emptyList()
+        return (0 until array.length()).mapNotNull { i ->
+            array.optString(i).takeIf { !array.isNull(i) && it.isNotBlank() }
+        }
+    }
+
     private fun JSONObject.toSkipRanges(): List<SkipRange> {
         val result = mutableListOf<SkipRange>()
         fun add(name: String, kind: SkipRange.Kind) {
@@ -455,6 +579,15 @@ internal class GotakuPlaybackResolver(
         add("filler", SkipRange.Kind.FILLER)
         return result
     }
+
+    private data class ResolvedEmbedPage(
+        val serverIdx: Int,
+        val absoluteEmbed: String,
+        val embedHtml: String,
+        val skipRanges: List<SkipRange>,
+        val mainAttrs: ManifestAttrs?,
+        val downloadUrl: String?
+    )
 
     private data class ManifestAttrs(
         val base: String,
@@ -485,11 +618,11 @@ internal class GotakuPlaybackResolver(
             """<li\b[^>]*class=["'][^"']*\bsource-type\b[^"']*["'][^>]*>([^<]+)</li>""",
             RegexOption.IGNORE_CASE
         )
-        val EMBED_PATH_ID_REGEX = Regex("""/embed/(\d+)""", RegexOption.IGNORE_CASE)
-        val DATA_EMBED_ID_REGEX = Regex("""(?:^|[\s"'<])data-embed-id=["']?(\d+)""", RegexOption.IGNORE_CASE)
-        val DATA_ID_REGEX = Regex("""(?:^|[\s"'<])data-id=["']?(\d+)""", RegexOption.IGNORE_CASE)
+        val EMBED_PATH_ID_REGEX = Regex("""/embed/([a-zA-Z0-9_-]+)""", RegexOption.IGNORE_CASE)
+        val DATA_EMBED_ID_REGEX = Regex("""(?:^|[\s"'<])data-embed-id=["']?([a-zA-Z0-9_-]+)""", RegexOption.IGNORE_CASE)
+        val DATA_ID_REGEX = Regex("""(?:^|[\s"'<])data-id=["']?([a-zA-Z0-9_-]+)""", RegexOption.IGNORE_CASE)
         val JSON_ID_REGEX = Regex(
-            """(?:^|[^a-z0-9_-])["']?id["']?\s*:\s*["']?(\d+)""",
+            """(?:^|[^a-z0-9_-])["']?id["']?\s*:\s*["']?([a-zA-Z0-9_-]+)""",
             RegexOption.IGNORE_CASE
         )
     }

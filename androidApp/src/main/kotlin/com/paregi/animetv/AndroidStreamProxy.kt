@@ -47,6 +47,9 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
     private val reAnimeMasks = object : LinkedHashMap<String, ByteArray>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray>?): Boolean = size > 32
     }
+    private val fallbackHostSets = object : LinkedHashMap<String, List<String>>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<String>>?): Boolean = size > 32
+    }
     private val reAnimeMask = AtomicReference(byteArrayOf(
         157.toByte(), 42, 241.toByte(), 71, 179.toByte(), 142.toByte(), 92, 112,
         166.toByte(), 25, 228.toByte(), 59, 216.toByte(), 98, 15, 197.toByte()
@@ -123,11 +126,35 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
         return reAnimeMask.get()
     }
 
+    private fun registerFallbackHosts(hosts: List<String>): String? {
+        val clean = hosts.mapNotNull { raw ->
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return@mapNotNull null
+            val withScheme = if (trimmed.contains("://")) trimmed else "https://$trimmed"
+            withScheme.toHttpUrlOrNull()?.host?.lowercase(Locale.ROOT)
+        }.distinct()
+        if (clean.isEmpty()) return null
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(clean.joinToString("\n").toByteArray(StandardCharsets.UTF_8))
+        val id = (0 until 8).joinToString("") { "%02x".format(digest[it]) }
+        synchronized(fallbackHostSets) {
+            fallbackHostSets[id] = clean
+        }
+        return id
+    }
+
+    private fun fallbackHostsForId(hostsId: String?): List<String> {
+        if (hostsId.isNullOrBlank()) return emptyList()
+        return synchronized(fallbackHostSets) { fallbackHostSets[hostsId].orEmpty() }
+    }
+
+    @JvmOverloads
     fun createPlaylistUrl(
         source: String,
         key: String?,
         segmentBytes: Int,
-        referer: String? = null
+        referer: String? = null,
+        hosts: List<String> = emptyList()
     ): String {
         val (activePort, activeToken) = ensureEndpoint()
         return proxyUrl(
@@ -136,6 +163,7 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
             segmentBytes = segmentBytes,
             playlist = true,
             referer = referer,
+            hostsId = registerFallbackHosts(hosts),
             activePort = activePort,
             activeToken = activeToken
         )
@@ -146,7 +174,10 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
         source: String,
         referer: String? = null,
         nonce: ByteArray? = null,
-        formatHint: String? = null
+        formatHint: String? = null,
+        key: String? = null,
+        segmentBytes: Int = 0,
+        hosts: List<String> = emptyList()
     ): String {
         val (activePort, activeToken) = ensureEndpoint()
         val normalizedHint = formatHint?.trim()?.lowercase(Locale.ROOT)?.let { hint ->
@@ -171,6 +202,12 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
         if (referer != null) query.append("&ref=").append(URLEncoder.encode(referer, "UTF-8"))
         if (nonce != null && nonce.isNotEmpty()) {
             query.append("&cn=").append(URLEncoder.encode(AndroidGotakuCrypto.encodeUrlSafe(nonce), "UTF-8"))
+        } else if (!key.isNullOrBlank() && segmentBytes > 0) {
+            query.append("&key=").append(URLEncoder.encode(key, "UTF-8"))
+                .append("&sb=").append(segmentBytes)
+        }
+        registerFallbackHosts(hosts)?.let { hostsId ->
+            query.append("&fh=").append(hostsId)
         }
         query.append("&st=").append(activeToken)
         return "http://127.0.0.1:" + activePort + "/proxy/subtitles." + proxyExt + "?" + query
@@ -295,6 +332,7 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
                     val key = local.getQueryParameter("key")
                     val segmentBytes = local.getQueryParameter("sb")?.toIntOrNull() ?: 0
                     val referer = local.getQueryParameter("ref")
+                    val hostsId = local.getQueryParameter("fh")?.takeIf { it.isNotBlank() }
                     when {
                         local.getQueryParameter("re") == "1" && (
                             local.getQueryParameter("m3u8") == "1" ||
@@ -337,16 +375,27 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
                             val proxyFormat = requestPath.substringAfterLast('.', "")
                                 .lowercase(Locale.ROOT)
                                 .takeIf { it in SUBTITLE_EXTENSIONS }
-                            serveSubtitle(out, upstreamUrl, referer, nonce, proxyFormat, isHead, markHeadersSent)
+                            serveSubtitle(
+                                out = out,
+                                url = upstreamUrl,
+                                referer = referer,
+                                nonce = nonce,
+                                key = key,
+                                segmentBytes = segmentBytes,
+                                hostsId = hostsId,
+                                proxyFormat = proxyFormat,
+                                headOnly = isHead,
+                                onHeadersSent = markHeadersSent
+                            )
                         }
                         local.getQueryParameter("m3u8") == "1" -> {
-                            servePlaylist(out, upstreamUrl, key, segmentBytes, referer, isHead, markHeadersSent)
+                            servePlaylist(out, upstreamUrl, key, segmentBytes, referer, hostsId, isHead, markHeadersSent)
                         }
                         local.getQueryParameter("plain") == "1" -> {
-                            servePassthrough(out, upstreamUrl, rangeStart, rangeEnd, hasRangeHeader, referer, isHead, markHeadersSent)
+                            servePassthrough(out, upstreamUrl, rangeStart, rangeEnd, hasRangeHeader, referer, hostsId, isHead, markHeadersSent)
                         }
                         else -> {
-                            serveSegment(out, upstreamUrl, key, segmentBytes, rangeStart, rangeEnd, hasRangeHeader, referer, isHead, markHeadersSent)
+                            serveSegment(out, upstreamUrl, key, segmentBytes, rangeStart, rangeEnd, hasRangeHeader, referer, hostsId, isHead, markHeadersSent)
                         }
                     }
                 } catch (_: SocketTimeoutException) {
@@ -390,15 +439,17 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
         key: String?,
         segmentBytes: Int,
         referer: String?,
+        hostsId: String?,
         headOnly: Boolean,
         onHeadersSent: () -> Unit
     ) {
+        val fallbackHosts = fallbackHostsForId(hostsId)
         var body: ByteArray? = null
         var attempt = 0
         while (body == null) {
             var connection: AndroidNetworkResponse? = null
             try {
-                connection = upstream(url, referer = referer).also(::trackResource)
+                connection = upstreamWithFallback(url, fallbackHosts, referer = referer).also(::trackResource)
                 val status = connection.responseCode
                 if (status !in 200..299) {
                     Log.w(TAG, "Playlist upstream HTTP $status: $url")
@@ -466,7 +517,7 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
             return response(out, 502, "Bad Gateway", "text/plain", ByteArray(0), headOnly = headOnly)
         }
         val (activePort, activeToken) = currentEndpoint()
-        val rewritten = rewriteManifest(manifest, url, key, segmentBytes, referer, activePort, activeToken)
+        val rewritten = rewriteManifest(manifest, url, key, segmentBytes, referer, hostsId, activePort, activeToken)
             .toByteArray(StandardCharsets.UTF_8)
         onHeadersSent()
         response(out, 200, "OK", "application/vnd.apple.mpegurl", rewritten, headOnly = headOnly)
@@ -478,6 +529,7 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
         key: String?,
         segmentBytes: Int,
         referer: String?,
+        hostsId: String?,
         activePort: Int,
         activeToken: String
     ): String {
@@ -494,11 +546,12 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
                         segmentBytes = segmentBytes,
                         playlist = master,
                         referer = referer,
+                        hostsId = hostsId,
                         activePort = activePort,
                         activeToken = activeToken
                     )
                 trimmed.contains("URI=\"") ->
-                    rewriteTagLine(trimmed, parent, key, segmentBytes, referer, activePort, activeToken)
+                    rewriteTagLine(trimmed, parent, key, segmentBytes, referer, hostsId, activePort, activeToken)
                 else -> line
             }
         }
@@ -510,6 +563,7 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
         key: String?,
         segmentBytes: Int,
         referer: String?,
+        hostsId: String?,
         activePort: Int,
         activeToken: String
     ): String {
@@ -522,16 +576,16 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
                 val resolved = URL(parent, rawUri).toString()
                 val replacement = when {
                     isKeyLine ->
-                        proxyUrl(resolved, null, 0, playlist = false, plain = true, referer = referer, activePort = activePort, activeToken = activeToken)
+                        proxyUrl(resolved, null, 0, playlist = false, plain = true, referer = referer, hostsId = hostsId, activePort = activePort, activeToken = activeToken)
                     line.startsWith("#EXT-X-MEDIA") ->
                         if (line.contains("TYPE=SUBTITLES")) {
-                            proxyUrl(resolved, key = null, segmentBytes = 0, playlist = true, referer = referer, activePort = activePort, activeToken = activeToken)
+                            proxyUrl(resolved, key = null, segmentBytes = 0, playlist = true, referer = referer, hostsId = hostsId, activePort = activePort, activeToken = activeToken)
                         } else {
-                            proxyUrl(resolved, key, segmentBytes, playlist = true, referer = referer, activePort = activePort, activeToken = activeToken)
+                            proxyUrl(resolved, key, segmentBytes, playlist = true, referer = referer, hostsId = hostsId, activePort = activePort, activeToken = activeToken)
                         }
                     line.startsWith("#EXT-X-I-FRAME-STREAM-INF") ->
-                        proxyUrl(resolved, key, segmentBytes, playlist = true, referer = referer, activePort = activePort, activeToken = activeToken)
-                    else -> proxyUrl(resolved, key, segmentBytes, playlist = false, referer = referer, activePort = activePort, activeToken = activeToken)
+                        proxyUrl(resolved, key, segmentBytes, playlist = true, referer = referer, hostsId = hostsId, activePort = activePort, activeToken = activeToken)
+                    else -> proxyUrl(resolved, key, segmentBytes, playlist = false, referer = referer, hostsId = hostsId, activePort = activePort, activeToken = activeToken)
                 }
                 "URI=\"$replacement\""
             }
@@ -545,6 +599,7 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
         playlist: Boolean = false,
         plain: Boolean = false,
         referer: String? = null,
+        hostsId: String? = null,
         activePort: Int,
         activeToken: String
     ): String {
@@ -556,6 +611,7 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
         if (playlist) query.append("&m3u8=1")
         if (plain) query.append("&plain=1")
         if (referer != null) query.append("&ref=").append(URLEncoder.encode(referer, "UTF-8"))
+        if (!hostsId.isNullOrBlank()) query.append("&fh=").append(hostsId)
         query.append("&st=").append(activeToken)
         val path = when {
             playlist -> "/proxy/playlist.m3u8?"
@@ -574,11 +630,13 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
         rangeEnd: Long?,
         sendRange: Boolean,
         referer: String?,
+        hostsId: String?,
         headOnly: Boolean,
         onHeadersSent: () -> Unit
     ) {
-        val connection = upstream(
+        val connection = upstreamWithFallback(
             url = url,
+            fallbackHosts = fallbackHostsForId(hostsId),
             rangeStart = rangeStart,
             rangeEnd = rangeEnd,
             sendRange = sendRange,
@@ -712,11 +770,13 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
         rangeEnd: Long?,
         sendRange: Boolean,
         referer: String?,
+        hostsId: String?,
         headOnly: Boolean,
         onHeadersSent: () -> Unit
     ) {
-        val connection = upstream(
+        val connection = upstreamWithFallback(
             url = url,
+            fallbackHosts = fallbackHostsForId(hostsId),
             rangeStart = rangeStart,
             rangeEnd = rangeEnd,
             sendRange = sendRange,
@@ -765,13 +825,17 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
         url: String,
         referer: String?,
         nonce: ByteArray?,
+        key: String?,
+        segmentBytes: Int,
+        hostsId: String?,
         proxyFormat: String?,
         headOnly: Boolean,
         onHeadersSent: () -> Unit
     ) {
         val accept = if (nonce != null) "text/plain, */*" else "*/*"
-        val connection = upstream(
+        val connection = upstreamWithFallback(
             url = url,
+            fallbackHosts = fallbackHostsForId(hostsId),
             referer = referer,
             method = if (headOnly) "HEAD" else "GET",
             accept = accept
@@ -785,11 +849,12 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
             val path = url.substringBefore('?').substringBefore('#')
             val detectedType = subtitleMimeForExtension(path.substringAfterLast('.', "").lowercase(Locale.ROOT))
             val fallbackHintType = subtitleMimeForExtension(proxyFormat)
+            val mayTransformBody = nonce != null || !key.isNullOrBlank() || proxyFormat == "vtt"
             if (headOnly) {
                 val contentType = sanitizeHeaderValue(
                     detectedType ?: fallbackHintType ?: if (nonce != null) "text/vtt" else (connection.getHeaderField("Content-Type") ?: "text/plain")
                 )
-                val length = if (nonce != null || (detectedType == null && proxyFormat == "vtt")) {
+                val length = if (mayTransformBody) {
                     -1L
                 } else {
                     connection.getHeaderFieldLong("Content-Length", -1)
@@ -827,12 +892,17 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
                 val bodyText = String(rawBytes, StandardCharsets.UTF_8).trim()
                 AndroidGotakuCrypto.decryptCaption(bodyText, nonce)
             } else {
-                null
+                AndroidGotakuCrypto.decryptCaption(
+                    bodyBytes = rawBytes,
+                    keySeed = key,
+                    segmentBytes = segmentBytes,
+                    url = url
+                )
             }
             val candidateText = decryptedText ?: String(rawBytes, StandardCharsets.UTF_8)
             val preview = candidateText.removePrefix("\uFEFF").trimStart()
             val isAssText = looksLikeAss(preview)
-            val normalizedVttText = if (detectedType == null && proxyFormat == "vtt") {
+            val normalizedVttText = if ((detectedType == null || detectedType == "text/vtt") && proxyFormat == "vtt") {
                 when {
                     isAssText -> convertAssToWebVtt(candidateText)
                     !preview.startsWith("WEBVTT", ignoreCase = true) &&
@@ -847,10 +917,11 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
             val outputBytes = (normalizedVttText ?: decryptedText)?.toByteArray(StandardCharsets.UTF_8) ?: rawBytes
             val contentType = sanitizeHeaderValue(
                 when {
-                    normalizedVttText != null -> "text/vtt"
+                    normalizedVttText != null || preview.startsWith("WEBVTT", ignoreCase = true) -> "text/vtt"
+                    isAssText -> "text/x-ass"
                     detectedType != null -> detectedType
                     fallbackHintType != null -> fallbackHintType
-                    else -> connection.getHeaderField("Content-Type") ?: if (isAssText) "text/x-ass" else "text/plain"
+                    else -> connection.getHeaderField("Content-Type") ?: "text/plain"
                 }
             )
             onHeadersSent()
@@ -949,6 +1020,53 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
         val seconds = match.groupValues[3]
         val millis = match.groupValues[4].padEnd(3, '0').take(3).toIntOrNull() ?: 0
         return String.format(Locale.ROOT, "%02d:%s:%s.%03d", hours, minutes, seconds, millis)
+    }
+
+    private fun upstreamWithFallback(
+        url: String,
+        fallbackHosts: List<String>,
+        rangeStart: Long = 0,
+        rangeEnd: Long? = null,
+        sendRange: Boolean = rangeStart > 0L,
+        referer: String? = null,
+        method: String = "GET",
+        accept: String = "*/*"
+    ): AndroidNetworkResponse {
+        val parsed = url.toHttpUrlOrNull()
+        if (fallbackHosts.isEmpty() || parsed == null) {
+            return upstream(url, rangeStart, rangeEnd, sendRange, referer, method, accept)
+        }
+        val candidates = buildList {
+            add(url)
+            for (host in fallbackHosts) {
+                if (!host.equals(parsed.host, ignoreCase = true)) {
+                    val candidate = parsed.newBuilder().host(host).build().toString()
+                    if (isAllowedUpstreamUrl(candidate, networkStack)) add(candidate)
+                }
+            }
+        }.distinct()
+        var lastResponse: AndroidNetworkResponse? = null
+        fun dropSaved() {
+            lastResponse?.close()
+            lastResponse = null
+        }
+        for ((index, targetUrl) in candidates.withIndex()) {
+            try {
+                val res = upstream(targetUrl, rangeStart, rangeEnd, sendRange, referer, method, accept)
+                if (res.responseCode in 200..299 || index == candidates.lastIndex) {
+                    dropSaved()
+                    return res
+                }
+                dropSaved()
+                lastResponse = res
+            } catch (error: Exception) {
+                if (index == candidates.lastIndex) {
+                    dropSaved()
+                    throw error
+                }
+            }
+        }
+        return lastResponse ?: upstream(url, rangeStart, rangeEnd, sendRange, referer, method, accept)
     }
 
     private fun upstream(
@@ -1090,7 +1208,7 @@ class AndroidStreamProxy(private val networkStack: AndroidNetworkStack) : AutoCl
         const val MAX_WORKER_THREADS = 10
         const val SOCKET_SO_TIMEOUT_MS = 15_000
         const val MAX_PLAYLIST_BYTES = 4 * 1024 * 1024
-        const val MAX_SUBTITLE_BYTES = 512 * 1024
+        const val MAX_SUBTITLE_BYTES = 4 * 1024 * 1024
         const val USER_AGENT = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/136.0.0.0 Mobile Safari/537.36"
         val URI_REGEX = Regex("URI=\"([^\"]+)\"")
         val TOKEN_LOG_REGEX = Regex("([?&])(st|cn)=[^&\\s]*")

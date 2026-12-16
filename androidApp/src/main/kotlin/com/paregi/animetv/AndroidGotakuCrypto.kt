@@ -5,14 +5,19 @@ import android.util.LruCache
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Arrays
+import java.util.zip.GZIPInputStream
 import java.util.zip.InflaterInputStream
 import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** Android implementation of the current Gotaku API and manifest envelope. */
 internal object AndroidGotakuCrypto {
@@ -145,6 +150,108 @@ internal object AndroidGotakuCrypto {
         return null
     }
 
+    fun decryptCaption(
+        bodyBytes: ByteArray,
+        keySeed: String? = null,
+        segmentBytes: Int = 0,
+        url: String? = null
+    ): String? {
+        if (bodyBytes.isEmpty()) return null
+        val processedBytes = if (!keySeed.isNullOrBlank() && segmentBytes > 0 && !url.isNullOrBlank()) {
+            decryptCaptionWithSegmentObf(bodyBytes, keySeed, segmentBytes, url)
+        } else {
+            bodyBytes
+        }
+        val decompressedBytes = tryDecompress(processedBytes)
+        val rawText = runCatching {
+            decompressedBytes.toString(StandardCharsets.UTF_8).removePrefix("\uFEFF").trim()
+        }.getOrNull()
+        return rawText?.takeIf(::isRealSubtitleText)
+    }
+
+    fun isRealSubtitleText(text: String): Boolean {
+        if (text.length < 6) return false
+        val trimmed = text.removePrefix("\uFEFF").trim()
+        if (trimmed.startsWith("WEBVTT", ignoreCase = true) ||
+            trimmed.startsWith("[Script Info]", ignoreCase = true) ||
+            trimmed.startsWith("{\\rtf", ignoreCase = true)
+        ) {
+            return true
+        }
+        val sample = trimmed.take(300)
+        return !hasBinaryControlChars(sample) && (sample.contains(" --> ") || (sample.contains(":") && sample.contains(",")))
+    }
+
+    private fun decryptCaptionWithSegmentObf(
+        bodyBytes: ByteArray,
+        keySeed: String,
+        segmentBytes: Int,
+        url: String
+    ): ByteArray {
+        val keySeedBytes = decodeUrlSafe(keySeed) ?: return bodyBytes
+        for (fullPath in booleanArrayOf(true, false)) {
+            val counter = segmentCounter(url, fullPath) ?: continue
+            val decrypted = runCatching {
+                val cipher = Cipher.getInstance("AES/CTR/NoPadding").apply {
+                    init(Cipher.ENCRYPT_MODE, SecretKeySpec(keySeedBytes, "AES"), IvParameterSpec(counter))
+                }
+                val n = minOf(bodyBytes.size, segmentBytes)
+                val head = bodyBytes.copyOfRange(0, n)
+                val keystream = cipher.update(ByteArray(n))
+                for (i in head.indices) {
+                    head[i] = (head[i].toInt() xor keystream[i].toInt()).toByte()
+                }
+                head + bodyBytes.copyOfRange(n, bodyBytes.size)
+            }.getOrNull() ?: continue
+            val decompressed = tryDecompress(decrypted)
+            val text = runCatching { decompressed.toString(StandardCharsets.UTF_8) }.getOrNull()
+            if (text != null && isRealSubtitleText(text)) {
+                return decompressed
+            }
+        }
+        return bodyBytes
+    }
+
+    private fun segmentCounter(url: String, fullPath: Boolean): ByteArray? = runCatching {
+        val urlId = (
+            if (fullPath) {
+                url.split("/").filter { it.isNotEmpty() }.drop(2).joinToString("/")
+            } else {
+                val encodedPath = url.toHttpUrlOrNull()?.encodedPath
+                    ?: url.substringBefore('?').substringAfter("://").substringAfter('/', "")
+                encodedPath.split("/").filter { it.isNotEmpty() }.drop(2).joinToString("/")
+            }
+            ).substringBeforeLast('.')
+        val digest = MessageDigest.getInstance("SHA-256").digest(urlId.toByteArray(StandardCharsets.UTF_8))
+        digest.copyOf(8) + ByteArray(8)
+    }.getOrNull()
+
+    private fun tryDecompress(bytes: ByteArray): ByteArray {
+        if (bytes.size >= 2 && bytes[0] == 0x1F.toByte() && bytes[1] == 0x8B.toByte()) {
+            decompressGzip(bytes)?.let { return it }
+        }
+        if (bytes.size >= 2 && bytes[0] == 0x78.toByte()) {
+            decompressZlib(bytes)?.let { return it }
+        }
+        return bytes
+    }
+
+    private fun decompressGzip(bytes: ByteArray): ByteArray? = runCatching {
+        GZIPInputStream(ByteArrayInputStream(bytes)).use(::readBoundedBytes)
+    }.getOrNull()
+
+    private fun decompressZlib(bytes: ByteArray): ByteArray? = runCatching {
+        InflaterInputStream(ByteArrayInputStream(bytes)).use(::readBoundedBytes)
+    }.getOrNull()
+
+    private fun hasBinaryControlChars(text: String): Boolean {
+        for (ch in text) {
+            val code = ch.code
+            if (code < 32 && code != 9 && code != 10 && code != 13) return true
+        }
+        return false
+    }
+
     private fun cachedApiKey(version: Int, seed: ByteArray, info: String): ByteArray? {
         val key = DerivedKeyCacheKey(version, seed, info)
         apiKeyCache.get(key)?.let { return it }
@@ -206,19 +313,25 @@ internal object AndroidGotakuCrypto {
         data object InvalidStream : InflateResult
     }
 
+    private fun readBoundedBytes(input: InputStream, initialCapacity: Int = 8192): ByteArray? {
+        val out = ByteArrayOutputStream(initialCapacity)
+        val buf = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val n = input.read(buf)
+            if (n == -1) break
+            total += n
+            if (total > MAX_INFLATED_BYTES) return null
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
+
     private fun inflate(data: ByteArray): InflateResult = try {
         InflaterInputStream(ByteArrayInputStream(data)).use { input ->
-            val out = ByteArrayOutputStream(minOf(data.size * 4, 1 shl 20))
-            val buf = ByteArray(8192)
-            var total = 0
-            while (true) {
-                val n = input.read(buf)
-                if (n == -1) break
-                total += n
-                if (total > MAX_INFLATED_BYTES) return InflateResult.Overflow
-                out.write(buf, 0, n)
-            }
-            InflateResult.Text(out.toString("UTF-8"))
+            val inflated = readBoundedBytes(input, minOf(data.size * 4, 1 shl 20))
+                ?: return InflateResult.Overflow
+            InflateResult.Text(inflated.toString(StandardCharsets.UTF_8))
         }
     } catch (_: Exception) {
         InflateResult.InvalidStream
