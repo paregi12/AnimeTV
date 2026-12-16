@@ -1,14 +1,14 @@
 {
   "domain": "gotaku.to",
-  "update": "1.0.6",
-  "appnum": 10006,
-  "appver": "1.0.6",
+  "update": "1.0.7",
+  "appnum": 10007,
+  "appver": "1.0.7",
   "appsize": "33.3 MB",
-  "appurl": "https://github.com/paregi12/AnimeTV/releases/download/kmp-v1.0.6/animetv.apk",
-  "appnote": "- Added download progress bar and cancel controls for in-app updates\n- Fixed Back button navigation in Settings and dialogs on FireTV\n- Fixed releasing held OK/Enter immediately selecting an episode in the selector",
-  "pcnum": 10006,
-  "pcver": "1.0.6",
+  "appurl": "https://github.com/paregi12/AnimeTV/releases/download/kmp-v1.0.7/animetv.apk",
+  "appnote": "- Updated Gotaku source with multi-server support, CDN fallbacks, and caption fixes\n- Updated Reanime source with Hardsub stream type, server naming, and direct downloads\n- Fixed Hardsub setting preference and updated Discord invite link",
+  "pcnum": 10007,
+  "pcver": "1.0.7",
   "pcsize": "33.3 MB",
-  "pcurl": "https://github.com/paregi12/AnimeTV/releases/download/kmp-v1.0.6/animetv.apk",
-  "pcnote": "AnimeTV KMP 1.0.6 update"
+  "pcurl": "https://github.com/paregi12/AnimeTV/releases/download/kmp-v1.0.7/animetv.apk",
+  "pcnote": "AnimeTV KMP 1.0.7 update"
 }
