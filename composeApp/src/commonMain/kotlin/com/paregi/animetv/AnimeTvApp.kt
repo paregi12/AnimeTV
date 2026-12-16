@@ -2405,7 +2405,7 @@ fun AnimeTvApp(
                                             val isTrackedNow =
                                                 animeTracking.aniList.isTracked || animeTracking.mal.isTracked
                                             val playerSubLabel = if (activeAnime?.sourceIndex == SourceCatalog.REANIME_INDEX) {
-                                                "Sub"
+                                                playbackChoice?.subStreamLabel ?: "Sub"
                                             } else "Hardsub"
                                             val onPlayerToggleWatchlist: () -> Unit = remember(activeAnime, selectedSource, sourceWatchlist) {
                                                 {
@@ -2794,10 +2794,10 @@ fun AnimeTvApp(
                                                 val errorStreamType = playbackStreamOverride
                                                     ?: if (appSettings.preferDub && activeEpisode.hasDub) PlaybackStreamType.DUB
                                                     else PlaybackStreamType.SUB
-                                                val errorStreamServers = if (activeAnime?.sourceIndex == SourceCatalog.GOTAKU_INDEX) {
-                                                    listOf("Server 1", "Download")
-                                                } else {
-                                                    listOf("Main", "Mirror")
+                                                val errorStreamServers = when (activeAnime?.sourceIndex) {
+                                                    SourceCatalog.GOTAKU_INDEX -> listOf("Server 1", "Download")
+                                                    SourceCatalog.REANIME_INDEX -> listOf("HD-1", "HD-2")
+                                                    else -> listOf("Main", "Mirror")
                                                 }
                                                 PlaybackErrorScreen(
                                                     title = activeAnime?.let {

@@ -155,6 +155,8 @@ data class PlaybackChoice(
     val subtitles: List<SubtitleTrack> = emptyList(),
     val skipRanges: List<SkipRange> = emptyList(),
     val selectedStreamType: PlaybackStreamType = PlaybackStreamType.SUB,
+    val availableStreamTypes: List<PlaybackStreamType> = emptyList(),
+    val subStreamLabel: String? = null,
     val streamServerNames: List<String> = emptyList(),
     val selectedStreamServerIndex: Int = 0,
     val keySeed: String? = null,

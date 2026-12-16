@@ -82,28 +82,42 @@ internal class ReAnimePlaybackResolver(
         val serversArray = flixData.optJSONArray("servers") ?: flixRoot.optJSONArray("servers") ?: JSONArray()
         val allServers = (0 until serversArray.length()).mapNotNull { serversArray.optJSONObject(it) }
             .filter { !it.isNull("dataLink") && it.optString("dataLink").isNotBlank() }
+        val subServers = allServers.filter { !it.optString("dataType").equals("dub", ignoreCase = true) }
+        val dubServers = allServers.filter { it.optString("dataType").equals("dub", ignoreCase = true) }
+        val hardSubServers = subServers.filter { it.optSourceFlag("hardsub") }
+        val softSubServers = subServers.filter { !it.optSourceFlag("hardsub") }
+        val hasHardSub = hardSubServers.isNotEmpty()
+        val hasSoftSub = softSubServers.isNotEmpty()
+        val hasExplicitSoftSub = softSubServers.any { it.optSourceFlag("softsub") }
+        val hasDub = dubServers.isNotEmpty()
+        val subStreamLabel = if (hasHardSub) "Hardsub" else "Sub"
+        val baseAvailableStreamTypes = buildList {
+            if (hasSoftSub) {
+                if (hasExplicitSoftSub || hasHardSub) add(PlaybackStreamType.SOFTSUB)
+                else add(PlaybackStreamType.SUB)
+            }
+            if (hasHardSub) add(PlaybackStreamType.SUB)
+            if (hasDub) add(PlaybackStreamType.DUB)
+        }.distinct()
+
         val wantDub = when (requestedStreamType) {
             PlaybackStreamType.DUB -> true
             PlaybackStreamType.SUB, PlaybackStreamType.SOFTSUB -> false
             null -> preferDub
         }
-        val audioServers = allServers.filter {
-            val type = it.optString("dataType")
-            if (wantDub) type.equals("dub", ignoreCase = true)
-            else !type.equals("dub", ignoreCase = true)
+        val audioServers = if (wantDub) dubServers else subServers
+        val preferredServers = when {
+            wantDub -> dubServers
+            requestedStreamType == PlaybackStreamType.SUB -> {
+                if (hasHardSub) hardSubServers
+                else softSubServers.sortedBy { it.optSourceFlag("softsub") }
+            }
+            else -> softSubServers.sortedByDescending { it.optSourceFlag("softsub") }
+                .ifEmpty { hardSubServers }
         }
-        val preferredServers = when (requestedStreamType) {
-            PlaybackStreamType.SUB -> audioServers.filter { it.optSourceFlag("hardsub") }
-                .ifEmpty { audioServers.filter { !it.optSourceFlag("softsub") } }
-                .ifEmpty { audioServers }
-            PlaybackStreamType.SOFTSUB -> audioServers.filter { it.optSourceFlag("softsub") }
-                .ifEmpty { audioServers.filter { !it.optSourceFlag("hardsub") } }
-                .ifEmpty { audioServers }
-            else -> audioServers
-        }
-        val hlsCandidates = preferredServers.ifEmpty { allServers }
+        val hlsCandidates = preferredServers.ifEmpty { audioServers }.ifEmpty { allServers }
         check(hlsCandidates.isNotEmpty()) { "ReAnime did not return any stream servers" }
-        val hlsLabels = hlsCandidates.mapIndexed { index, server -> formatServerLabel(server, index) }
+        val hlsLabels = formatServerLabels(hlsCandidates)
         val ddlPairs = if (networkStack != null) {
             hlsCandidates.indices
                 .filter { idx -> FlixCloudDdl.EMBED_AID_REGEX.containsMatchIn(hlsCandidates[idx].optString("dataLink")) }
@@ -137,14 +151,22 @@ internal class ReAnimePlaybackResolver(
                         selected = ddlCandidates[candidateIdx],
                         source = source,
                         serverNames = serverNames,
-                        selectedServerIndex = hlsCandidates.size + candidateIdx
+                        selectedServerIndex = hlsCandidates.size + candidateIdx,
+                        baseAvailableStreamTypes = baseAvailableStreamTypes,
+                        subStreamLabel = subStreamLabel,
+                        hasHardSub = hasHardSub,
+                        hasExplicitSoftSub = hasExplicitSoftSub
                     )
                 } else {
                     return@coroutineScope resolveHlsCandidate(
                         selected = hlsCandidates[candidateIdx],
                         source = source,
                         serverNames = serverNames,
-                        selectedServerIndex = candidateIdx
+                        selectedServerIndex = candidateIdx,
+                        baseAvailableStreamTypes = baseAvailableStreamTypes,
+                        subStreamLabel = subStreamLabel,
+                        hasHardSub = hasHardSub,
+                        hasExplicitSoftSub = hasExplicitSoftSub
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -160,7 +182,11 @@ internal class ReAnimePlaybackResolver(
         selected: JSONObject,
         source: CatalogSource,
         serverNames: List<String>,
-        selectedServerIndex: Int
+        selectedServerIndex: Int,
+        baseAvailableStreamTypes: List<PlaybackStreamType>,
+        subStreamLabel: String,
+        hasHardSub: Boolean,
+        hasExplicitSoftSub: Boolean
     ): PlaybackChoice = coroutineScope {
         val embedUrl = selected.optString("dataLink").takeIf { it.isNotBlank() }
             ?: error("ReAnime stream server did not include an embed URL")
@@ -227,16 +253,25 @@ internal class ReAnimePlaybackResolver(
             ?: error("FlixCloud did not return a stream URL")
         val wPayload = streamResult.optJSONObject("context")?.optString("w_payload").orEmpty()
         val resolvedMask = maskDeferred.await()
+        val selectedStreamType = resolveSelectedStreamType(
+            selected = selected,
+            hasSubtitles = subtitles.isNotEmpty(),
+            hasHardSub = hasHardSub,
+            hasExplicitSoftSub = hasExplicitSoftSub
+        )
+        val availableStreamTypes = finalizeAvailableStreamTypes(
+            baseAvailableStreamTypes = baseAvailableStreamTypes,
+            selectedStreamType = selectedStreamType,
+            hasHardSub = hasHardSub
+        )
         PlaybackChoice(
             url = streamProxy.createReAnimePlaylistUrl(streamUrl, wPayload, resolvedMask),
             headers = mapOf("Referer" to FLIXCLOUD_REFERER),
             subtitles = subtitles,
             skipRanges = skipRanges,
-            selectedStreamType = when {
-                selected.optString("dataType").equals("dub", ignoreCase = true) -> PlaybackStreamType.DUB
-                subtitles.isNotEmpty() -> PlaybackStreamType.SOFTSUB
-                else -> PlaybackStreamType.SUB
-            },
+            selectedStreamType = selectedStreamType,
+            availableStreamTypes = availableStreamTypes,
+            subStreamLabel = subStreamLabel,
             streamServerNames = serverNames,
             selectedStreamServerIndex = selectedServerIndex
         )
@@ -246,7 +281,11 @@ internal class ReAnimePlaybackResolver(
         selected: JSONObject,
         source: CatalogSource,
         serverNames: List<String>,
-        selectedServerIndex: Int
+        selectedServerIndex: Int,
+        baseAvailableStreamTypes: List<PlaybackStreamType>,
+        subStreamLabel: String,
+        hasHardSub: Boolean,
+        hasExplicitSoftSub: Boolean
     ): PlaybackChoice {
         val dataLink = selected.optString("dataLink").takeIf { it.isNotBlank() }
             ?: error("ReAnime download server did not include an embed URL")
@@ -256,19 +295,56 @@ internal class ReAnimePlaybackResolver(
             ?: error("FlixCloud download metadata unavailable")
         val fileUrl = FlixCloudDdl.resolveUrl(networkStack, ddlData)
             ?: error("FlixCloud download was not ready")
+        val selectedStreamType = resolveSelectedStreamType(
+            selected = selected,
+            hasSubtitles = selected.optSourceFlag("softsub"),
+            hasHardSub = hasHardSub,
+            hasExplicitSoftSub = hasExplicitSoftSub
+        )
+        val availableStreamTypes = finalizeAvailableStreamTypes(
+            baseAvailableStreamTypes = baseAvailableStreamTypes,
+            selectedStreamType = selectedStreamType,
+            hasHardSub = hasHardSub
+        )
         return PlaybackChoice(
             url = fileUrl,
             headers = mapOf("Referer" to FLIXCLOUD_REFERER),
             subtitles = emptyList(),
             skipRanges = emptyList(),
-            selectedStreamType = when {
-                selected.optString("dataType").equals("dub", ignoreCase = true) -> PlaybackStreamType.DUB
-                selected.optSourceFlag("softsub") -> PlaybackStreamType.SOFTSUB
-                else -> PlaybackStreamType.SUB
-            },
+            selectedStreamType = selectedStreamType,
+            availableStreamTypes = availableStreamTypes,
+            subStreamLabel = subStreamLabel,
             streamServerNames = serverNames,
             selectedStreamServerIndex = selectedServerIndex
         )
+    }
+
+    private fun resolveSelectedStreamType(
+        selected: JSONObject,
+        hasSubtitles: Boolean,
+        hasHardSub: Boolean,
+        hasExplicitSoftSub: Boolean
+    ): PlaybackStreamType = when {
+        selected.optString("dataType").equals("dub", ignoreCase = true) -> PlaybackStreamType.DUB
+        selected.optSourceFlag("hardsub") -> PlaybackStreamType.SUB
+        hasHardSub || hasExplicitSoftSub || hasSubtitles -> PlaybackStreamType.SOFTSUB
+        else -> PlaybackStreamType.SUB
+    }
+
+    private fun finalizeAvailableStreamTypes(
+        baseAvailableStreamTypes: List<PlaybackStreamType>,
+        selectedStreamType: PlaybackStreamType,
+        hasHardSub: Boolean
+    ): List<PlaybackStreamType> {
+        val replaced = if (!hasHardSub && selectedStreamType == PlaybackStreamType.SOFTSUB) {
+            baseAvailableStreamTypes.map { if (it == PlaybackStreamType.SUB) PlaybackStreamType.SOFTSUB else it }
+        } else {
+            baseAvailableStreamTypes
+        }
+        return buildList {
+            addAll(replaced)
+            if (selectedStreamType !in this) add(0, selectedStreamType)
+        }.distinct()
     }
 
     private suspend fun resolveAnimeMeta(
@@ -359,29 +435,17 @@ internal class ReAnimePlaybackResolver(
         return FORMAT_MOVIE_REGEX.containsMatchIn(snippet)
     }
 
-    private fun formatServerLabel(server: JSONObject, fallbackIndex: Int): String {
-        val hardsub = server.optSourceFlag("hardsub")
-        val softsub = server.optSourceFlag("softsub")
-        val dataType = if (server.isNull("dataType")) "" else server.optString("dataType").trim()
-        val audioTag = when {
-            hardsub -> "[Hard Sub]"
-            dataType.equals("sub", ignoreCase = true) -> "[Sub]"
-            dataType.equals("dub", ignoreCase = true) -> "[Dub]"
-            dataType.isNotEmpty() -> "[$dataType]"
-            else -> ""
+    private fun formatServerLabels(servers: List<JSONObject>): List<String> {
+        var hardSubCount = 0
+        return servers.mapIndexed { index, server ->
+            if (server.optSourceFlag("hardsub")) {
+                hardSubCount += 1
+                if (hardSubCount == 1) "H-Sub" else "H-Sub $hardSubCount"
+            } else {
+                val rawName = if (server.isNull("serverName")) "" else server.optString("serverName").trim()
+                rawName.ifBlank { "HD-${index + 1}" }
+            }
         }
-        val serverName = if (hardsub) {
-            "H-SUB"
-        } else {
-            val rawName = if (server.isNull("serverName")) "" else server.optString("serverName").trim()
-            rawName.ifBlank { "HD-${fallbackIndex + 1}" }
-        }
-        return buildString {
-            if (audioTag.isNotEmpty()) append(audioTag)
-            if (isNotEmpty()) append(' ')
-            append(serverName)
-            if (softsub) append(" [Softsub]")
-        }.trim()
     }
 
     private suspend fun resolveXorMask(html: String, embedUrl: String, source: CatalogSource): ByteArray {

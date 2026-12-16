@@ -399,6 +399,7 @@ internal fun PlaybackScreen(
                 playbackSpeed = playbackSpeed,
                 onPlaybackSpeedChange = onPlaybackSpeedChange,
                 currentStreamType = choice.selectedStreamType,
+                availableStreamTypes = choice.availableStreamTypes,
                 hasSubStream = hasSubStream,
                 hasDubStream = hasDubStream,
                 subStreamLabel = subStreamLabel,
@@ -431,6 +432,7 @@ private fun PlaybackQuickOptionDialogs(
     playbackSpeed: Float,
     onPlaybackSpeedChange: (Float) -> Unit,
     currentStreamType: PlaybackStreamType,
+    availableStreamTypes: List<PlaybackStreamType> = emptyList(),
     hasSubStream: Boolean,
     hasDubStream: Boolean,
     subStreamLabel: String,
@@ -450,19 +452,26 @@ private fun PlaybackQuickOptionDialogs(
     onSubtitleTrackSelect: ((Int, String) -> Unit)? = null
 ) {
     val playbackSpeeds = remember { (1..10).map { it * 0.25f } }
-    val streamTypes = buildList {
-        if (hasSubStream) {
-            if (subStreamLabel.equals("Sub", ignoreCase = true)) {
-                add(if (currentStreamType == PlaybackStreamType.SOFTSUB) PlaybackStreamType.SOFTSUB else PlaybackStreamType.SUB)
-            } else {
-                add(PlaybackStreamType.SUB)
-                add(PlaybackStreamType.SOFTSUB)
-            }
-        } else if (currentStreamType == PlaybackStreamType.SUB || currentStreamType == PlaybackStreamType.SOFTSUB) {
-            add(currentStreamType)
+    val streamTypes = if (availableStreamTypes.isNotEmpty()) {
+        buildList {
+            addAll(availableStreamTypes)
+            if (currentStreamType !in this) add(0, currentStreamType)
         }
-        if (hasDubStream || currentStreamType == PlaybackStreamType.DUB) {
-            add(PlaybackStreamType.DUB)
+    } else {
+        buildList {
+            if (hasSubStream) {
+                if (subStreamLabel.equals("Sub", ignoreCase = true)) {
+                    add(if (currentStreamType == PlaybackStreamType.SOFTSUB) PlaybackStreamType.SOFTSUB else PlaybackStreamType.SUB)
+                } else {
+                    add(PlaybackStreamType.SUB)
+                    add(PlaybackStreamType.SOFTSUB)
+                }
+            } else if (currentStreamType == PlaybackStreamType.SUB || currentStreamType == PlaybackStreamType.SOFTSUB) {
+                add(currentStreamType)
+            }
+            if (hasDubStream || currentStreamType == PlaybackStreamType.DUB) {
+                add(PlaybackStreamType.DUB)
+            }
         }
     }
     val effectiveServers = if (streamServerNames.isNotEmpty()) streamServerNames else listOf("Main", "Mirror")
