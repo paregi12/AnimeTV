@@ -15,6 +15,11 @@ kotlin {
         }
         androidResources { enable = true }
     }
+    jvm("desktop") {
+        compilerOptions {
+            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        }
+    }
     sourceSets {
         commonMain.dependencies {
             implementation(compose.animation)
@@ -36,6 +41,24 @@ kotlin {
             implementation(libs.media3.ui)
             implementation(libs.zxing.core)
         }
+        val desktopMain by getting {
+            dependencies {
+                implementation(compose.desktop.common)
+                implementation(libs.zxing.core)
+            }
+        }
+    }
+}
+
+tasks.named<Copy>("desktopProcessResources") {
+    from(layout.projectDirectory.dir("src/androidMain/res/drawable-nodpi")) {
+        into("drawable")
+    }
+    from(layout.projectDirectory.dir("src/androidMain/res/font")) {
+        into("font")
+    }
+    from(rootProject.layout.projectDirectory.dir("androidApp/src/main/assets/subtitle-fonts")) {
+        into("subtitle-fonts")
     }
 }
 

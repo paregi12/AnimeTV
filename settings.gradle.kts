@@ -4,5 +4,5 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "AnimeTV-KMP"
-include(":composeApp", ":androidApp")
+include(":composeApp", ":androidApp", ":desktopApp")
 
