@@ -92,11 +92,12 @@ internal class DesktopLibraryRepository(
                         it.sourceIndex == targetSource
                 }
                 val record = StoredHistoryRecord(updated, targetSource)
-                val next = if (preserveTimestamp) {
-                    (remaining + record).sortedByDescending { it.progress.updatedAtEpochMs }
+                val next = (if (preserveTimestamp) {
+                    remaining + record
                 } else {
                     listOf(record) + remaining
-                }.take(MAX_HISTORY_ENTRIES)
+                }).sortedByDescending { it.progress.updatedAtEpochMs }
+                    .take(MAX_HISTORY_ENTRIES)
                 saveHistoryLocked(prefix, next)
             }
         }

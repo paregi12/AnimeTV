@@ -20,6 +20,14 @@ internal class DesktopPreferencesStore(fileName: String) {
         props.getProperty(key) ?: default
     }
 
+    fun getStringOrNull(key: String): String? = synchronized(lock) {
+        props.getProperty(key)
+    }
+
+    fun allKeys(): Set<String> = synchronized(lock) {
+        props.stringPropertyNames().toSet()
+    }
+
     fun getInt(key: String, default: Int): Int = synchronized(lock) {
         props.getProperty(key)?.toIntOrNull() ?: default
     }

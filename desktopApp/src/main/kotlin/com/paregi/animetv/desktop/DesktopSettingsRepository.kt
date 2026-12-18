@@ -17,7 +17,9 @@ import kotlinx.coroutines.withContext
 
 internal class DesktopSettingsRepository(
     private val store: DesktopPreferencesStore,
-    private val namespace: DesktopProfileNamespace
+    private val namespace: DesktopProfileNamespace,
+    private val onClearCache: suspend () -> Unit = {},
+    private val onNetworkSettingsChanged: suspend (httpClient: Int, useDnsOverHttps: Boolean, cacheSizeMb: Int) -> Unit = { _, _, _ -> }
 ) : SettingsRepository {
     override suspend fun readSettings(): AppSettings = withContext(Dispatchers.IO) {
         val defaults = AppSettings()
@@ -36,7 +38,7 @@ internal class DesktopSettingsRepository(
         val perf = perfRaw.split(',').mapNotNull { it.toBooleanStrictOrNull() }
             .takeIf { it.size == defaults.performanceEffects.size }
             ?: defaults.performanceEffects
-        AppSettings(
+        val settings = AppSettings(
             selectedSource = SourceCatalog.normalize(store.getInt("${p}selectedSource", defaults.selectedSource)),
             sourceDomains = sourceDomains,
             theme = store.getString("${p}theme", defaults.theme),
@@ -91,6 +93,8 @@ internal class DesktopSettingsRepository(
             badgeStyle = store.getInt("${p}badgeStyle", defaults.badgeStyle),
             transparentTabs = store.getBoolean("${p}transparentTabs", defaults.transparentTabs)
         )
+        onNetworkSettingsChanged(settings.httpClient, settings.useDnsOverHttps, settings.cacheSizeMb)
+        settings
     }
 
     override suspend fun updateSettings(settings: AppSettings) = withContext(Dispatchers.IO) {
@@ -155,6 +159,7 @@ internal class DesktopSettingsRepository(
             putInt("${p}badgeStyle", settings.badgeStyle)
             putBoolean("${p}transparentTabs", settings.transparentTabs)
         }
+        onNetworkSettingsChanged(settings.httpClient, settings.useDnsOverHttps, settings.cacheSizeMb)
     }
 
     override suspend fun readLoginScreenStyle(): Int = withContext(Dispatchers.IO) {
@@ -190,9 +195,10 @@ internal class DesktopSettingsRepository(
         store.edit { putString("${namespace.prefix}homeLayout", encoded) }
     }
 
-    override suspend fun clearCache() {
+    override suspend fun clearCache() = withContext(Dispatchers.IO) {
         clearPlatformImageCache()
         clearPlatformPlaybackCache()
+        onClearCache()
     }
 
     private fun readSectionLayout(key: String, allowedIds: List<String>): List<Pair<String, Boolean>>? {
