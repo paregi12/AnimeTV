@@ -58,6 +58,7 @@ kotlin {
                 implementation(compose.desktop.common)
                 implementation(libs.zxing.core)
                 implementation(libs.org.json)
+                implementation(libs.jna)
             }
         }
     }
