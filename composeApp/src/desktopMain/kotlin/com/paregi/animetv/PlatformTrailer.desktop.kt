@@ -34,10 +34,15 @@ actual fun PlatformTrailer(
     val validId = youtubeId.takeIf { YOUTUBE_ID_REGEX.matches(it) }
     val openInBrowser = {
         if (validId != null) {
-            runCatching {
-                if (Desktop.isDesktopSupported()) {
-                    Desktop.getDesktop().browse(URI("https://www.youtube.com/watch?v=$validId"))
+            Thread({
+                runCatching {
+                    if (Desktop.isDesktopSupported()) {
+                        Desktop.getDesktop().browse(URI("https://www.youtube.com/watch?v=$validId"))
+                    }
                 }
+            }, "DesktopTrailerBrowse").apply {
+                isDaemon = true
+                start()
             }
         }
     }

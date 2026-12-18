@@ -57,7 +57,7 @@ internal fun resolveDesktopCacheDir(): File {
 
 internal fun loadDesktopResourceBytes(path: String): ByteArray? {
     val loader = object {}.javaClass.classLoader
-    return loader.getResourceAsStream(path)?.use { it.readBytes() }
+    return loader?.getResourceAsStream(path)?.use { it.readBytes() }
 }
 
 actual fun buildPlatformImageLoader(context: PlatformContext): ImageLoader {

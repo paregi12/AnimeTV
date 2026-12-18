@@ -6,7 +6,11 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-val desktopVersion = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.0.7"
+val desktopVersion = System.getenv("APP_VERSION_NAME")
+    ?.trim()
+    ?.replace(Regex("^(?i)(?:kmp-)?v?"), "")
+    ?.takeIf { it.isNotBlank() }
+    ?: "1.0.7"
 
 kotlin {
     compilerOptions {
@@ -23,11 +27,37 @@ dependencies {
 compose.desktop {
     application {
         mainClass = "com.paregi.animetv.desktop.MainKt"
+        jvmArgs += listOf("-Danimetv.version=$desktopVersion")
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb, TargetFormat.Rpm)
             packageName = "AnimeTV"
             packageVersion = desktopVersion
             description = "AnimeTV Desktop"
+            // Explicit modules keep jlink runtime images working for AWT, HTTP, and HTTPS/TLS.
+            modules(
+                "java.desktop",
+                "java.logging",
+                "java.naming",
+                "java.net.http",
+                "java.prefs",
+                "jdk.crypto.ec",
+                "jdk.localedata",
+                "jdk.unsupported"
+            )
+            linux {
+                packageName = "animetv"
+                menuGroup = "AudioVideo"
+                shortcut = true
+            }
+            windows {
+                menuGroup = "AnimeTV"
+                shortcut = true
+                dirChooser = true
+                upgradeUuid = "39F5442F-30C1-43AD-8133-38A4F9B16609"
+            }
+            macOS {
+                bundleID = "com.paregi.animetv.desktop"
+            }
         }
     }
 }
