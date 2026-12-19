@@ -338,7 +338,7 @@ jobs:
 
           (cd "$OUT" && sha256sum * | sort -k2 > SHA256SUMS.txt && ls -lh && cat SHA256SUMS.txt)
 
-          NOTES="AnimeTV Desktop $TAG prebuild with bundled libmpv (from paregi12/mpv-build animetv-v1). Windows and macOS builds are unsigned."
+          NOTES="$(printf 'AnimeTV Desktop %s release.\n\nIncludes Windows (x64), macOS (arm64, x64), and Linux (x64, arm64) builds with bundled libmpv playback support.' "$TAG")"
           if gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
             gh release upload "$TAG" -R "${{ github.repository }}" --clobber "$OUT"/*
           else
