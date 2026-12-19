@@ -65,7 +65,7 @@ internal class DesktopSettingsRepository(
             homeWatchlist = store.getBoolean("${p}homeWatchlist", defaults.homeWatchlist),
             navigationSound = store.getBoolean("${p}navigationSound", defaults.navigationSound),
             showClock = store.getBoolean("${p}showClock", defaults.showClock),
-            directPageSwitch = store.getBoolean("${p}directPageSwitch", defaults.directPageSwitch),
+            directPageSwitch = store.getBoolean("${p}directPageSwitch", false),
             directSidebar = store.getBoolean("${p}directSidebar", defaults.directSidebar),
             largeUi = store.getBoolean("${p}largeUi", defaults.largeUi),
             fontSize = store.getInt("${p}fontSize", defaults.fontSize),
