@@ -1,6 +1,7 @@
 package com.paregi.animetv
 
 import android.app.ActivityManager
+import android.content.Context
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
@@ -11,42 +12,72 @@ import androidx.activity.compose.setContent
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.paregi.animetv.jvm.JvmAccountRepository
+import com.paregi.animetv.jvm.JvmAnimeRepository
+import com.paregi.animetv.jvm.JvmNetworkStack
+import com.paregi.animetv.jvm.JvmTranslationRepository
+import com.paregi.animetv.jvm.LocalStreamProxy
+import com.paregi.animetv.source.gotaku.GotakuSync
 
 class MainActivity : ComponentActivity() {
     private lateinit var profileRepository: AndroidProfileRepository
     private lateinit var settingsRepository: AndroidSettingsRepository
-    private lateinit var animeRepository: AndroidAnimeRepository
+    private lateinit var animeRepository: JvmAnimeRepository
     private lateinit var libraryRepository: AndroidLibraryRepository
     private lateinit var searchHistoryRepository: AndroidSearchHistoryRepository
-    private lateinit var accountRepository: AndroidAccountRepository
+    private lateinit var accountRepository: JvmAccountRepository
     private lateinit var tvIntegrationRepository: AndroidTvIntegrationRepository
-    private lateinit var translationRepository: AndroidTranslationRepository
+    private lateinit var translationRepository: JvmTranslationRepository
     private lateinit var debugLogRepository: AndroidDebugLogRepository
     private lateinit var appUpdateRepository: AndroidAppUpdateRepository
-    private lateinit var streamProxy: AndroidStreamProxy
-    private lateinit var networkStack: AndroidNetworkStack
+    private lateinit var streamProxy: LocalStreamProxy
+    private lateinit var networkStack: JvmNetworkStack
     private lateinit var profileNamespace: ProfileNamespace
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         applySystemUi(resources.configuration.orientation)
         debugLogRepository = AndroidDebugLogRepository.get(applicationContext)
-        networkStack = AndroidNetworkStack(applicationContext)
+        networkStack = JvmNetworkStack(
+            cacheDir = applicationContext.cacheDir,
+            enableDiskCache = true,
+            externalClient = CronetExternalHttpClient(applicationContext)
+        )
         profileNamespace = ProfileNamespace()
         profileRepository = AndroidProfileRepository(applicationContext, profileNamespace)
         settingsRepository = AndroidSettingsRepository(applicationContext, networkStack, profileNamespace)
-        streamProxy = AndroidStreamProxy(networkStack)
-        translationRepository = AndroidTranslationRepository(applicationContext, networkStack)
-        animeRepository = AndroidAnimeRepository(
+        streamProxy = LocalStreamProxy(networkStack, AndroidJvmLogger)
+        val serverPrefs = applicationContext.getSharedPreferences("SERVER", Context.MODE_PRIVATE)
+        translationRepository = JvmTranslationRepository(
+            cacheDir = applicationContext.cacheDir,
+            networkStack = networkStack,
+            cacheSizeMbProvider = { serverPrefs.getInt("cache-size", 100) }
+        )
+        val gotakuSync = GotakuSync(applicationContext, networkStack)
+        val reAnimeStore = AndroidKeyValueStore(
+            applicationContext.getSharedPreferences("reanime_prefs", Context.MODE_PRIVATE)
+        )
+        animeRepository = JvmAnimeRepository(
             streamProxy = streamProxy,
             networkStack = networkStack,
-            translationRepository = translationRepository
+            translationRepository = translationRepository,
+            gotakuCredProvider = gotakuSync,
+            keyValueStore = reAnimeStore
         )
         libraryRepository = AndroidLibraryRepository(applicationContext, profileNamespace)
         searchHistoryRepository = AndroidSearchHistoryRepository(applicationContext, profileNamespace)
-        accountRepository = AndroidAccountRepository(applicationContext, networkStack, profileNamespace)
-        tvIntegrationRepository = AndroidTvIntegrationRepository(applicationContext)
         appUpdateRepository = AndroidAppUpdateRepository(applicationContext, networkStack, this)
+        val accountsStore = AndroidKeyValueStore(
+            applicationContext.getSharedPreferences("KMP_ACCOUNTS", Context.MODE_PRIVATE)
+        )
+        val appVersion = appUpdateRepository.currentVersionName().ifBlank { "1.0.7" }
+        accountRepository = JvmAccountRepository(
+            store = accountsStore,
+            networkStack = networkStack,
+            profilePrefixProvider = profileNamespace::prefix,
+            userAgent = "AnimeTV KMP/$appVersion (Android)"
+        )
+        tvIntegrationRepository = AndroidTvIntegrationRepository(applicationContext)
         tvIntegrationRepository.handleLaunchIntent(intent)
         TvChannelRefreshJobService.refreshNow(applicationContext)
         setContent {

@@ -15,6 +15,7 @@ import com.paregi.animetv.domain.MyListSectionPreference
 import com.paregi.animetv.domain.ProfileAppearance
 import com.paregi.animetv.domain.SettingsRepository
 import com.paregi.animetv.domain.SourceCatalog
+import com.paregi.animetv.jvm.JvmNetworkStack
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -29,7 +30,7 @@ import org.json.JSONObject
  */
 class AndroidSettingsRepository(
     context: Context,
-    private val networkStack: AndroidNetworkStack,
+    private val networkStack: JvmNetworkStack,
     private val namespace: ProfileNamespace
 ) : SettingsRepository {
     private val appContext = context.applicationContext

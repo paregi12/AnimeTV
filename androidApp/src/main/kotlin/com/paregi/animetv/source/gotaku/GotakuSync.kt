@@ -12,9 +12,13 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import com.paregi.animetv.AndroidGotakuCrypto
-import com.paregi.animetv.AndroidNetworkStack
-import com.paregi.animetv.readBoundedBytes
+import com.paregi.animetv.jvm.GotakuCredProvider
+import com.paregi.animetv.jvm.GotakuCredentials
+import com.paregi.animetv.jvm.GotakuCrypto
+import com.paregi.animetv.jvm.JvmNetworkStack
+import com.paregi.animetv.jvm.readBoundedBytes
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import kotlinx.coroutines.CancellationException
@@ -27,8 +31,11 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 /** Captures live Gotaku API encryption credentials via a headless WebView session. */
-internal class GotakuSync(private val networkStack: AndroidNetworkStack) {
-    private val appContext = networkStack.context
+internal class GotakuSync(
+    context: Context,
+    private val networkStack: JvmNetworkStack
+) : GotakuCredProvider {
+    private val appContext = context.applicationContext
     private val preferences: SharedPreferences =
         appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val handler by lazy { Handler(Looper.getMainLooper()) }
@@ -38,26 +45,6 @@ internal class GotakuSync(private val networkStack: AndroidNetworkStack) {
     @Volatile private var activeCompletionLatch: CountDownLatch? = null
     @Volatile private var currentPageUrl: String? = null
     @Volatile private var initialSyncBaseUrl: String? = null
-
-    class Credentials(
-        val version: String,
-        val seed: ByteArray,
-        val info: String,
-    ) {
-        override fun equals(other: Any?): Boolean {
-            if (this === other) return true
-            if (javaClass != other?.javaClass) return false
-            other as Credentials
-            return version == other.version && seed.contentEquals(other.seed) && info == other.info
-        }
-
-        override fun hashCode(): Int {
-            var result = version.hashCode()
-            result = 31 * result + seed.contentHashCode()
-            result = 31 * result + info.hashCode()
-            return result
-        }
-    }
 
     private class JsBridge(
         private val sessionId: Int,
@@ -89,12 +76,24 @@ internal class GotakuSync(private val networkStack: AndroidNetworkStack) {
         }
     }
 
-    fun current(baseUrl: String): Credentials {
+    override suspend fun getCredentials(
+        baseUrl: String,
+        force: Boolean,
+        replaceStored: Boolean
+    ): GotakuCredentials? = if (!force) {
+        current(baseUrl)
+    } else {
+        withContext(Dispatchers.IO) {
+            sync(baseUrl, force = true, replaceStored = replaceStored)
+        }
+    }
+
+    fun current(baseUrl: String): GotakuCredentials {
         ensureSync(baseUrl)
-        return readStoredCredentials(baseUrl) ?: Credentials(
-            AndroidGotakuCrypto.DEFAULT_API_VERSION,
-            AndroidGotakuCrypto.DEFAULT_API_SEED,
-            AndroidGotakuCrypto.DEFAULT_HKDF_INFO,
+        return readStoredCredentials(baseUrl) ?: GotakuCredentials(
+            GotakuCrypto.DEFAULT_API_VERSION,
+            GotakuCrypto.DEFAULT_API_SEED,
+            GotakuCrypto.DEFAULT_HKDF_INFO,
         )
     }
 
@@ -125,7 +124,7 @@ internal class GotakuSync(private val networkStack: AndroidNetworkStack) {
         }
     }
 
-    fun sync(baseUrl: String, force: Boolean = false, replaceStored: Boolean = force): Credentials? {
+    fun sync(baseUrl: String, force: Boolean = false, replaceStored: Boolean = force): GotakuCredentials? {
         val normalizedBaseUrl = baseUrl.trimEnd('/')
         if (!force) {
             readStoredCredentials(normalizedBaseUrl)?.let { return it }
@@ -163,7 +162,7 @@ internal class GotakuSync(private val networkStack: AndroidNetworkStack) {
 
         var capturedSeed: ByteArray? = null
         var capturedVersion: String? = null
-        var capturedInfo = AndroidGotakuCrypto.DEFAULT_HKDF_INFO
+        var capturedInfo = GotakuCrypto.DEFAULT_HKDF_INFO
         var infoCaptured = false
         val captureLock = Any()
 
@@ -263,7 +262,7 @@ internal class GotakuSync(private val networkStack: AndroidNetworkStack) {
             }
 
             if (seed != null && version != null && infoOk && seed.size == 32 && version.all { it.isDigit() }) {
-                val creds = Credentials(version, seed, info)
+                val creds = GotakuCredentials(version, seed, info)
                 if (verifyCredentials(normalizedBaseUrl, creds)) {
                     return promoteCapture(creds, trustedHost, replaceAny = replaceStored)
                 }
@@ -407,7 +406,7 @@ internal class GotakuSync(private val networkStack: AndroidNetworkStack) {
         }
     }
 
-    private fun verifyCredentials(baseUrl: String, creds: Credentials): Boolean {
+    private fun verifyCredentials(baseUrl: String, creds: GotakuCredentials): Boolean {
         val url = "$baseUrl/api/v1/auth/me?k=${creds.version}"
         val headers = mapOf(
             "Accept" to "application/json",
@@ -424,7 +423,7 @@ internal class GotakuSync(private val networkStack: AndroidNetworkStack) {
             ).use { response ->
                 if (response.responseCode !in 200..299) return@use false
                 val bytes = response.inputStream?.use { it.readBoundedBytes(4 * 1024 * 1024) } ?: return@use false
-                AndroidGotakuCrypto.decryptApi(bytes, creds.version, creds.seed, creds.info) != null
+                GotakuCrypto.decryptApi(bytes, creds.version, creds.seed, creds.info) != null
             }
         }.getOrDefault(false)
     }
@@ -435,7 +434,7 @@ internal class GotakuSync(private val networkStack: AndroidNetworkStack) {
         }
     }
 
-    private fun promoteCapture(creds: Credentials, host: String, replaceAny: Boolean): Credentials {
+    private fun promoteCapture(creds: GotakuCredentials, host: String, replaceAny: Boolean): GotakuCredentials {
         val stored = readStoredCredentials()
         val storedHost = preferences.getString(PREF_API_HOST_KEY, null)
         val hostChanged = storedHost != null && !storedHost.equals(host, ignoreCase = true)
@@ -445,7 +444,7 @@ internal class GotakuSync(private val networkStack: AndroidNetworkStack) {
             hostChanged ||
             stored == null ||
             credsVer > storedVer ||
-            (credsVer == storedVer && creds != stored)
+            (credsVer == storedVer && !isSameCredentials(creds, stored))
         if (better) {
             saveStoredCredentials(creds, host)
             return creds
@@ -453,9 +452,12 @@ internal class GotakuSync(private val networkStack: AndroidNetworkStack) {
         return stored
     }
 
-    fun readStoredCredentials(): Credentials? = readStoredCredentials(expectedBaseUrl = null)
+    private fun isSameCredentials(a: GotakuCredentials, b: GotakuCredentials): Boolean =
+        a.version == b.version && a.info == b.info && a.seed.contentEquals(b.seed)
 
-    private fun readStoredCredentials(expectedBaseUrl: String?): Credentials? {
+    fun readStoredCredentials(): GotakuCredentials? = readStoredCredentials(expectedBaseUrl = null)
+
+    private fun readStoredCredentials(expectedBaseUrl: String?): GotakuCredentials? {
         val prefs = preferences
         if (!prefs.contains(PREF_API_SEED_KEY) || !prefs.contains(PREF_API_VERSION_KEY)) {
             return null
@@ -467,18 +469,18 @@ internal class GotakuSync(private val networkStack: AndroidNetworkStack) {
                 return null
             }
         }
-        val ver = prefs.getString(PREF_API_VERSION_KEY, null) ?: AndroidGotakuCrypto.DEFAULT_API_VERSION
+        val ver = prefs.getString(PREF_API_VERSION_KEY, null) ?: GotakuCrypto.DEFAULT_API_VERSION
         val seedStr = prefs.getString(PREF_API_SEED_KEY, null) ?: return null
         val seed = runCatching {
             seedStr.split(",").mapNotNull { it.trim().toIntOrNull()?.toByte() }
                 .toByteArray()
                 .takeIf { it.size == 32 }
         }.getOrNull() ?: return null
-        val info = prefs.getString(PREF_HKDF_INFO_KEY, null) ?: AndroidGotakuCrypto.DEFAULT_HKDF_INFO
-        return Credentials(ver, seed, info)
+        val info = prefs.getString(PREF_HKDF_INFO_KEY, null) ?: GotakuCrypto.DEFAULT_HKDF_INFO
+        return GotakuCredentials(ver, seed, info)
     }
 
-    private fun saveStoredCredentials(creds: Credentials, host: String) {
+    private fun saveStoredCredentials(creds: GotakuCredentials, host: String) {
         val seedStr = creds.seed.joinToString(",") { it.toInt().toString() }
         preferences.edit()
             .putString(PREF_API_SEED_KEY, seedStr)

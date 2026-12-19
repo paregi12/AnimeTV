@@ -567,7 +567,7 @@ class JvmNetworkStack(
     }
 }
 
-internal fun InputStream.readBoundedBytes(maxBytes: Int = 16 * 1024 * 1024): ByteArray {
+fun InputStream.readBoundedBytes(maxBytes: Int = 16 * 1024 * 1024): ByteArray {
     val out = ByteArrayOutputStream()
     val buffer = ByteArray(8192)
     var total = 0

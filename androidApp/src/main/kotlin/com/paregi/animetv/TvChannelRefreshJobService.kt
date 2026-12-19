@@ -13,6 +13,11 @@ import android.util.Log
 import com.paregi.animetv.domain.Anime
 import com.paregi.animetv.domain.HomeFeed
 import com.paregi.animetv.domain.isAllowedForParentalRating
+import com.paregi.animetv.jvm.JvmAnimeRepository
+import com.paregi.animetv.jvm.JvmNetworkStack
+import com.paregi.animetv.jvm.JvmTranslationRepository
+import com.paregi.animetv.jvm.LocalStreamProxy
+import com.paregi.animetv.source.gotaku.GotakuSync
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,7 +39,11 @@ class TvChannelRefreshJobService : JobService() {
         runningJob = scope.launch {
             var completed = false
             try {
-                val networkStack = AndroidNetworkStack(applicationContext, enableDiskCache = false)
+                val networkStack = JvmNetworkStack(
+                    cacheDir = applicationContext.cacheDir,
+                    enableDiskCache = false,
+                    externalClient = CronetExternalHttpClient(applicationContext)
+                )
                 try {
                     val profileNamespace = ProfileNamespace()
                     val profileDirectory = AndroidProfileRepository(applicationContext, profileNamespace).loadProfiles()
@@ -47,10 +56,25 @@ class TvChannelRefreshJobService : JobService() {
                         networkStack,
                         profileNamespace
                     ).readSettings()
-                    val streamProxy = AndroidStreamProxy(networkStack)
+                    val streamProxy = LocalStreamProxy(networkStack, AndroidJvmLogger)
                     try {
-                        val translationRepository = AndroidTranslationRepository(applicationContext, networkStack)
-                        val animeRepository = AndroidAnimeRepository(streamProxy, networkStack, translationRepository)
+                        val serverPrefs = applicationContext.getSharedPreferences("SERVER", Context.MODE_PRIVATE)
+                        val translationRepository = JvmTranslationRepository(
+                            cacheDir = applicationContext.cacheDir,
+                            networkStack = networkStack,
+                            cacheSizeMbProvider = { serverPrefs.getInt("cache-size", 100) }
+                        )
+                        val gotakuSync = GotakuSync(applicationContext, networkStack)
+                        val reAnimeStore = AndroidKeyValueStore(
+                            applicationContext.getSharedPreferences("reanime_prefs", Context.MODE_PRIVATE)
+                        )
+                        val animeRepository = JvmAnimeRepository(
+                            streamProxy = streamProxy,
+                            networkStack = networkStack,
+                            translationRepository = translationRepository,
+                            gotakuCredProvider = gotakuSync,
+                            keyValueStore = reAnimeStore
+                        )
                         animeRepository.selectSource(
                             settings.selectedSource,
                             settings.sourceDomains[settings.selectedSource].orEmpty()

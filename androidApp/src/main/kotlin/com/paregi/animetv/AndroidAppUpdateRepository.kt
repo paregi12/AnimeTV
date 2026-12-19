@@ -18,6 +18,8 @@ import com.paregi.animetv.domain.AppUpdateDownloadProgress
 import com.paregi.animetv.domain.AppUpdateDownloadResult
 import com.paregi.animetv.domain.AppUpdateInfo
 import com.paregi.animetv.domain.AppUpdateRepository
+import com.paregi.animetv.jvm.JvmNetworkStack
+import com.paregi.animetv.jvm.readBoundedBytes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -39,7 +41,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** Checks kmp server.json, downloads release APKs into filesDir, and triggers FileProvider installs. */
 class AndroidAppUpdateRepository(
     context: Context,
-    private val networkStack: AndroidNetworkStack,
+    private val networkStack: JvmNetworkStack,
     activity: Activity? = null
 ) : AppUpdateRepository {
     private val appContext = context.applicationContext
