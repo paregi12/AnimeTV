@@ -48,6 +48,7 @@ jobs:
             artifact_name: linux-x64
             gradle_cmd: ./gradlew :desktopApp:packageDeb :desktopApp:packageRpm :desktopApp:createDistributable --stacktrace
             portable_target: linux
+            mpv_target: linux-x64
             artifact_path: |
               desktopApp/build/compose/binaries/main/deb/*.deb
               desktopApp/build/compose/binaries/main/rpm/*.rpm
@@ -56,6 +57,7 @@ jobs:
             artifact_name: windows-x64
             gradle_cmd: .\gradlew.bat :desktopApp:packageMsi :desktopApp:createDistributable --stacktrace
             portable_target: windows
+            mpv_target: windows-x64
             artifact_path: |
               desktopApp/build/compose/binaries/main/msi/*.msi
               desktopApp/build/compose/binaries/main/portable/*.zip
@@ -63,11 +65,13 @@ jobs:
             artifact_name: macos-arm64
             gradle_cmd: ./gradlew :desktopApp:packageDmg --stacktrace
             portable_target: none
+            mpv_target: macos-arm64
             artifact_path: desktopApp/build/compose/binaries/main/dmg/*.dmg
           - os: macos-15-intel
             artifact_name: macos-x64
             gradle_cmd: ./gradlew :desktopApp:packageDmg --stacktrace
             portable_target: none
+            mpv_target: macos-x64
             artifact_path: desktopApp/build/compose/binaries/main/dmg/*.dmg
     steps:
       - name: Checkout Repository
@@ -86,7 +90,140 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: |
           sudo apt-get update
-          sudo apt-get install -y fakeroot rpm
+          sudo apt-get install -y fakeroot rpm zstd patchelf libmujs3 liblua5.2-0 libdisplay-info1
+
+      - name: Stage Linux libmpv
+        if: matrix.mpv_target == 'linux-x64'
+        run: |
+          set -euo pipefail
+          URL="https://github.com/edde746/mpv-build/releases/download/binaries-4841a70f1a0d/libmpv-linux-6c334fd29b09-x86_64.tar.zst"
+          SHA256="e3fa9911126170f553d70f98aab4dd537d9cc82b4b3c67de59ab72482a1928c6"
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          curl -fsSL -o "$TMP_DIR/libmpv.tar.zst" "$URL"
+          echo "$SHA256  $TMP_DIR/libmpv.tar.zst" | sha256sum -c -
+          tar --zstd -xf "$TMP_DIR/libmpv.tar.zst" -C "$TMP_DIR"
+          OUT="desktopApp/build/mpv-resources/linux/mpv"
+          mkdir -p "$OUT"
+          cp -L "$TMP_DIR/lib/x86_64-linux-gnu/libmpv.so.2.7.0" "$OUT/libmpv.so.2"
+          chmod 755 "$OUT/libmpv.so.2"
+          cp -r "$TMP_DIR/licenses" "$OUT/licenses"
+          for soname in libmujs.so.3 liblua5.2.so.0 libdisplay-info.so.1; do
+            src=$(ldconfig -p | awk -v name="$soname" '$1 == name && $2 ~ /x86-64/ { print $NF; exit }')
+            test -n "$src"
+            cp -L "$src" "$OUT/$soname"
+            chmod 755 "$OUT/$soname"
+          done
+          patchelf --set-rpath '$ORIGIN' "$OUT/libmpv.so.2"
+          echo "=== ldd $OUT/libmpv.so.2 ==="
+          ldd "$OUT/libmpv.so.2"
+          if ldd "$OUT/libmpv.so.2" | grep -q "not found"; then
+            echo "Unresolved shared library dependency in libmpv.so.2" >&2
+            exit 1
+          fi
+          python3 -c '
+          import ctypes, sys
+          lib = ctypes.CDLL(sys.argv[1])
+          lib.mpv_error_string.restype = ctypes.c_char_p
+          assert lib.mpv_error_string(0) == b"success"
+          print("Linux libmpv smoke test OK")
+          ' "$OUT/libmpv.so.2"
+
+      - name: Stage Windows libmpv
+        if: matrix.mpv_target == 'windows-x64'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $url = 'https://github.com/edde746/mpv-build/releases/download/binaries-4841a70f1a0d/libmpv-windows-873c45e45159-x86_64.zip'
+          $sha256 = 'dd81a85d5252ef8be6c9257d7b7b3ad5c31fa856ffbfbd07fc04042ebe84cc31'
+          $tmpDir = Join-Path $env:RUNNER_TEMP 'mpv-stage'
+          if (Test-Path $tmpDir) { Remove-Item -Recurse -Force $tmpDir }
+          New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
+          $zipPath = Join-Path $tmpDir 'libmpv.zip'
+          Invoke-WebRequest -Uri $url -OutFile $zipPath
+          $actual = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $sha256) { throw "SHA-256 mismatch: expected $sha256, got $actual" }
+          $extractDir = Join-Path $tmpDir 'extracted'
+          Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
+          $outDir = 'desktopApp/build/mpv-resources/windows/mpv'
+          if (Test-Path $outDir) { Remove-Item -Recurse -Force $outDir }
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          Copy-Item -Path (Join-Path $extractDir 'libmpv-2.dll') -Destination $outDir
+          Copy-Item -Path (Join-Path $extractDir 'vulkan-1.dll') -Destination $outDir
+          Copy-Item -Recurse -Path (Join-Path $extractDir 'licenses') -Destination (Join-Path $outDir 'licenses')
+          Remove-Item -Recurse -Force $tmpDir
+          $absOut = (Resolve-Path $outDir).Path
+          python -c "import ctypes, os, sys; d = sys.argv[1]; ctypes.CDLL(os.path.join(d, 'vulkan-1.dll')); lib = ctypes.CDLL(os.path.join(d, 'libmpv-2.dll')); lib.mpv_error_string.restype = ctypes.c_char_p; assert lib.mpv_error_string(0) == b'success'; print('Windows libmpv smoke test OK')" $absOut
+
+      - name: Stage macOS libmpv
+        if: startsWith(matrix.mpv_target, 'macos-')
+        run: |
+          set -euo pipefail
+          if [ "${{ matrix.mpv_target }}" = "macos-arm64" ]; then
+            URL="https://github.com/media-kit/libmpv-darwin-build/releases/download/v0.7.3/libmpv-libs_v0.7.3_macos-arm64-video-default.tar.gz"
+            SHA256="9137a736c97dd8429a51b2dbbf061b69e879b0b69dc88b9d3a200d2354166af5"
+          else
+            URL="https://github.com/media-kit/libmpv-darwin-build/releases/download/v0.7.3/libmpv-libs_v0.7.3_macos-amd64-video-default.tar.gz"
+            SHA256="0dc5fc4f33eb40ec8f114b47100e0c0ddf690445f47be4afc4b83dbedd3316a9"
+          fi
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          curl -fsSL -o "$TMP_DIR/libmpv.tar.gz" "$URL"
+          echo "$SHA256  $TMP_DIR/libmpv.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$TMP_DIR/libmpv.tar.gz" -C "$TMP_DIR"
+          OUT="desktopApp/build/mpv-resources/macos/mpv"
+          rm -rf "$OUT"
+          mkdir -p "$OUT"
+          find "$TMP_DIR" -maxdepth 2 -name '*.dylib' -exec cp {} "$OUT/" \;
+          cat > "$OUT/THIRD_PARTY_NOTICES.txt" <<'EOF'
+          Bundled libmpv and dependencies sourced from media-kit/libmpv-darwin-build v0.7.3:
+          https://github.com/media-kit/libmpv-darwin-build/releases/tag/v0.7.3
+          Includes mpv, FFmpeg (video-default), libass, dav1d, freetype, fribidi, harfbuzz,
+          mbedtls, libpng, libxml2, and uchardet under their respective LGPL/GPL/permissive licenses.
+          EOF
+          python3 - "$OUT" <<'PY'
+          import pathlib, re, subprocess, sys
+
+          out = pathlib.Path(sys.argv[1])
+          dylibs = sorted(out.glob("*.dylib"))
+          assert dylibs, "No dylibs extracted"
+          names = {d.name for d in dylibs}
+
+          for d in dylibs:
+              id_name = f"@loader_path/{d.name}"
+              lines = subprocess.check_output(["otool", "-L", str(d)], text=True).splitlines()[1:]
+              cmds = ["-id", id_name]
+              for idx, line in enumerate(lines):
+                  dep = line.strip().split(" (", 1)[0]
+                  if idx == 0:
+                      continue
+                  if dep.startswith("@rpath/"):
+                      target = dep[len("@rpath/"):]
+                      if target not in names:
+                          raise SystemExit(f"{d.name}: missing bundled dep {dep}")
+                      cmds += ["-change", dep, f"@loader_path/{target}"]
+              load_info = subprocess.check_output(["otool", "-l", str(d)], text=True)
+              for rpath in re.findall(r"cmd LC_RPATH\s+cmdsize \d+\s+path (.*?) \(offset \d+\)", load_info):
+                  cmds += ["-delete_rpath", rpath]
+              subprocess.check_call(["install_name_tool", *cmds, str(d)])
+
+          for d in dylibs:
+              lines = subprocess.check_output(["otool", "-L", str(d)], text=True).splitlines()[2:]
+              for line in lines:
+                  dep = line.strip().split(" (", 1)[0]
+                  if not dep.startswith(("/System/", "/usr/lib/", "@loader_path/")):
+                      raise SystemExit(f"{d.name}: non-relocatable dep {dep}")
+              subprocess.check_call(["codesign", "--force", "--sign", "-", str(d)])
+          print(f"Relocated and signed {len(dylibs)} dylibs")
+          PY
+          python3 -c '
+          import ctypes, sys
+          lib = ctypes.CDLL(sys.argv[1])
+          lib.mpv_error_string.restype = ctypes.c_char_p
+          assert lib.mpv_error_string(0) == b"success"
+          print("macOS libmpv smoke test OK")
+          ' "$OUT/libmpv.dylib"
 
       - name: Make Gradle Wrapper Executable
         if: runner.os != 'Windows'
@@ -95,11 +232,27 @@ jobs:
       - name: Package Desktop App
         run: ${{ matrix.gradle_cmd }}
 
+      - name: Verify Packaged macOS libmpv
+        if: startsWith(matrix.mpv_target, 'macos-')
+        run: |
+          set -euo pipefail
+          DMG=$(find desktopApp/build/compose/binaries/main/dmg -name '*.dmg' | head -n 1)
+          test -n "$DMG"
+          MOUNT="$(mktemp -d)"
+          hdiutil attach -readonly -nobrowse -mountpoint "$MOUNT" "$DMG"
+          trap 'hdiutil detach "$MOUNT" -quiet || true; rmdir "$MOUNT" || true' EXIT
+          FOUND=$(find "$MOUNT" -name 'libmpv.dylib' | head -n 1)
+          echo "Found bundled macOS libmpv: $FOUND"
+          test -n "$FOUND"
+
       - name: Archive Linux Portable Build
         if: matrix.portable_target == 'linux'
         run: |
           APP_DIR=$(find desktopApp/build/compose/binaries/main/app -mindepth 1 -maxdepth 1 -type d | head -n 1)
           test -n "$APP_DIR"
+          FOUND=$(find "$APP_DIR" -name 'libmpv.so.2' | head -n 1)
+          echo "Found bundled Linux libmpv: $FOUND"
+          test -n "$FOUND"
           mkdir -p desktopApp/build/compose/binaries/main/portable
           tar -czf desktopApp/build/compose/binaries/main/portable/animetv-linux-x64-portable.tar.gz -C "$(dirname "$APP_DIR")" "$(basename "$APP_DIR")"
 
@@ -109,6 +262,9 @@ jobs:
         run: |
           $appDir = Get-ChildItem -Path "desktopApp/build/compose/binaries/main/app" -Directory | Select-Object -First 1
           if (-not $appDir) { throw "Portable app directory not found" }
+          $found = Get-ChildItem -Path $appDir.FullName -Recurse -Filter "libmpv-2.dll" | Select-Object -First 1
+          if (-not $found) { throw "Bundled libmpv-2.dll not found in portable app directory" }
+          Write-Host "Found bundled Windows libmpv: $($found.FullName)"
           New-Item -ItemType Directory -Force -Path "desktopApp/build/compose/binaries/main/portable" | Out-Null
           Compress-Archive -Path $appDir.FullName -DestinationPath "desktopApp/build/compose/binaries/main/portable/animetv-windows-x64-portable.zip" -Force
 

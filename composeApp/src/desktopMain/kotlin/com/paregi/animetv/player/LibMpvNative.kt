@@ -6,6 +6,7 @@ import com.sun.jna.Native
 import com.sun.jna.Pointer
 import com.sun.jna.Structure
 import com.sun.jna.ptr.PointerByReference
+import java.io.File
 import java.util.Locale
 
 internal interface MpvRenderUpdateCallback : Callback {
@@ -149,7 +150,7 @@ internal object LibMpvLoader {
         val os = System.getProperty("os.name").orEmpty().lowercase(Locale.ROOT)
         // libmpv refuses to initialize on POSIX when LC_NUMERIC is not "C".
         ensureNumericLocaleC(os)
-        val candidates = when {
+        val systemCandidates = when {
             os.contains("win") -> listOf("libmpv-2", "mpv-2", "mpv-1", "libmpv")
             os.contains("mac") -> listOf(
                 "mpv",
@@ -160,8 +161,12 @@ internal object LibMpvLoader {
             )
             else -> listOf("mpv", "libmpv.so.2", "libmpv.so.1")
         }
+        val candidates = bundledCandidates(os) + systemCandidates
         val loadOptions = mapOf(Library.OPTION_STRING_ENCODING to "UTF-8")
         for (candidate in candidates) {
+            if (os.contains("win")) {
+                preloadWindowsSibling(candidate, "vulkan-1.dll")
+            }
             val loaded = runCatching {
                 Native.load(candidate, LibMpvLibrary::class.java, loadOptions)
             }.getOrNull()
@@ -175,6 +180,37 @@ internal object LibMpvLoader {
             else -> "Install libmpv (e.g. sudo apt install libmpv2 or your distro's mpv package)."
         }
         return LibMpvLoadResult.Unavailable(hint)
+    }
+
+    private fun bundledCandidates(os: String): List<String> {
+        val resourcesDir = System.getProperty("compose.application.resources.dir")
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: return emptyList()
+        val fileNames = when {
+            os.contains("win") -> listOf("libmpv-2.dll", "mpv-2.dll")
+            os.contains("mac") -> listOf("libmpv.dylib", "libmpv.2.dylib")
+            else -> listOf("libmpv.so.2", "libmpv.so.2.7.0", "libmpv.so")
+        }
+        val searchDirs = listOf(File(resourcesDir, "mpv"), File(resourcesDir))
+        return buildList {
+            for (dir in searchDirs) {
+                for (name in fileNames) {
+                    val file = File(dir, name)
+                    if (file.isFile) add(file.absolutePath)
+                }
+            }
+        }
+    }
+
+    private fun preloadWindowsSibling(candidatePath: String, dllName: String) {
+        val candidateFile = File(candidatePath)
+        if (!candidateFile.isAbsolute) return
+        val sibling = File(candidateFile.parentFile, dllName)
+        if (sibling.isFile) {
+            // Load sibling DLL by path so libmpv finds it without widening process DLL search order.
+            runCatching { System.load(sibling.absolutePath) }
+        }
     }
 
     private fun ensureNumericLocaleC(os: String) {

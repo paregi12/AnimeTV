@@ -11,6 +11,7 @@ val desktopVersion = System.getenv("APP_VERSION_NAME")
     ?.replace(Regex("^(?i)(?:kmp-)?v?"), "")
     ?.takeIf { it.isNotBlank() }
     ?: "1.0.7"
+val mpvResourcesDir = layout.buildDirectory.dir("mpv-resources").get().asFile
 
 java {
     sourceCompatibility = JavaVersion.VERSION_17
@@ -35,6 +36,9 @@ compose.desktop {
         mainClass = "com.paregi.animetv.desktop.MainKt"
         jvmArgs += listOf("-Danimetv.version=$desktopVersion")
         nativeDistributions {
+            if (mpvResourcesDir.isDirectory) {
+                appResourcesRootDir.set(mpvResourcesDir)
+            }
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb, TargetFormat.Rpm)
             packageName = "AnimeTV"
             packageVersion = desktopVersion
