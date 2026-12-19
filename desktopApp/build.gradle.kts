@@ -39,7 +39,7 @@ compose.desktop {
             if (mpvResourcesDir.isDirectory) {
                 appResourcesRootDir.set(mpvResourcesDir)
             }
-            targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb, TargetFormat.Rpm)
+            targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Exe, TargetFormat.Deb, TargetFormat.Rpm)
             packageName = "AnimeTV"
             packageVersion = desktopVersion
             description = "AnimeTV Desktop"

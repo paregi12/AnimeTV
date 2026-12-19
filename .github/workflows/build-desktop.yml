@@ -1,8 +1,6 @@
 name: Build Desktop
 
 on:
-  push:
-    branches: [ kmp, kmp-desktop ]
   workflow_dispatch:
 
 concurrency:
@@ -12,7 +10,6 @@ concurrency:
 jobs:
   verify_builds:
     runs-on: ubuntu-latest
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, 'push desktop') || contains(github.event.head_commit.message, 'push-desktop')
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
@@ -53,13 +50,23 @@ jobs:
               desktopApp/build/compose/binaries/main/deb/*.deb
               desktopApp/build/compose/binaries/main/rpm/*.rpm
               desktopApp/build/compose/binaries/main/portable/*.tar.xz
+          - os: ubuntu-24.04-arm
+            artifact_name: linux-arm64
+            gradle_cmd: ./gradlew :desktopApp:packageDeb :desktopApp:packageRpm :desktopApp:createDistributable --stacktrace
+            portable_target: linux
+            mpv_target: linux-arm64
+            artifact_path: |
+              desktopApp/build/compose/binaries/main/deb/*.deb
+              desktopApp/build/compose/binaries/main/rpm/*.rpm
+              desktopApp/build/compose/binaries/main/portable/*.tar.xz
           - os: windows-latest
             artifact_name: windows-x64
-            gradle_cmd: .\gradlew.bat :desktopApp:packageMsi :desktopApp:createDistributable --stacktrace
+            gradle_cmd: .\gradlew.bat :desktopApp:packageMsi :desktopApp:packageExe :desktopApp:createDistributable --stacktrace
             portable_target: windows
             mpv_target: windows-x64
             artifact_path: |
               desktopApp/build/compose/binaries/main/msi/*.msi
+              desktopApp/build/compose/binaries/main/exe/*.exe
               desktopApp/build/compose/binaries/main/portable/*.7z
           - os: macos-latest
             artifact_name: macos-arm64
@@ -93,11 +100,16 @@ jobs:
           sudo apt-get install -y fakeroot rpm libva2 libva-drm2 libva-x11-2 libpipewire-0.3-0t64 libpulse0 libegl1
 
       - name: Stage Linux libmpv
-        if: matrix.mpv_target == 'linux-x64'
+        if: startsWith(matrix.mpv_target, 'linux-')
         run: |
           set -euo pipefail
-          URL="https://github.com/paregi12/mpv-build/releases/download/animetv-v1/libmpv-linux-x64.tar.gz"
-          SHA256="d3b8ffc30c012841db0466f46037a0307ea49d653d0c6170ed6951207cab6566"
+          if [ "${{ matrix.mpv_target }}" = "linux-x64" ]; then
+            URL="https://github.com/paregi12/mpv-build/releases/download/animetv-v1/libmpv-linux-x64.tar.gz"
+            SHA256="d3b8ffc30c012841db0466f46037a0307ea49d653d0c6170ed6951207cab6566"
+          else
+            URL="https://github.com/paregi12/mpv-build/releases/download/animetv-v1/libmpv-linux-arm64.tar.gz"
+            SHA256="13abd447989c30b96093de068fc32f52c0a2e2a73106b5310e901ccc4748769e"
+          fi
           TMP_ARCHIVE="$(mktemp)"
           trap 'rm -f "$TMP_ARCHIVE"' EXIT
           curl -fsSL -o "$TMP_ARCHIVE" "$URL"
@@ -216,8 +228,8 @@ jobs:
           echo "Found bundled Linux libmpv: $FOUND"
           test -n "$FOUND"
           mkdir -p desktopApp/build/compose/binaries/main/portable
-          XZ_OPT='-T0 -6' tar -cJf desktopApp/build/compose/binaries/main/portable/animetv-linux-x64-portable.tar.xz -C "$(dirname "$APP_DIR")" "$(basename "$APP_DIR")"
-          ls -lh desktopApp/build/compose/binaries/main/portable/animetv-linux-x64-portable.tar.xz
+          XZ_OPT='-T0 -6' tar -cJf "desktopApp/build/compose/binaries/main/portable/animetv-${{ matrix.artifact_name }}-portable.tar.xz" -C "$(dirname "$APP_DIR")" "$(basename "$APP_DIR")"
+          ls -lh "desktopApp/build/compose/binaries/main/portable/animetv-${{ matrix.artifact_name }}-portable.tar.xz"
 
       - name: Archive Windows Portable Build
         if: matrix.portable_target == 'windows'
