@@ -2,6 +2,9 @@ package com.paregi.animetv.desktop
 
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
@@ -15,12 +18,14 @@ import com.paregi.animetv.jvm.LocalStreamProxy
 import java.awt.Dimension
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import javax.imageio.ImageIO
 import kotlinx.coroutines.CancellationException
 
 fun main() = application {
     val windowState = rememberWindowState(width = 1280.dp, height = 720.dp)
     val repositories = remember { DesktopRepositories() }
-    val exitApp = {
+    val appIcon = remember { loadWindowIcon() }
+    val exitApp: () -> Unit = {
         repositories.close()
         exitApplication()
     }
@@ -30,7 +35,8 @@ fun main() = application {
     Window(
         onCloseRequest = exitApp,
         state = windowState,
-        title = "AnimeTV"
+        title = "AnimeTV",
+        icon = appIcon
     ) {
         window.minimumSize = Dimension(960, 540)
         AnimeTvApp(
@@ -49,6 +55,13 @@ fun main() = application {
     }
 }
 
+private fun loadWindowIcon(): Painter? = runCatching {
+    val stream = DesktopRepositories::class.java.classLoader?.getResourceAsStream("icon.png") ?: return null
+    stream.use { input ->
+        ImageIO.read(input)?.toComposeImageBitmap()?.let(::BitmapPainter)
+    }
+}.getOrNull()
+
 private class DesktopRepositories : AutoCloseable {
     private val closed = AtomicBoolean(false)
     private val currentCacheSizeMb = AtomicInteger(100)
@@ -59,9 +72,13 @@ private class DesktopRepositories : AutoCloseable {
     private val reanimeStore = DesktopKeyValueStore(DesktopPreferencesStore("reanime.properties"))
     val debugLogRepository = DesktopDebugLogRepository(store)
     private val logger = DesktopJvmLogger(debugLogRepository)
-    val appUpdateRepository = DesktopAppUpdateRepository()
     private val networkStack = JvmNetworkStack(DesktopAppPaths.cacheDir)
     private val streamProxy = LocalStreamProxy(networkStack, logger)
+    val appUpdateRepository = DesktopAppUpdateRepository(
+        networkStack = networkStack,
+        store = store,
+        logger = logger
+    )
     val libraryRepository = DesktopLibraryRepository(namespace)
     val profileRepository = DesktopProfileRepository(store, namespace) { prefix ->
         accountsPrefs.removePrefix(listOf(prefix))

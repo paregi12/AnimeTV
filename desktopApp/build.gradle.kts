@@ -27,6 +27,7 @@ dependencies {
     implementation(project(":composeApp"))
     implementation(compose.desktop.currentOs)
     implementation(libs.kotlinx.coroutines.swing)
+    implementation(libs.org.json)
 }
 
 compose.desktop {
@@ -53,15 +54,18 @@ compose.desktop {
                 packageName = "animetv"
                 menuGroup = "AudioVideo"
                 shortcut = true
+                iconFile.set(project.file("src/main/resources/icon.png"))
             }
             windows {
                 menuGroup = "AnimeTV"
                 shortcut = true
                 dirChooser = true
                 upgradeUuid = "39F5442F-30C1-43AD-8133-38A4F9B16609"
+                iconFile.set(project.file("packaging/icon.ico"))
             }
             macOS {
                 bundleID = "com.paregi.animetv.desktop"
+                iconFile.set(project.file("packaging/icon.icns"))
             }
         }
     }
