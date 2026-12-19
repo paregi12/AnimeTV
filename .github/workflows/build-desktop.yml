@@ -44,10 +44,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             artifact_name: linux-x64
             gradle_cmd: ./gradlew :desktopApp:packageDeb :desktopApp:packageRpm :desktopApp:createDistributable --stacktrace
             portable_target: linux
+            mpv_target: linux-x64
             artifact_path: |
               desktopApp/build/compose/binaries/main/deb/*.deb
               desktopApp/build/compose/binaries/main/rpm/*.rpm
@@ -86,10 +87,41 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Install Linux Packaging Tools
-        if: matrix.os == 'ubuntu-latest'
+        if: startsWith(matrix.os, 'ubuntu-')
         run: |
           sudo apt-get update
-          sudo apt-get install -y fakeroot rpm
+          sudo apt-get install -y fakeroot rpm libva2 libva-drm2 libva-x11-2 libpipewire-0.3-0t64 libpulse0 libegl1
+
+      - name: Stage Linux libmpv
+        if: matrix.mpv_target == 'linux-x64'
+        run: |
+          set -euo pipefail
+          URL="https://github.com/paregi12/mpv-build/releases/download/animetv-v1/libmpv-linux-x64.tar.gz"
+          SHA256="d3b8ffc30c012841db0466f46037a0307ea49d653d0c6170ed6951207cab6566"
+          TMP_ARCHIVE="$(mktemp)"
+          trap 'rm -f "$TMP_ARCHIVE"' EXIT
+          curl -fsSL -o "$TMP_ARCHIVE" "$URL"
+          echo "$SHA256  $TMP_ARCHIVE" | sha256sum -c -
+          OUT="desktopApp/build/mpv-resources/linux/mpv"
+          rm -rf "$OUT"
+          mkdir -p "$OUT"
+          tar -xzf "$TMP_ARCHIVE" -C "$OUT"
+          python3 -c '
+          import ctypes, os, sys
+          lib = ctypes.CDLL(sys.argv[1], mode=os.RTLD_NOW)
+          lib.mpv_create.restype = ctypes.c_void_p
+          lib.mpv_initialize.argtypes = [ctypes.c_void_p]
+          lib.mpv_terminate_destroy.argtypes = [ctypes.c_void_p]
+          lib.mpv_terminate_destroy.restype = None
+          p = lib.mpv_create()
+          assert p, "mpv_create failed"
+          try:
+              r = lib.mpv_initialize(p)
+              assert r >= 0, f"mpv_initialize failed with code {r}"
+          finally:
+              lib.mpv_terminate_destroy(p)
+          print("Linux libmpv smoke test OK")
+          ' "$OUT/libmpv.so.2"
 
       - name: Stage Windows libmpv
         if: matrix.mpv_target == 'windows-x64'
@@ -97,92 +129,39 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $ProgressPreference = 'SilentlyContinue'
-          $nuvioSha = '5e5ed53cd98d492dc65bf5a92e371644eb7f1969'
-          $url = "https://media.githubusercontent.com/media/NuvioMedia/NuvioDesktop/$nuvioSha/composeApp/src/desktopMain/native/windows/runtime/libmpv-2.dll"
-          $sha256 = '07c68bb211f23a218ded0a36eb12207dc3aeb44e5318ffca6ce9dcc7c3173906'
+          $url = 'https://github.com/paregi12/mpv-build/releases/download/animetv-v1/libmpv-windows-x64.zip'
+          $sha256 = '3877cf9833faaca246c7d91a82b7f9100ebdc9842e93f489ad672aa2bb6629c2'
+          $tmpZip = Join-Path $env:RUNNER_TEMP 'libmpv-windows-x64.zip'
+          Invoke-WebRequest -Uri $url -OutFile $tmpZip
+          $actual = (Get-FileHash -Path $tmpZip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $sha256) { throw "SHA-256 mismatch: expected $sha256, got $actual" }
           $outDir = 'desktopApp/build/mpv-resources/windows/mpv'
           if (Test-Path $outDir) { Remove-Item -Recurse -Force $outDir }
           New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-          $dllPath = Join-Path $outDir 'libmpv-2.dll'
-          Invoke-WebRequest -Uri $url -OutFile $dllPath
-          $actual = (Get-FileHash -Path $dllPath -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($actual -ne $sha256) { throw "SHA-256 mismatch: expected $sha256, got $actual" }
-          @"
-          Bundled Windows libmpv-2.dll sourced from NuvioMedia/NuvioDesktop @ $nuvioSha
-          https://github.com/NuvioMedia/NuvioDesktop/blob/$nuvioSha/composeApp/src/desktopMain/native/windows/runtime/libmpv-2.dll
-          Distributed under the applicable mpv/FFmpeg and dependency LGPL/GPL/permissive licenses.
-          "@ | Set-Content -Path (Join-Path $outDir 'THIRD_PARTY_NOTICES.txt') -Encoding UTF8
+          Expand-Archive -Path $tmpZip -DestinationPath $outDir -Force
+          Remove-Item -Force $tmpZip
           $absOut = (Resolve-Path $outDir).Path
-          python -c "import ctypes, os, sys; lib = ctypes.CDLL(os.path.join(sys.argv[1], 'libmpv-2.dll')); lib.mpv_create.restype = ctypes.c_void_p; lib.mpv_initialize.argtypes = [ctypes.c_void_p]; lib.mpv_terminate_destroy.argtypes = [ctypes.c_void_p]; lib.mpv_terminate_destroy.restype = None; p = lib.mpv_create(); assert p, 'mpv_create failed'; r = lib.mpv_initialize(p); lib.mpv_terminate_destroy(p); assert r >= 0, f'mpv_initialize failed: {r}'; print('Windows libmpv smoke test OK')" $absOut
+          python -c "import ctypes, os, sys; d = sys.argv[1]; ctypes.CDLL(os.path.join(d, 'vulkan-1.dll')); lib = ctypes.CDLL(os.path.join(d, 'libmpv-2.dll')); lib.mpv_create.restype = ctypes.c_void_p; lib.mpv_initialize.argtypes = [ctypes.c_void_p]; lib.mpv_terminate_destroy.argtypes = [ctypes.c_void_p]; lib.mpv_terminate_destroy.restype = None; p = lib.mpv_create(); assert p, 'mpv_create failed'; r = lib.mpv_initialize(p); lib.mpv_terminate_destroy(p); assert r >= 0, f'mpv_initialize failed: {r}'; print('Windows libmpv smoke test OK')" $absOut
 
       - name: Stage macOS libmpv
         if: startsWith(matrix.mpv_target, 'macos-')
         run: |
           set -euo pipefail
-          NUVIO_SHA="5e5ed53cd98d492dc65bf5a92e371644eb7f1969"
           if [ "${{ matrix.mpv_target }}" = "macos-arm64" ]; then
-            ARCH="arm64"
+            URL="https://github.com/paregi12/mpv-build/releases/download/animetv-v1/libmpv-macos-arm64.tar.gz"
+            SHA256="bb35e33c91053fdefe39d25ca28fbc5a4bcce94702c56e5acfc7630645a2c8fb"
           else
-            ARCH="x86_64"
+            URL="https://github.com/paregi12/mpv-build/releases/download/animetv-v1/libmpv-macos-x64.tar.gz"
+            SHA256="041fbaf8b96bea83ade94178c137bedacf62ed202a8aabc8aa98f4869d5d957d"
           fi
-          if ! command -v git-lfs >/dev/null 2>&1; then
-            brew install git-lfs
-          fi
-          TMP_DIR="$(mktemp -d)"
-          trap 'rm -rf "$TMP_DIR"' EXIT
-          RUNTIME_REL="composeApp/src/desktopMain/native/macos/runtime/$ARCH"
-          git init "$TMP_DIR/nuvio" >/dev/null
-          git -C "$TMP_DIR/nuvio" remote add origin https://github.com/NuvioMedia/NuvioDesktop.git
-          git -C "$TMP_DIR/nuvio" fetch --depth 1 --filter=blob:none origin "$NUVIO_SHA"
-          git -C "$TMP_DIR/nuvio" sparse-checkout init --cone
-          git -C "$TMP_DIR/nuvio" sparse-checkout set "$RUNTIME_REL"
-          GIT_LFS_SKIP_SMUDGE=1 git -C "$TMP_DIR/nuvio" checkout --detach FETCH_HEAD
-          git -C "$TMP_DIR/nuvio" lfs install --local >/dev/null
-          git -C "$TMP_DIR/nuvio" lfs pull --include="${RUNTIME_REL}/**" --exclude=""
+          TMP_ARCHIVE="$(mktemp)"
+          trap 'rm -f "$TMP_ARCHIVE"' EXIT
+          curl -fsSL -o "$TMP_ARCHIVE" "$URL"
+          echo "$SHA256  $TMP_ARCHIVE" | shasum -a 256 -c -
           OUT="desktopApp/build/mpv-resources/macos/mpv"
           rm -rf "$OUT"
           mkdir -p "$OUT"
-          cp "$TMP_DIR/nuvio/$RUNTIME_REL/"*.dylib "$OUT/"
-          cat > "$OUT/THIRD_PARTY_NOTICES.txt" <<EOF
-          Bundled macOS ($ARCH) libmpv.2.dylib runtime sourced from NuvioMedia/NuvioDesktop @ $NUVIO_SHA
-          https://github.com/NuvioMedia/NuvioDesktop/tree/$NUVIO_SHA/$RUNTIME_REL
-          Distributed under the applicable mpv/FFmpeg and dependency LGPL/GPL/permissive licenses.
-          EOF
-          python3 - "$OUT" <<'PY'
-          import pathlib, re, subprocess, sys
-
-          out = pathlib.Path(sys.argv[1])
-          dylibs = sorted(out.glob("*.dylib"))
-          assert dylibs, "No dylibs extracted"
-          names = {d.name for d in dylibs}
-
-          for d in dylibs:
-              id_name = f"@loader_path/{d.name}"
-              lines = subprocess.check_output(["otool", "-L", str(d)], text=True).splitlines()[1:]
-              cmds = ["-id", id_name]
-              for idx, line in enumerate(lines):
-                  dep = line.strip().split(" (", 1)[0]
-                  if idx == 0:
-                      continue
-                  if dep.startswith("@rpath/"):
-                      target = dep[len("@rpath/"):]
-                      if target not in names:
-                          raise SystemExit(f"{d.name}: missing bundled dep {dep}")
-                      cmds += ["-change", dep, f"@loader_path/{target}"]
-              load_info = subprocess.check_output(["otool", "-l", str(d)], text=True)
-              for rpath in re.findall(r"cmd LC_RPATH\s+cmdsize \d+\s+path (.*?) \(offset \d+\)", load_info):
-                  cmds += ["-delete_rpath", rpath]
-              subprocess.check_call(["install_name_tool", *cmds, str(d)])
-
-          for d in dylibs:
-              lines = subprocess.check_output(["otool", "-L", str(d)], text=True).splitlines()[2:]
-              for line in lines:
-                  dep = line.strip().split(" (", 1)[0]
-                  if not dep.startswith(("/System/", "/usr/lib/", "@loader_path/")):
-                      raise SystemExit(f"{d.name}: non-relocatable dep {dep}")
-              subprocess.check_call(["codesign", "--force", "--sign", "-", str(d)])
-          print(f"Relocated and signed {len(dylibs)} dylibs")
-          PY
+          tar -xzf "$TMP_ARCHIVE" -C "$OUT"
           python3 -c '
           import ctypes, os, sys
           lib = ctypes.CDLL(sys.argv[1], mode=os.RTLD_NOW)
@@ -198,7 +177,7 @@ jobs:
           finally:
               lib.mpv_terminate_destroy(p)
           print("macOS libmpv smoke test OK")
-          ' "$OUT/libmpv.2.dylib"
+          ' "$OUT/libmpv.dylib"
 
       - name: Make Gradle Wrapper Executable
         if: runner.os != 'Windows'
@@ -216,7 +195,7 @@ jobs:
           MOUNT="$(mktemp -d)"
           hdiutil attach -readonly -nobrowse -mountpoint "$MOUNT" "$DMG"
           trap 'hdiutil detach "$MOUNT" -quiet || true; rmdir "$MOUNT" || true' EXIT
-          FOUND=$(find "$MOUNT" -name 'libmpv.2.dylib' | head -n 1)
+          FOUND=$(find "$MOUNT" -name 'libmpv.dylib' | head -n 1)
           echo "Found bundled macOS libmpv: $FOUND"
           test -n "$FOUND"
 
@@ -225,6 +204,9 @@ jobs:
         run: |
           APP_DIR=$(find desktopApp/build/compose/binaries/main/app -mindepth 1 -maxdepth 1 -type d | head -n 1)
           test -n "$APP_DIR"
+          FOUND=$(find "$APP_DIR" -name 'libmpv.so.2' | head -n 1)
+          echo "Found bundled Linux libmpv: $FOUND"
+          test -n "$FOUND"
           mkdir -p desktopApp/build/compose/binaries/main/portable
           tar -czf desktopApp/build/compose/binaries/main/portable/animetv-linux-x64-portable.tar.gz -C "$(dirname "$APP_DIR")" "$(basename "$APP_DIR")"
 
