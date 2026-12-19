@@ -44,11 +44,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-24.04
+          - os: ubuntu-latest
             artifact_name: linux-x64
             gradle_cmd: ./gradlew :desktopApp:packageDeb :desktopApp:packageRpm :desktopApp:createDistributable --stacktrace
             portable_target: linux
-            mpv_target: linux-x64
             artifact_path: |
               desktopApp/build/compose/binaries/main/deb/*.deb
               desktopApp/build/compose/binaries/main/rpm/*.rpm
@@ -87,47 +86,10 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Install Linux Packaging Tools
-        if: startsWith(matrix.os, 'ubuntu-')
+        if: matrix.os == 'ubuntu-latest'
         run: |
           sudo apt-get update
-          sudo apt-get install -y fakeroot rpm zstd patchelf libmujs3 liblua5.2-0 libdisplay-info1 libva2 libva-drm2 libva-x11-2 libva-wayland2 libpipewire-0.3-0t64 libpulse0 libegl1
-
-      - name: Stage Linux libmpv
-        if: matrix.mpv_target == 'linux-x64'
-        run: |
-          set -euo pipefail
-          URL="https://github.com/edde746/mpv-build/releases/download/binaries-4841a70f1a0d/libmpv-linux-6c334fd29b09-x86_64.tar.zst"
-          SHA256="e3fa9911126170f553d70f98aab4dd537d9cc82b4b3c67de59ab72482a1928c6"
-          TMP_DIR="$(mktemp -d)"
-          trap 'rm -rf "$TMP_DIR"' EXIT
-          curl -fsSL -o "$TMP_DIR/libmpv.tar.zst" "$URL"
-          echo "$SHA256  $TMP_DIR/libmpv.tar.zst" | sha256sum -c -
-          tar --zstd -xf "$TMP_DIR/libmpv.tar.zst" -C "$TMP_DIR"
-          OUT="desktopApp/build/mpv-resources/linux/mpv"
-          mkdir -p "$OUT"
-          cp -L "$TMP_DIR/lib/x86_64-linux-gnu/libmpv.so.2.7.0" "$OUT/libmpv.so.2"
-          chmod 755 "$OUT/libmpv.so.2"
-          cp -r "$TMP_DIR/licenses" "$OUT/licenses"
-          for soname in libmujs.so.3 liblua5.2.so.0 libdisplay-info.so.1; do
-            src=$(ldconfig -p | awk -v name="$soname" '$1 == name && $2 ~ /x86-64/ { print $NF; exit }')
-            test -n "$src"
-            cp -L "$src" "$OUT/$soname"
-            chmod 755 "$OUT/$soname"
-          done
-          patchelf --set-rpath '$ORIGIN' "$OUT/libmpv.so.2"
-          echo "=== ldd $OUT/libmpv.so.2 ==="
-          ldd "$OUT/libmpv.so.2"
-          if ldd "$OUT/libmpv.so.2" | grep -q "not found"; then
-            echo "Unresolved shared library dependency in libmpv.so.2" >&2
-            exit 1
-          fi
-          python3 -c '
-          import ctypes, sys
-          lib = ctypes.CDLL(sys.argv[1])
-          lib.mpv_error_string.restype = ctypes.c_char_p
-          assert lib.mpv_error_string(0) == b"success"
-          print("Linux libmpv smoke test OK")
-          ' "$OUT/libmpv.so.2"
+          sudo apt-get install -y fakeroot rpm
 
       - name: Stage Windows libmpv
         if: matrix.mpv_target == 'windows-x64'
@@ -250,9 +212,6 @@ jobs:
         run: |
           APP_DIR=$(find desktopApp/build/compose/binaries/main/app -mindepth 1 -maxdepth 1 -type d | head -n 1)
           test -n "$APP_DIR"
-          FOUND=$(find "$APP_DIR" -name 'libmpv.so.2' | head -n 1)
-          echo "Found bundled Linux libmpv: $FOUND"
-          test -n "$FOUND"
           mkdir -p desktopApp/build/compose/binaries/main/portable
           tar -czf desktopApp/build/compose/binaries/main/portable/animetv-linux-x64-portable.tar.gz -C "$(dirname "$APP_DIR")" "$(basename "$APP_DIR")"
 
