@@ -340,7 +340,7 @@ actual fun PlatformPlayer(
                         }
                         when (event.key) {
                             Key.Spacebar, Key.K -> {
-                                controller.setPlaying(!controller.isPlaying)
+                                controller.requestPlaying(!controller.isPlaying)
                                 true
                             }
                             Key.M -> {
@@ -407,7 +407,7 @@ actual fun PlatformPlayer(
                     onShowSeekIndicator = { seekIndicatorSide = it },
                     onDebouncedSeek = { targetMs -> controller.seekTo(targetMs) },
                     onImmediateSeek = { targetMs -> controller.seekTo(targetMs) },
-                    onTogglePlay = { _ -> controller.setPlaying(!controller.isPlaying) },
+                    onTogglePlay = { _ -> controller.requestPlaying(!controller.isPlaying) },
                     onNextEpisode = onNextEpisode,
                     onPreviousEpisode = onPreviousEpisode,
                     onEpisodeSelected = onEpisodeSelected,

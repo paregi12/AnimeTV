@@ -403,7 +403,7 @@ internal class DesktopMpvController(
         }
     }
 
-    fun setPlaying(play: Boolean) {
+    fun requestPlaying(play: Boolean) {
         if (endedFlag && play) {
             seekTo(0L)
             endedFlag = false
