@@ -52,7 +52,7 @@ jobs:
             artifact_path: |
               desktopApp/build/compose/binaries/main/deb/*.deb
               desktopApp/build/compose/binaries/main/rpm/*.rpm
-              desktopApp/build/compose/binaries/main/portable/*.tar.gz
+              desktopApp/build/compose/binaries/main/portable/*.tar.xz
           - os: windows-latest
             artifact_name: windows-x64
             gradle_cmd: .\gradlew.bat :desktopApp:packageMsi :desktopApp:createDistributable --stacktrace
@@ -60,7 +60,7 @@ jobs:
             mpv_target: windows-x64
             artifact_path: |
               desktopApp/build/compose/binaries/main/msi/*.msi
-              desktopApp/build/compose/binaries/main/portable/*.zip
+              desktopApp/build/compose/binaries/main/portable/*.7z
           - os: macos-latest
             artifact_name: macos-arm64
             gradle_cmd: ./gradlew :desktopApp:packageDmg --stacktrace
@@ -186,12 +186,19 @@ jobs:
       - name: Package Desktop App
         run: ${{ matrix.gradle_cmd }}
 
-      - name: Verify Packaged macOS libmpv
+      - name: Recompress and Verify macOS DMG
         if: startsWith(matrix.mpv_target, 'macos-')
         run: |
           set -euo pipefail
           DMG=$(find desktopApp/build/compose/binaries/main/dmg -name '*.dmg' | head -n 1)
           test -n "$DMG"
+          BEFORE=$(stat -f%z "$DMG")
+          ULFO="${DMG}.ulfo.dmg"
+          rm -f "$ULFO"
+          hdiutil convert "$DMG" -format ULFO -o "$ULFO"
+          mv "$ULFO" "$DMG"
+          AFTER=$(stat -f%z "$DMG")
+          echo "DMG ULFO compression: $BEFORE -> $AFTER bytes"
           MOUNT="$(mktemp -d)"
           hdiutil attach -readonly -nobrowse -mountpoint "$MOUNT" "$DMG"
           trap 'hdiutil detach "$MOUNT" -quiet || true; rmdir "$MOUNT" || true' EXIT
@@ -202,25 +209,35 @@ jobs:
       - name: Archive Linux Portable Build
         if: matrix.portable_target == 'linux'
         run: |
+          set -euo pipefail
           APP_DIR=$(find desktopApp/build/compose/binaries/main/app -mindepth 1 -maxdepth 1 -type d | head -n 1)
           test -n "$APP_DIR"
           FOUND=$(find "$APP_DIR" -name 'libmpv.so.2' | head -n 1)
           echo "Found bundled Linux libmpv: $FOUND"
           test -n "$FOUND"
           mkdir -p desktopApp/build/compose/binaries/main/portable
-          tar -czf desktopApp/build/compose/binaries/main/portable/animetv-linux-x64-portable.tar.gz -C "$(dirname "$APP_DIR")" "$(basename "$APP_DIR")"
+          XZ_OPT='-T0 -6' tar -cJf desktopApp/build/compose/binaries/main/portable/animetv-linux-x64-portable.tar.xz -C "$(dirname "$APP_DIR")" "$(basename "$APP_DIR")"
+          ls -lh desktopApp/build/compose/binaries/main/portable/animetv-linux-x64-portable.tar.xz
 
       - name: Archive Windows Portable Build
         if: matrix.portable_target == 'windows'
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           $appDir = Get-ChildItem -Path "desktopApp/build/compose/binaries/main/app" -Directory | Select-Object -First 1
           if (-not $appDir) { throw "Portable app directory not found" }
           $found = Get-ChildItem -Path $appDir.FullName -Recurse -Filter "libmpv-2.dll" | Select-Object -First 1
           if (-not $found) { throw "Bundled libmpv-2.dll not found in portable app directory" }
           Write-Host "Found bundled Windows libmpv: $($found.FullName)"
           New-Item -ItemType Directory -Force -Path "desktopApp/build/compose/binaries/main/portable" | Out-Null
-          Compress-Archive -Path $appDir.FullName -DestinationPath "desktopApp/build/compose/binaries/main/portable/animetv-windows-x64-portable.zip" -Force
+          $sevenZipCmd = Get-Command 7z -ErrorAction SilentlyContinue
+          $sevenZip = if ($sevenZipCmd) { $sevenZipCmd.Source } else { 'C:\Program Files\7-Zip\7z.exe' }
+          if (-not (Test-Path $sevenZip)) { throw "7-Zip not found" }
+          $archive = "desktopApp/build/compose/binaries/main/portable/animetv-windows-x64-portable.7z"
+          if (Test-Path $archive) { Remove-Item -Force $archive }
+          & $sevenZip a -t7z -mx=7 -mmt=on $archive $appDir.FullName
+          if ($LASTEXITCODE -ne 0) { throw "7z failed with exit code $LASTEXITCODE" }
+          Get-Item $archive | Select-Object Name, Length
 
       - name: Upload Desktop Artifacts
         uses: actions/upload-artifact@v7
