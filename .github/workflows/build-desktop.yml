@@ -44,7 +44,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             artifact_name: linux-x64
             gradle_cmd: ./gradlew :desktopApp:packageDeb :desktopApp:packageRpm :desktopApp:createDistributable --stacktrace
             portable_target: linux
@@ -87,7 +87,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Install Linux Packaging Tools
-        if: matrix.os == 'ubuntu-latest'
+        if: startsWith(matrix.os, 'ubuntu-')
         run: |
           sudo apt-get update
           sudo apt-get install -y fakeroot rpm zstd patchelf libmujs3 liblua5.2-0 libdisplay-info1
