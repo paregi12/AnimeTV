@@ -360,10 +360,11 @@ class JvmNetworkStack(
         }.build()
 
         val resolvedExternalDir = if (allowDiskCache) externalCacheDirName(config) else null
-        val externalSession = if (config.httpClient == 2 && externalClient != null) {
+        val client = externalClient
+        val externalSession = if (config.httpClient == 2 && client != null) {
             runCatching {
                 val dir = resolvedExternalDir?.let { cacheDir.resolve(it).apply { mkdirs() } }
-                externalClient.open(dir, cacheBytes)
+                client.open(dir, cacheBytes)
             }.getOrNull()
         } else null
         return NetworkClients(okHttp, okHttpCache, externalSession, resolvedOkHttpDir ?: resolvedExternalDir)

@@ -35,7 +35,7 @@ jobs:
           chmod +x ./gradlew
 
       - name: Verify Desktop and Android Compilation
-        run: ./gradlew :composeApp:desktopJar :desktopApp:compileKotlin :androidApp:compileDebugKotlin --stacktrace
+        run: ./gradlew :composeApp:desktopJar :desktopApp:compileKotlin :androidApp:compileDebugKotlin --stacktrace --info
 
   package_desktop:
     needs: verify_builds
