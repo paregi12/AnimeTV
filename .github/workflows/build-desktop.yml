@@ -2,6 +2,26 @@ name: Build Desktop
 
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Desktop version (MAJOR.MINOR.PATCH)"
+        type: string
+        default: "1.0.7"
+      publish_release:
+        description: "Publish desktop binaries as a GitHub Release"
+        type: boolean
+        default: false
+      release_tag:
+        description: "Release tag (defaults to desktop-v<version>)"
+        type: string
+        default: ""
+      prerelease:
+        description: "Mark release as prerelease"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -196,6 +216,8 @@ jobs:
         run: chmod +x ./gradlew
 
       - name: Package Desktop App
+        env:
+          APP_VERSION_NAME: ${{ inputs.version }}
         run: ${{ matrix.gradle_cmd }}
 
       - name: Recompress and Verify macOS DMG
@@ -258,3 +280,71 @@ jobs:
           path: ${{ matrix.artifact_path }}
           if-no-files-found: error
           retention-days: 14
+
+  publish_release:
+    name: Publish Desktop Release
+    if: inputs.publish_release
+    needs: package_desktop
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Desktop Artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: raw-artifacts
+
+      - name: Stage Release Assets and Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RAW_VER: ${{ inputs.version }}
+          RAW_TAG: ${{ inputs.release_tag }}
+          IS_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          VER="${RAW_VER#desktop-}"
+          VER="${VER#v}"
+          if [[ ! "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid version '$RAW_VER' (expected MAJOR.MINOR.PATCH)" >&2
+            exit 1
+          fi
+          TAG="${RAW_TAG:-desktop-v${VER}}"
+          OUT="release-assets"
+          rm -rf "$OUT"
+          mkdir -p "$OUT"
+
+          copy_one() {
+            local dir="$1" pattern="$2" dest="$3"
+            local src
+            src=$(find "raw-artifacts/$dir" -type f -name "$pattern" | head -n 1)
+            if [ -z "$src" ]; then
+              echo "Missing $pattern in raw-artifacts/$dir" >&2
+              exit 1
+            fi
+            cp "$src" "$OUT/$dest"
+          }
+
+          copy_one animetv-desktop-windows-x64 '*.msi' "AnimeTV-${VER}-windows-x64.msi"
+          copy_one animetv-desktop-windows-x64 '*.exe' "AnimeTV-${VER}-windows-x64.exe"
+          copy_one animetv-desktop-windows-x64 '*.7z' "AnimeTV-${VER}-windows-x64-portable.7z"
+          copy_one animetv-desktop-macos-arm64 '*.dmg' "AnimeTV-${VER}-macos-arm64.dmg"
+          copy_one animetv-desktop-macos-x64 '*.dmg' "AnimeTV-${VER}-macos-x64.dmg"
+          copy_one animetv-desktop-linux-x64 '*.deb' "animetv-${VER}-linux-x64.deb"
+          copy_one animetv-desktop-linux-x64 '*.rpm' "animetv-${VER}-linux-x64.rpm"
+          copy_one animetv-desktop-linux-x64 '*.tar.xz' "animetv-${VER}-linux-x64-portable.tar.xz"
+          copy_one animetv-desktop-linux-arm64 '*.deb' "animetv-${VER}-linux-arm64.deb"
+          copy_one animetv-desktop-linux-arm64 '*.rpm' "animetv-${VER}-linux-arm64.rpm"
+          copy_one animetv-desktop-linux-arm64 '*.tar.xz' "animetv-${VER}-linux-arm64-portable.tar.xz"
+
+          (cd "$OUT" && sha256sum * | sort -k2 > SHA256SUMS.txt && ls -lh && cat SHA256SUMS.txt)
+
+          NOTES="AnimeTV Desktop $TAG prebuild with bundled libmpv (from paregi12/mpv-build animetv-v1). Windows and macOS builds are unsigned."
+          if gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" -R "${{ github.repository }}" --clobber "$OUT"/*
+          else
+            ARGS=(--title "AnimeTV Desktop $TAG" --notes "$NOTES" --target "${{ github.sha }}")
+            if [ "$IS_PRERELEASE" = "true" ]; then
+              ARGS+=(--prerelease)
+            fi
+            gh release create "$TAG" -R "${{ github.repository }}" "${ARGS[@]}" "$OUT"/*
+          fi
