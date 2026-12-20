@@ -41,7 +41,6 @@ internal fun mpvTrailerPlaybackSource(videoUrl: String, audioUrl: String?): Stri
 private fun String.edlEntry(): String =
     "!no_clip;%${toByteArray(StandardCharsets.UTF_8).size}%$this"
 
-/** Pure-Kotlin YouTube InnerTube extractor modeled after NuvioDesktop's desktop trailer resolver. */
 internal object DesktopYouTubeExtractor {
     private const val REQUEST_TIMEOUT_MS = 20_000L
     private const val EXTRACTOR_TIMEOUT_MS = 30_000L
