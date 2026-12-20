@@ -19,6 +19,10 @@ on:
         description: "Mark release as prerelease"
         type: boolean
         default: true
+      notes:
+        description: "Optional changelog / release notes (used by in-app desktop updater)"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -300,6 +304,7 @@ jobs:
           RAW_VER: ${{ inputs.version }}
           RAW_TAG: ${{ inputs.release_tag }}
           IS_PRERELEASE: ${{ inputs.prerelease }}
+          CUSTOM_NOTES: ${{ inputs.notes }}
         run: |
           set -euo pipefail
           VER="${RAW_VER#desktop-}"
@@ -338,9 +343,16 @@ jobs:
 
           (cd "$OUT" && sha256sum * | sort -k2 > SHA256SUMS.txt && ls -lh && cat SHA256SUMS.txt)
 
-          NOTES="$(printf 'AnimeTV Desktop %s release.\n\nIncludes Windows (x64), macOS (arm64, x64), and Linux (x64, arm64) builds with bundled libmpv playback support.' "$TAG")"
+          if [ -n "${CUSTOM_NOTES// /}" ]; then
+            NOTES="$CUSTOM_NOTES"
+          else
+            NOTES="$(printf 'AnimeTV Desktop %s release.\n\nIncludes Windows (x64), macOS (arm64, x64), and Linux (x64, arm64) builds with bundled libmpv playback support.' "$TAG")"
+          fi
           if gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
             gh release upload "$TAG" -R "${{ github.repository }}" --clobber "$OUT"/*
+            if [ -n "${CUSTOM_NOTES// /}" ]; then
+              gh release edit "$TAG" -R "${{ github.repository }}" --notes "$NOTES"
+            fi
           else
             ARGS=(--title "AnimeTV Desktop $TAG" --notes "$NOTES" --target "${{ github.sha }}")
             if [ "$IS_PRERELEASE" = "true" ]; then

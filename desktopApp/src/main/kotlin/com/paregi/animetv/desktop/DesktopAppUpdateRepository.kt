@@ -27,6 +27,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 
 internal class DesktopAppUpdateRepository(
@@ -49,13 +50,13 @@ internal class DesktopAppUpdateRepository(
     override suspend fun checkForUpdate(cleanDownloadedApk: Boolean): AppUpdateCheckResult {
         val stack = networkStack ?: return AppUpdateCheckResult.UpToDate
         return withContext(Dispatchers.IO) {
-            val url = "$SERVER_JSON_URL?${System.currentTimeMillis()}"
             runCatching {
                 stack.execute(
-                    url = url,
+                    url = RELEASES_API_URL,
                     headers = mapOf(
-                        "Accept" to "application/json",
-                        "Cache-Control" to "no-cache"
+                        "Accept" to "application/vnd.github+json",
+                        "Cache-Control" to "no-cache",
+                        "User-Agent" to "AnimeTV-Desktop/$versionName"
                     ),
                     bypassDiskCache = true
                 ).use { response ->
@@ -227,8 +228,9 @@ internal class DesktopAppUpdateRepository(
     }
 
     companion object {
-        const val SERVER_JSON_URL =
-            "https://raw.githubusercontent.com/paregi12/AnimeTV/kmp/server.json"
+        const val RELEASES_API_URL =
+            "https://api.github.com/repos/paregi12/AnimeTV/releases?per_page=50"
+        private const val DESKTOP_TAG_PREFIX = "desktop-v"
         private const val TAG = "AnimeTVDesktopUpdate"
         private const val PREF_UPDATE_DISABLE = "update-disable"
         private const val VERSION_PROPERTY = "animetv.version"
@@ -246,37 +248,121 @@ internal class DesktopAppUpdateRepository(
             "raw.githubusercontent.com"
         )
         private val UNSAFE_FILE_CHARS = Regex("[^A-Za-z0-9._-]")
+        private val OS_RELEASE_ID_REGEX = Regex("(?m)^(?:ID|ID_LIKE)=(.*)$")
 
         internal fun parseDesktopUpdateResponse(
             body: String,
             installedVersionCode: Int,
-            autoRemindDisabled: Boolean
+            autoRemindDisabled: Boolean,
+            osName: String = System.getProperty("os.name").orEmpty(),
+            osArch: String = System.getProperty("os.arch").orEmpty(),
+            linuxOsRelease: String = readLinuxOsRelease(osName)
         ): AppUpdateCheckResult {
-            val json = runCatching { JSONObject(body) }.getOrNull()
+            val releases = runCatching { JSONArray(body) }.getOrNull()
                 ?: return AppUpdateCheckResult.Error("Invalid update metadata")
-            val remoteCode = json.optInt("pcnum", 0)
-            val versionName = json.optSafeString("pcver").trim()
-            val updateUrl = json.optSafeString("pcurl").trim()
-            val sizeLabel = json.optSafeString("pcsize").trim().ifBlank { "Unknown" }
-            val changelog = json.optSafeString("pcnote").trim()
-                .ifBlank { "- Bug fixes and improvements" }
-
-            if (remoteCode > installedVersionCode &&
-                versionName.isNotBlank() &&
-                isAllowedDesktopDownloadUrl(updateUrl)
-            ) {
-                return AppUpdateCheckResult.Available(
-                    update = AppUpdateInfo(
-                        versionCode = remoteCode,
-                        versionName = versionName,
-                        sizeLabel = sizeLabel,
-                        apkUrl = updateUrl,
-                        changelog = changelog
-                    ),
-                    autoRemindDisabled = autoRemindDisabled
+            var bestCode = installedVersionCode
+            var bestUpdate: AppUpdateInfo? = null
+            for (i in 0 until releases.length()) {
+                val release = releases.optJSONObject(i) ?: continue
+                if (release.optBoolean("draft", false)) continue
+                val tag = release.optSafeString("tag_name").trim()
+                if (!tag.startsWith(DESKTOP_TAG_PREFIX, ignoreCase = true)) continue
+                val versionName = tag.substring(DESKTOP_TAG_PREFIX.length).trim()
+                val remoteCode = parseVersionCode(versionName) ?: continue
+                if (remoteCode <= bestCode) continue
+                val assets = release.optJSONArray("assets") ?: continue
+                val asset = selectDesktopAsset(assets, osName, osArch, linuxOsRelease) ?: continue
+                val updateUrl = asset.optSafeString("browser_download_url").trim()
+                val assetSize = asset.optLong("size", 0L)
+                val sizeLabel = if (assetSize > 0L) formatDownloadSize(assetSize) else "Unknown"
+                val changelog = release.optSafeString("body").trim()
+                    .ifBlank { "- Bug fixes and improvements" }
+                bestCode = remoteCode
+                bestUpdate = AppUpdateInfo(
+                    versionCode = remoteCode,
+                    versionName = versionName,
+                    sizeLabel = sizeLabel,
+                    apkUrl = updateUrl,
+                    changelog = changelog
                 )
             }
-            return AppUpdateCheckResult.UpToDate
+            return bestUpdate?.let {
+                AppUpdateCheckResult.Available(update = it, autoRemindDisabled = autoRemindDisabled)
+            } ?: AppUpdateCheckResult.UpToDate
+        }
+
+        internal fun selectDesktopAsset(
+            assets: JSONArray,
+            osName: String,
+            osArch: String,
+            linuxOsRelease: String
+        ): JSONObject? {
+            val suffixes = preferredAssetSuffixes(osName, osArch, linuxOsRelease)
+            if (suffixes.isEmpty()) return null
+            for (suffix in suffixes) {
+                for (i in 0 until assets.length()) {
+                    val asset = assets.optJSONObject(i) ?: continue
+                    val name = asset.optSafeString("name").trim().lowercase(Locale.ROOT)
+                    val url = asset.optSafeString("browser_download_url").trim()
+                    if (name.endsWith(suffix) && isAllowedDesktopDownloadUrl(url)) {
+                        return asset
+                    }
+                }
+            }
+            return null
+        }
+
+        private fun preferredAssetSuffixes(
+            osName: String,
+            osArch: String,
+            linuxOsRelease: String
+        ): List<String> {
+            val os = osName.lowercase(Locale.ROOT)
+            val arch = normalizeArch(osArch)
+            return when {
+                os.contains("win") -> listOf(
+                    "windows-$arch.exe",
+                    "windows-$arch.msi",
+                    "windows-$arch-portable.7z"
+                )
+                os.contains("mac") -> listOf("macos-$arch.dmg")
+                os.contains("linux") -> {
+                    val tokens = OS_RELEASE_ID_REGEX.findAll(linuxOsRelease)
+                        .map { it.groupValues[1].lowercase(Locale.ROOT) }
+                        .joinToString(" ")
+                    when {
+                        tokens.contains("debian") || tokens.contains("ubuntu") -> listOf(
+                            "linux-$arch.deb",
+                            "linux-$arch-portable.tar.xz",
+                            "linux-$arch.rpm"
+                        )
+                        tokens.contains("fedora") || tokens.contains("rhel") ||
+                            tokens.contains("centos") || tokens.contains("suse") ||
+                            tokens.contains("rocky") || tokens.contains("almalinux") -> listOf(
+                            "linux-$arch.rpm",
+                            "linux-$arch-portable.tar.xz",
+                            "linux-$arch.deb"
+                        )
+                        else -> listOf(
+                            "linux-$arch-portable.tar.xz",
+                            "linux-$arch.deb",
+                            "linux-$arch.rpm"
+                        )
+                    }
+                }
+                else -> emptyList()
+            }
+        }
+
+        private fun normalizeArch(rawArch: String): String = when (rawArch.trim().lowercase(Locale.ROOT)) {
+            "aarch64", "arm64" -> "arm64"
+            "amd64", "x86_64", "x64" -> "x64"
+            else -> rawArch.trim().lowercase(Locale.ROOT)
+        }
+
+        private fun readLinuxOsRelease(osName: String): String {
+            if (!osName.lowercase(Locale.ROOT).contains("linux")) return ""
+            return runCatching { File("/etc/os-release").readText(StandardCharsets.UTF_8) }.getOrDefault("")
         }
 
         internal fun isAllowedDesktopDownloadUrl(rawUrl: String): Boolean {
