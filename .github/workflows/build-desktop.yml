@@ -124,11 +124,11 @@ jobs:
         run: |
           set -euo pipefail
           if [ "${{ matrix.mpv_target }}" = "linux-x64" ]; then
-            URL="https://github.com/paregi12/mpv-build/releases/download/animetv-v1/libmpv-linux-x64.tar.gz"
-            SHA256="d3b8ffc30c012841db0466f46037a0307ea49d653d0c6170ed6951207cab6566"
+            URL="https://github.com/paregi12/mpv-build/releases/download/animetv-v2/libmpv-linux-x64.tar.gz"
+            SHA256="c7783ddc2e42cf263109d74903ac576ddd8fc1286489992ac270ad1452179827"
           else
-            URL="https://github.com/paregi12/mpv-build/releases/download/animetv-v1/libmpv-linux-arm64.tar.gz"
-            SHA256="13abd447989c30b96093de068fc32f52c0a2e2a73106b5310e901ccc4748769e"
+            URL="https://github.com/paregi12/mpv-build/releases/download/animetv-v2/libmpv-linux-arm64.tar.gz"
+            SHA256="d6c410eec08fb2a278d069c92c00dc44a4248e45e365e29fa83607b0db7597b2"
           fi
           TMP_ARCHIVE="$(mktemp)"
           trap 'rm -f "$TMP_ARCHIVE"' EXIT
@@ -161,8 +161,8 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $ProgressPreference = 'SilentlyContinue'
-          $url = 'https://github.com/paregi12/mpv-build/releases/download/animetv-v1/libmpv-windows-x64.zip'
-          $sha256 = '3877cf9833faaca246c7d91a82b7f9100ebdc9842e93f489ad672aa2bb6629c2'
+          $url = 'https://github.com/paregi12/mpv-build/releases/download/animetv-v2/libmpv-windows-x64.zip'
+          $sha256 = '45fe41011c1949c7ef1bb7bdcdee080201267463f4768977339811c5ce0daea4'
           $tmpZip = Join-Path $env:RUNNER_TEMP 'libmpv-windows-x64.zip'
           Invoke-WebRequest -Uri $url -OutFile $tmpZip
           $actual = (Get-FileHash -Path $tmpZip -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -173,18 +173,18 @@ jobs:
           Expand-Archive -Path $tmpZip -DestinationPath $outDir -Force
           Remove-Item -Force $tmpZip
           $absOut = (Resolve-Path $outDir).Path
-          python -c "import ctypes, os, sys; d = sys.argv[1]; ctypes.CDLL(os.path.join(d, 'vulkan-1.dll')); lib = ctypes.CDLL(os.path.join(d, 'libmpv-2.dll')); lib.mpv_create.restype = ctypes.c_void_p; lib.mpv_initialize.argtypes = [ctypes.c_void_p]; lib.mpv_terminate_destroy.argtypes = [ctypes.c_void_p]; lib.mpv_terminate_destroy.restype = None; p = lib.mpv_create(); assert p, 'mpv_create failed'; r = lib.mpv_initialize(p); lib.mpv_terminate_destroy(p); assert r >= 0, f'mpv_initialize failed: {r}'; print('Windows libmpv smoke test OK')" $absOut
+          python -c "import ctypes, os, sys; d = sys.argv[1]; v = os.path.join(d, 'vulkan-1.dll'); os.path.isfile(v) and ctypes.CDLL(v); lib = ctypes.CDLL(os.path.join(d, 'libmpv-2.dll')); lib.mpv_create.restype = ctypes.c_void_p; lib.mpv_initialize.argtypes = [ctypes.c_void_p]; lib.mpv_terminate_destroy.argtypes = [ctypes.c_void_p]; lib.mpv_terminate_destroy.restype = None; p = lib.mpv_create(); assert p, 'mpv_create failed'; r = lib.mpv_initialize(p); lib.mpv_terminate_destroy(p); assert r >= 0, f'mpv_initialize failed: {r}'; print('Windows libmpv smoke test OK')" $absOut
 
       - name: Stage macOS libmpv
         if: startsWith(matrix.mpv_target, 'macos-')
         run: |
           set -euo pipefail
           if [ "${{ matrix.mpv_target }}" = "macos-arm64" ]; then
-            URL="https://github.com/paregi12/mpv-build/releases/download/animetv-v1/libmpv-macos-arm64.tar.gz"
-            SHA256="bb35e33c91053fdefe39d25ca28fbc5a4bcce94702c56e5acfc7630645a2c8fb"
+            URL="https://github.com/paregi12/mpv-build/releases/download/animetv-v2/libmpv-macos-arm64.tar.gz"
+            SHA256="fe1d2b335faa58b8cea199ddfaa71a588a339b2b4dc3deaffc47e46033d0d985"
           else
-            URL="https://github.com/paregi12/mpv-build/releases/download/animetv-v1/libmpv-macos-x64.tar.gz"
-            SHA256="041fbaf8b96bea83ade94178c137bedacf62ed202a8aabc8aa98f4869d5d957d"
+            URL="https://github.com/paregi12/mpv-build/releases/download/animetv-v2/libmpv-macos-x64.tar.gz"
+            SHA256="38a3b72ee6b827ae62a0ed682eac0aaa613e530bb15a485c5b869813d5826e2b"
           fi
           TMP_ARCHIVE="$(mktemp)"
           trap 'rm -f "$TMP_ARCHIVE"' EXIT

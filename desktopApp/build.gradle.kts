@@ -43,7 +43,8 @@ compose.desktop {
             packageName = "AnimeTV"
             packageVersion = desktopVersion
             description = "AnimeTV Desktop"
-            // Explicit modules keep jlink runtime images working for AWT, HTTP, and HTTPS/TLS.
+            // Explicit modules keep jlink images working for AWT, HTTP, and HTTPS/TLS.
+            // jdk.localedata (~28 MB raw) omitted; app UI is English-only and clock falls back cleanly.
             modules(
                 "java.desktop",
                 "java.logging",
@@ -51,7 +52,6 @@ compose.desktop {
                 "java.net.http",
                 "java.prefs",
                 "jdk.crypto.ec",
-                "jdk.localedata",
                 "jdk.unsupported"
             )
             linux {
