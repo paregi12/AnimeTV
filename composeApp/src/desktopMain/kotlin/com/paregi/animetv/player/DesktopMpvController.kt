@@ -17,6 +17,8 @@ import com.sun.jna.Native
 import com.sun.jna.Pointer
 import com.sun.jna.ptr.PointerByReference
 import java.io.Closeable
+import java.io.File
+import java.net.URI
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -648,13 +650,30 @@ internal class DesktopMpvController(
         val prefs = trackPrefs
         externalSubTrackIds.clear()
         addedSubUrls.clear()
-        prefs.subtitles.forEach { track ->
-            if (addedSubUrls.add(track.url)) {
-                commandAsync("sub-add", track.url, "auto", track.label, track.language)
+        val subs = prefs.subtitles
+        val targetIndex = resolveSubtitleIndex(prefs)
+        val targetPath = subs.getOrNull(targetIndex)?.let { resolveMpvSubPath(it.url) }
+        // Queue the target track last with "select" so earlier "auto" adds cannot override it.
+        subs.forEachIndexed { index, track ->
+            if (index == targetIndex) return@forEachIndexed
+            val mpvPath = resolveMpvSubPath(track.url)
+            if (mpvPath == targetPath) return@forEachIndexed
+            if (addedSubUrls.add(mpvPath)) {
+                commandAsync("sub-add", mpvPath, "auto", track.label, track.language)
             }
         }
+        if (targetIndex in subs.indices && targetPath != null && addedSubUrls.add(targetPath)) {
+            val target = subs[targetIndex]
+            commandAsync("sub-add", targetPath, "select", target.label, target.language)
+        } else if (targetIndex < 0) {
+            commandAsync("set", "sid", "no")
+        }
         inspectTracksAndVideo(gen)
-        applySubtitleSelection(prefs)
+        val targetLabel = subs.getOrNull(targetIndex)?.let { it.label.ifBlank { it.language } }
+        postUiForGen(gen) {
+            selectedSubtitleLabel = targetLabel
+            effectiveSubtitleIndex = targetIndex
+        }
         applyAudioSelection(prefs.audioLanguage)
         updatePlayingState(gen)
     }
@@ -778,19 +797,7 @@ internal class DesktopMpvController(
                         }
                     }
                 }
-                "sub" -> {
-                    val id = getPropertyString("track-list/$i/id")?.toIntOrNull() ?: continue
-                    val extUrl = getPropertyString("track-list/$i/external-filename").orEmpty()
-                    val title = getPropertyString("track-list/$i/title").orEmpty()
-                    val lang = getPropertyString("track-list/$i/lang").orEmpty()
-                    val matchIndex = subs.indexOfFirst { track ->
-                        (extUrl.isNotEmpty() && track.url == extUrl) ||
-                            (track.label == title && (track.language == lang || lang.isEmpty()))
-                    }
-                    if (matchIndex >= 0) {
-                        externalSubTrackIds[matchIndex] = id
-                    }
-                }
+                "sub" -> recordExternalSubTrack(i, subs)
             }
         }
         val selectedHeight = if (heights.isNotEmpty()) {
@@ -810,31 +817,55 @@ internal class DesktopMpvController(
         }
     }
 
+    private fun refreshExternalSubTrackIds(subs: List<SubtitleTrack>) {
+        val count = getPropertyString("track-list/count")?.toIntOrNull() ?: return
+        for (i in 0 until count) {
+            if (getPropertyString("track-list/$i/type") != "sub") continue
+            recordExternalSubTrack(i, subs)
+        }
+    }
+
+    private fun recordExternalSubTrack(index: Int, subs: List<SubtitleTrack>) {
+        val id = getPropertyString("track-list/$index/id")?.toIntOrNull() ?: return
+        val extUrl = getPropertyString("track-list/$index/external-filename").orEmpty()
+        val title = getPropertyString("track-list/$index/title").orEmpty()
+        val lang = getPropertyString("track-list/$index/lang").orEmpty()
+        val matchIndex = subs.indexOfFirst { track ->
+            matchesExternalFilename(track.url, resolveMpvSubPath(track.url), extUrl) ||
+                (track.label == title && (track.language == lang || lang.isEmpty()))
+        }
+        if (matchIndex >= 0) {
+            externalSubTrackIds[matchIndex] = id
+        }
+    }
+
+    private fun resolveSubtitleIndex(prefs: TrackPrefs): Int {
+        val subs = prefs.subtitles
+        if (prefs.subtitleLanguage == "nosub" || prefs.subtitleLanguage == "hard" || subs.isEmpty()) return -1
+        val overrideIdx = prefs.selectedSubtitleIndexOverride
+        return when {
+            overrideIdx != null && overrideIdx in subs.indices -> overrideIdx
+            overrideIdx == -1 -> -1
+            else -> pickSubtitleIndex(subs, prefs.subtitleLanguage, prefs.subtitleVariant)
+        }.takeIf { it in subs.indices } ?: -1
+    }
+
+    private fun resolveMpvSubPath(url: String): String {
+        if (!url.startsWith("file:", ignoreCase = true)) return url
+        return runCatching { File(URI(url)).absolutePath }.getOrElse { url }
+    }
+
+    private fun matchesExternalFilename(trackUrl: String, resolvedPath: String, extUrl: String): Boolean {
+        if (extUrl.isEmpty()) return false
+        if (trackUrl == extUrl || resolvedPath == extUrl) return true
+        return resolvedPath.replace('\\', '/') == extUrl.replace('\\', '/')
+    }
+
     private fun applySubtitleSelection(prefs: TrackPrefs) {
         val subs = prefs.subtitles
-        if (prefs.subtitleLanguage == "nosub" || prefs.subtitleLanguage == "hard" || subs.isEmpty()) {
-            setPropertyString("sid", "no")
-            postUi {
-                selectedSubtitleLabel = null
-                effectiveSubtitleIndex = -1
-            }
-            return
-        }
-        val overrideIdx = prefs.selectedSubtitleIndexOverride
-        val index = when {
-            overrideIdx != null && overrideIdx in subs.indices -> overrideIdx
-            overrideIdx == -1 -> {
-                setPropertyString("sid", "no")
-                postUi {
-                    selectedSubtitleLabel = null
-                    effectiveSubtitleIndex = -1
-                }
-                return
-            }
-            else -> pickSubtitleIndex(subs, prefs.subtitleLanguage, prefs.subtitleVariant)
-        }
+        val index = resolveSubtitleIndex(prefs)
         if (index !in subs.indices) {
-            setPropertyString("sid", "no")
+            commandAsync("set", "sid", "no")
             postUi {
                 selectedSubtitleLabel = null
                 effectiveSubtitleIndex = -1
@@ -842,11 +873,18 @@ internal class DesktopMpvController(
             return
         }
         val track = subs[index]
-        val mpvId = externalSubTrackIds[index]?.takeIf { it > 0 }
+        val mpvPath = resolveMpvSubPath(track.url)
+        var mpvId = externalSubTrackIds[index]?.takeIf { it > 0 }
+        if (mpvId == null) {
+            if (addedSubUrls.add(mpvPath)) {
+                commandAsync("sub-add", mpvPath, "select", track.label, track.language)
+            } else {
+                refreshExternalSubTrackIds(subs)
+                mpvId = externalSubTrackIds[index]?.takeIf { it > 0 }
+            }
+        }
         if (mpvId != null) {
-            setPropertyString("sid", mpvId.toString())
-        } else if (addedSubUrls.add(track.url)) {
-            commandAsync("sub-add", track.url, "select", track.label, track.language)
+            commandAsync("set", "sid", mpvId.toString())
         }
         val label = track.label.ifBlank { track.language }
         postUi {

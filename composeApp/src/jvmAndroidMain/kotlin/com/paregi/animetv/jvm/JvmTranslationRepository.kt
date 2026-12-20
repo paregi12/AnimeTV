@@ -18,7 +18,8 @@ import java.security.MessageDigest
 class JvmTranslationRepository(
     private val cacheDir: File,
     private val networkStack: JvmNetworkStack,
-    private val cacheSizeMbProvider: () -> Int = { 100 }
+    private val cacheSizeMbProvider: () -> Int = { 100 },
+    private val logger: JvmLogger = NoOpJvmLogger
 ) : TranslationRepository {
     private val translatedSubtitleDirectory = cacheDir.resolve("translated-subtitles")
     private val subtitleKeyLocks = mutableMapOf<String, SubtitleKeyLock>()
@@ -154,7 +155,10 @@ class JvmTranslationRepository(
                     true
                 }
             }
-            if (!ready) return@withContext null
+            if (!ready) {
+                logger.warn("Translation", "Subtitle file had no translatable cues (${track.url.substringBefore('?')})")
+                return@withContext null
+            }
             val languageLabel = SubtitleLanguageCatalog.all.firstOrNull { it.code == targetLanguage }?.label
                 ?: targetLanguage
             track.copy(

@@ -4,9 +4,11 @@ import com.paregi.animetv.domain.PlaybackChoice
 import com.paregi.animetv.domain.PlaybackStreamType
 import com.paregi.animetv.domain.SubtitleTrack
 import com.paregi.animetv.domain.TranslationRepository
+import com.paregi.animetv.jvm.JvmLogger
 import com.paregi.animetv.jvm.JvmNetworkStack
 import com.paregi.animetv.jvm.KeyValueStore
 import com.paregi.animetv.jvm.LocalStreamProxy
+import com.paregi.animetv.jvm.NoOpJvmLogger
 import com.paregi.animetv.jvm.source.gotaku.GotakuPlaybackResolver
 import com.paregi.animetv.jvm.source.reanime.ReAnimePlaybackResolver
 import com.paregi.animetv.jvm.source.shared.SourceRequestJson
@@ -29,7 +31,8 @@ class JvmPlaybackResolver(
     networkStack: JvmNetworkStack? = null,
     requestTextWithUrl: SourceRequestTextWithUrl = { url, body, contentType, accept, source, referer, origin ->
         url to requestText(url, body, contentType, accept, source, referer, origin)
-    }
+    },
+    private val logger: JvmLogger = NoOpJvmLogger
 ) {
     private val gotakuResolver = GotakuPlaybackResolver(streamProxy, catalogApi, requestText, requestTextWithUrl)
     private val reAnimeResolver = ReAnimePlaybackResolver(
@@ -90,12 +93,18 @@ class JvmPlaybackResolver(
         val sourceTrack = candidates.distinctBy { it.id }.firstOrNull { track ->
             track.url.substringBefore('?').substringAfterLast('.', "").lowercase(Locale.ROOT) in
                 setOf("vtt", "srt", "ass", "ssa")
-        } ?: return@withContext null
+        } ?: run {
+            if (choice.subtitles.isNotEmpty()) {
+                logger.warn("Translation", "No translatable subtitle track found for $targetLanguage")
+            }
+            return@withContext null
+        }
         try {
             translationRepository.translateSubtitle(sourceTrack, choice.headers, targetLanguage)
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            logger.warn("Translation", "Subtitle translation failed for $targetLanguage", error)
             null
         }
     }

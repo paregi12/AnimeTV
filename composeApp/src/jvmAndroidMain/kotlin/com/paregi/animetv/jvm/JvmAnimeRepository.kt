@@ -44,7 +44,8 @@ class JvmAnimeRepository(
     private val networkStack: JvmNetworkStack,
     private val translationRepository: TranslationRepository,
     private val gotakuCredProvider: GotakuCredProvider? = null,
-    private val keyValueStore: KeyValueStore? = null
+    private val keyValueStore: KeyValueStore? = null,
+    logger: JvmLogger = NoOpJvmLogger
 ) : AnimeRepository {
     private val sourceSelector = CatalogSourceSelector()
     private val sourceHttpClient = JvmSourceHttpClient(networkStack, ::sourceSnapshot)
@@ -92,7 +93,8 @@ class JvmAnimeRepository(
         cacheGeneration = networkStack.cacheGeneration::get,
         keyValueStore = keyValueStore,
         networkStack = networkStack,
-        requestTextWithUrl = sourceHttpClient::requestWithUrl
+        requestTextWithUrl = sourceHttpClient::requestWithUrl,
+        logger = logger
     )
 
     private fun sourceSnapshot() = sourceSelector.snapshot()

@@ -137,6 +137,7 @@ import com.paregi.animetv.domain.ProfileRepository
 import com.paregi.animetv.domain.SearchHistoryRepository
 import com.paregi.animetv.domain.SettingsRepository
 import com.paregi.animetv.domain.SourceCatalog
+import com.paregi.animetv.domain.SubtitleLanguageCatalog
 import com.paregi.animetv.domain.SubtitleTrack
 import com.paregi.animetv.domain.isAdultAgeRating
 import com.paregi.animetv.domain.isAllowedForParentalRating
@@ -1526,7 +1527,13 @@ fun AnimeTvApp(
             } catch (_: Exception) {
                 null
             }?.also { translatedSubtitleCache[cacheKey] = it }
-        } ?: return@LaunchedEffect
+        }
+        if (translated == null) {
+            val label = SubtitleLanguageCatalog.all.firstOrNull { it.code == targetLanguage }?.label
+                ?: targetLanguage
+            showToast("Subtitle translation failed ($label)")
+            return@LaunchedEffect
+        }
         playbackChoice = playbackChoice?.let { current ->
             if (current.url == choice.url && current.subtitles.none { it.id == translated.id }) {
                 current.copy(subtitles = current.subtitles + translated)

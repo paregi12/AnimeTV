@@ -87,7 +87,8 @@ private class DesktopRepositories : AutoCloseable {
     val translationRepository = JvmTranslationRepository(
         cacheDir = DesktopAppPaths.cacheDir,
         networkStack = networkStack,
-        cacheSizeMbProvider = { currentCacheSizeMb.get() }
+        cacheSizeMbProvider = { currentCacheSizeMb.get() },
+        logger = logger
     )
     val settingsRepository = DesktopSettingsRepository(
         store = store,
@@ -117,7 +118,8 @@ private class DesktopRepositories : AutoCloseable {
         networkStack = networkStack,
         translationRepository = translationRepository,
         gotakuCredProvider = null,
-        keyValueStore = reanimeStore
+        keyValueStore = reanimeStore,
+        logger = logger
     )
     val searchHistoryRepository = DesktopSearchHistoryRepository(store, namespace)
     val accountRepository = JvmAccountRepository(
