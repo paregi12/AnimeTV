@@ -330,6 +330,14 @@ internal class DesktopMpvController(
         setPropertyDouble("speed", speed.toDouble().coerceIn(0.25, 4.0))
     }
 
+    fun setLoopFile(loop: Boolean) {
+        setPropertyString("loop-file", if (loop) "inf" else "no")
+    }
+
+    fun setMuted(muted: Boolean) {
+        setPropertyFlag("mute", muted)
+    }
+
     fun setVideoScale(videoScale: Int) {
         when (videoScale) {
             1 -> {
