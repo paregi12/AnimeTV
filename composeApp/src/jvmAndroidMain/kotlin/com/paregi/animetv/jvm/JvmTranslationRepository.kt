@@ -12,6 +12,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.json.JSONArray
 import java.io.File
 import java.security.MessageDigest
 
@@ -25,6 +26,8 @@ class JvmTranslationRepository(
     private val translatedSubtitleDirectory = cacheDir.resolve("translated-subtitles")
     private val subtitleKeyLocks = mutableMapOf<String, SubtitleKeyLock>()
     private val pruneLock = Any()
+    @Volatile
+    private var mobileCooldownUntilMs = 0L
 
     private class SubtitleKeyLock(
         val mutex: Mutex,
@@ -57,6 +60,13 @@ class JvmTranslationRepository(
     }
 
     override suspend fun translateText(text: String, targetLanguage: String): String =
+        translateTextInternal(text, targetLanguage, sourceLanguage = "auto")
+
+    private suspend fun translateTextInternal(
+        text: String,
+        targetLanguage: String,
+        sourceLanguage: String
+    ): String =
         withContext(Dispatchers.IO) {
             if (text.isBlank() || targetLanguage.isBlank()) return@withContext text
             val translations = mutableListOf<String>()
@@ -67,7 +77,7 @@ class JvmTranslationRepository(
                 if (core.isEmpty()) {
                     translations += chunk
                 } else {
-                    translations += leadingWs + translateChunk(core, targetLanguage) + trailingWs
+                    translations += leadingWs + translateChunk(core, targetLanguage, sourceLanguage) + trailingWs
                 }
             }
             translations.joinToString("")
@@ -140,6 +150,7 @@ class JvmTranslationRepository(
                     val translatedDocument = translateSubtitleDocument(
                         document = document,
                         extension = if (isAssDocument) "ass" else extension,
+                        sourceLanguage = resolveSourceLanguage(track.language),
                         targetLanguage = targetLanguage
                     ) ?: return@withLock false
                     val tempFile = translatedSubtitleDirectory.resolve("${resolvedFile.name}.tmp")
@@ -199,11 +210,12 @@ class JvmTranslationRepository(
     private suspend fun translateSubtitleDocument(
         document: String,
         extension: String,
+        sourceLanguage: String,
         targetLanguage: String
     ): String? {
         val cleanDocument = document.removePrefix("\uFEFF").replace("\r", "")
         if (extension == "ass" || extension == "ssa") {
-            return translateAssDocument(cleanDocument, targetLanguage)
+            return translateAssDocument(cleanDocument, sourceLanguage, targetLanguage)
         }
         val blocks = cleanDocument.split(BLANK_LINE_REGEX)
         val cueBlocks = blocks.map { block ->
@@ -216,7 +228,7 @@ class JvmTranslationRepository(
         }
         val cueContents = cueBlocks.mapNotNull { it.cue }
         if (cueContents.isEmpty()) return null
-        val translatedCaptions = translateCueCaptions(cueContents.map { it.caption }, targetLanguage)
+        val translatedCaptions = translateCueCaptions(cueContents.map { it.caption }, sourceLanguage, targetLanguage)
         var translatedIndex = 0
         val result = cueBlocks.map { cueBlock ->
             val cue = cueBlock.cue ?: return@map cueBlock.raw
@@ -229,7 +241,11 @@ class JvmTranslationRepository(
             result.joinToString("\n\n").trimEnd() + "\n"
     }
 
-    private suspend fun translateAssDocument(document: String, targetLanguage: String): String? {
+    private suspend fun translateAssDocument(
+        document: String,
+        sourceLanguage: String,
+        targetLanguage: String
+    ): String? {
         var inEvents = false
         var format = emptyList<String>()
         val rawLines = document.split('\n')
@@ -286,7 +302,11 @@ class JvmTranslationRepository(
         }
         if (dialogueEntries.isEmpty()) return null
 
-        val translatedCaptions = translateCueCaptions(dialogueEntries.map { it.safeText }, targetLanguage)
+        val translatedCaptions = translateCueCaptions(
+            dialogueEntries.map { it.safeText },
+            sourceLanguage,
+            targetLanguage
+        )
         dialogueEntries.forEachIndexed { index, entry ->
             val translated = translatedCaptions[index]
             val restored = if (entry.protectedTokens.any { (marker, _) -> !translated.contains(marker) }) {
@@ -305,7 +325,11 @@ class JvmTranslationRepository(
         }
     }
 
-    private suspend fun translateCueCaptions(captions: List<String>, targetLanguage: String): List<String> {
+    private suspend fun translateCueCaptions(
+        captions: List<String>,
+        sourceLanguage: String,
+        targetLanguage: String
+    ): List<String> {
         val result = MutableList(captions.size) { "" }
         var start = 0
         while (start < captions.size) {
@@ -332,11 +356,11 @@ class JvmTranslationRepository(
             }
             val chunk = captions.subList(start, end)
             if (chunk.size == 1) {
-                result[start] = translateText(chunk.single(), targetLanguage)
+                result[start] = translateTextInternal(chunk.single(), targetLanguage, sourceLanguage)
             } else {
                 // Call translateChunk directly so batch delimiters are never split mid-cue.
                 val translated = try {
-                    translateChunk(chunk.joinToString(sep), targetLanguage)
+                    translateChunk(chunk.joinToString(sep), targetLanguage, sourceLanguage)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (rateLimited: TranslationRateLimitedException) {
@@ -350,7 +374,7 @@ class JvmTranslationRepository(
                 } else {
                     chunk.forEachIndexed { index, text ->
                         if (index > 0) delay(BATCH_DELAY_MS)
-                        result[start + index] = translateText(text, targetLanguage)
+                        result[start + index] = translateTextInternal(text, targetLanguage, sourceLanguage)
                     }
                 }
             }
@@ -372,10 +396,37 @@ class JvmTranslationRepository(
         return total
     }
 
-    private suspend fun translateChunk(text: String, targetLanguage: String): String {
+    private fun resolveSourceLanguage(trackLanguage: String): String {
+        val norm = trackLanguage.trim().lowercase()
+        return if (norm == "en" || norm.startsWith("en-")) "en" else "auto"
+    }
+
+    private suspend fun translateChunk(
+        text: String,
+        targetLanguage: String,
+        sourceLanguage: String
+    ): String {
+        if (System.currentTimeMillis() >= mobileCooldownUntilMs) {
+            try {
+                return translateViaMobileWeb(text, targetLanguage, sourceLanguage)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: TranslationRateLimitedException) {
+                mobileCooldownUntilMs = System.currentTimeMillis() + MOBILE_COOLDOWN_MS
+                logger.warn("Translation", "Google /m returned 429; falling back to translate_a/single")
+            }
+        }
+        return translateViaGtx(text, targetLanguage, sourceLanguage)
+    }
+
+    private suspend fun translateViaMobileWeb(
+        text: String,
+        targetLanguage: String,
+        sourceLanguage: String
+    ): String {
         val url = "https://translate.google.com/m".toHttpUrl().newBuilder()
             .addQueryParameter("tl", targetLanguage)
-            .addQueryParameter("sl", "auto")
+            .addQueryParameter("sl", sourceLanguage)
             .addQueryParameter("q", text)
             .build()
             .toString()
@@ -386,6 +437,7 @@ class JvmTranslationRepository(
                     url,
                     headers = mapOf(
                         "Accept" to "text/html,application/xhtml+xml,*/*",
+                        "Accept-Language" to TRANSLATE_ACCEPT_LANGUAGE,
                         "User-Agent" to TRANSLATE_USER_AGENT
                     )
                 ).use { response ->
@@ -409,6 +461,60 @@ class JvmTranslationRepository(
             } catch (error: Exception) {
                 lastError = error
                 if (attempt < 2) delay(500L * (attempt + 1))
+            }
+        }
+        throw lastError ?: error("Translation failed")
+    }
+
+    private suspend fun translateViaGtx(
+        text: String,
+        targetLanguage: String,
+        sourceLanguage: String
+    ): String {
+        val url = "https://translate.googleapis.com/translate_a/single".toHttpUrl().newBuilder()
+            .addQueryParameter("client", "gtx")
+            .addQueryParameter("sl", sourceLanguage)
+            .addQueryParameter("tl", targetLanguage)
+            .addQueryParameter("dt", "t")
+            .addQueryParameter("q", text)
+            .build()
+            .toString()
+        var lastError: Exception? = null
+        repeat(2) { attempt ->
+            try {
+                val body = networkStack.execute(
+                    url,
+                    headers = mapOf(
+                        "Accept" to "application/json,*/*",
+                        "Accept-Language" to TRANSLATE_ACCEPT_LANGUAGE,
+                        "User-Agent" to TRANSLATE_USER_AGENT
+                    )
+                ).use { response ->
+                    if (response.responseCode == 429) {
+                        throw TranslationRateLimitedException("Translation rate limited (HTTP 429)")
+                    }
+                    check(response.responseCode in 200..299) { "Translation request failed (${response.responseCode})" }
+                    response.inputStream?.use {
+                        it.readBoundedBytes(MAX_TRANSLATION_HTML_BYTES).toString(Charsets.UTF_8)
+                    } ?: error("Translation response was empty")
+                }
+                val segments = JSONArray(body).optJSONArray(0)
+                    ?: error("Translation response was missing segments")
+                val out = StringBuilder()
+                for (i in 0 until segments.length()) {
+                    val part = segments.optJSONArray(i)?.optString(0).orEmpty()
+                    if (part.isNotEmpty()) out.append(part)
+                }
+                val translated = out.toString().trim()
+                if (translated.isNotBlank()) return translated
+                error("Translation response did not contain translated text")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (rateLimited: TranslationRateLimitedException) {
+                throw rateLimited
+            } catch (error: Exception) {
+                lastError = error
+                if (attempt == 0) delay(BATCH_DELAY_MS)
             }
         }
         throw lastError ?: error("Translation failed")
@@ -488,10 +594,12 @@ class JvmTranslationRepository(
 
     private companion object {
         const val TRANSLATE_USER_AGENT =
-            "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36"
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
+        const val TRANSLATE_ACCEPT_LANGUAGE = "en-US,en;q=0.9"
         const val MAX_BATCH_CHARS = 1200
         const val MAX_BATCH_ENCODED_CHARS = 1800
-        const val BATCH_DELAY_MS = 350L
+        const val BATCH_DELAY_MS = 800L
+        const val MOBILE_COOLDOWN_MS = 10L * 60L * 1000L
         const val MAX_SUBTITLE_BYTES = 4 * 1024 * 1024
         const val MAX_TRANSLATION_HTML_BYTES = 2 * 1024 * 1024
         const val MAX_SUBTITLE_CACHE_AGE_MS = 7L * 24 * 60 * 60 * 1000
