@@ -143,6 +143,8 @@ import com.paregi.animetv.domain.isAdultAgeRating
 import com.paregi.animetv.domain.isAllowedForParentalRating
 import com.paregi.animetv.domain.TranslationRateLimitedException
 import com.paregi.animetv.domain.TranslationRepository
+import com.paregi.animetv.domain.selectTranslatableSubtitleTrack
+import com.paregi.animetv.domain.subtitleTrackMatchesLanguage
 import com.paregi.animetv.domain.TvIntegrationRepository
 import com.paregi.animetv.domain.TvLaunchRequest
 import com.paregi.animetv.domain.UserProfile
@@ -225,6 +227,24 @@ fun AnimeTvApp(
     var translatedSynopsis by remember { mutableStateOf<String?>(null) }
     val synopsisTranslationCache = remember { mutableStateMapOf<Pair<String, String>, String>() }
     val translatedSubtitleCache = remember { mutableStateMapOf<Pair<String, String>, SubtitleTrack>() }
+    var translationCacheGeneration by remember { mutableIntStateOf(0) }
+    var notifiedNoSoftSubKey by remember { mutableStateOf<Pair<String, String>?>(null) }
+    fun invalidateTranslationCaches() {
+        translatedSubtitleCache.clear()
+        synopsisTranslationCache.clear()
+        translationCacheGeneration += 1
+    }
+    val settingsScreenRepository = remember(settingsRepository) {
+        object : SettingsRepository by settingsRepository {
+            override suspend fun clearCache() {
+                try {
+                    settingsRepository.clearCache()
+                } finally {
+                    invalidateTranslationCaches()
+                }
+            }
+        }
+    }
 
     var playerPreviewAnime by remember { mutableStateOf<Anime?>(null) }
     var playerPreviewDetails by remember { mutableStateOf<AnimeDetails?>(null) }
@@ -501,6 +521,8 @@ fun AnimeTvApp(
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Throwable) {
+                } finally {
+                    invalidateTranslationCaches()
                 }
             }
             val currentDomain = appSettings.sourceDomains[appSettings.selectedSource].orEmpty()
@@ -761,8 +783,8 @@ fun AnimeTvApp(
         settingsOpen = false
         settingsReloadPending = false
         pendingSearchFilter = null
-        translatedSubtitleCache.clear()
-        synopsisTranslationCache.clear()
+        invalidateTranslationCaches()
+        notifiedNoSoftSubKey = null
         playerPreviewAnime = null
         playerPreviewDetails = null
         playerPreviewLoading = false
@@ -1495,10 +1517,12 @@ fun AnimeTvApp(
     }
 
     LaunchedEffect(
+        selectedEpisode?.id,
         playbackChoice?.url,
         appSettings.subtitleLanguage,
         settingsReady,
-        activeProfile?.prefix
+        activeProfile?.prefix,
+        translationCacheGeneration
     ) {
         if (!settingsReady || activeProfile == null) return@LaunchedEffect
         val choice = playbackChoice ?: return@LaunchedEffect
@@ -1506,17 +1530,21 @@ fun AnimeTvApp(
         if (targetLanguage.isBlank() || targetLanguage in setOf("hard", "nosub", "dub", "en")) {
             return@LaunchedEffect
         }
-        fun matchesTarget(track: SubtitleTrack): Boolean {
-            val trackLang = track.language.lowercase()
-            val target = targetLanguage.lowercase()
-            return trackLang == target || trackLang.substringBefore('-') == target.substringBefore('-')
+        if (choice.subtitles.any { subtitleTrackMatchesLanguage(it, targetLanguage) }) {
+            return@LaunchedEffect
         }
-        if (choice.subtitles.any(::matchesTarget)) return@LaunchedEffect
-        val sourceUrlKey = (choice.subtitles.firstOrNull {
-            it.language.equals("en", ignoreCase = true) || it.language.startsWith("en-", ignoreCase = true)
-        } ?: choice.subtitles.firstOrNull { it.defaultSelected } ?: choice.subtitles.firstOrNull())?.url
-            ?: return@LaunchedEffect
-        val cacheKey = sourceUrlKey to targetLanguage
+        val label = SubtitleLanguageCatalog.all.firstOrNull { it.code == targetLanguage }?.label
+            ?: targetLanguage
+        val sourceTrack = selectTranslatableSubtitleTrack(choice.subtitles)
+        if (sourceTrack == null) {
+            val noSubKey = choice.url to targetLanguage
+            if (notifiedNoSoftSubKey != noSubKey) {
+                notifiedNoSoftSubKey = noSubKey
+                showToast("No soft subtitles available to translate ($label)")
+            }
+            return@LaunchedEffect
+        }
+        val cacheKey = stableSubtitleCacheKey(sourceTrack) to targetLanguage
         val cached = translatedSubtitleCache[cacheKey]
         var rateLimited = false
         val translated = if (cached != null) {
@@ -1534,8 +1562,6 @@ fun AnimeTvApp(
             }?.also { translatedSubtitleCache[cacheKey] = it }
         }
         if (translated == null) {
-            val label = SubtitleLanguageCatalog.all.firstOrNull { it.code == targetLanguage }?.label
-                ?: targetLanguage
             val message = if (rateLimited) {
                 "Subtitle translation rate limited ($label) — try again later"
             } else {
@@ -1545,7 +1571,11 @@ fun AnimeTvApp(
             return@LaunchedEffect
         }
         playbackChoice = playbackChoice?.let { current ->
-            if (current.url == choice.url && current.subtitles.none { it.id == translated.id }) {
+            val alreadyHasTranslated = current.subtitles.any {
+                it.id == translated.id ||
+                    (it.id.contains(":translated:") && subtitleTrackMatchesLanguage(it, targetLanguage))
+            }
+            if (current.url == choice.url && !alreadyHasTranslated) {
                 current.copy(subtitles = current.subtitles + translated)
             } else {
                 current
@@ -1703,6 +1733,7 @@ fun AnimeTvApp(
         playbackStartOverride = null
         closePlaybackConfirmation = false
         showPlaybackBackHint = false
+        notifiedNoSoftSubKey = null
         playerTrackingDialogOpen = false
         removeTrackingConfirm = null
         val targetProfilePrefix = activeProfile?.prefix
@@ -1794,6 +1825,8 @@ fun AnimeTvApp(
         aniListInfoGeneration += 1
         playerPreviewAniListGeneration += 1
         beginEpisodeGeneration += 1
+        invalidateTranslationCaches()
+        notifiedNoSoftSubKey = null
     }
 
     fun handleApplicationBack() {
@@ -3017,7 +3050,7 @@ fun AnimeTvApp(
                                                                 },
                                                                 onClearWatchHistory = remember { { clearHistoryStage = 1 } },
                                                                 accountRepository = accountRepository,
-                                                                settingsRepository = settingsRepository,
+                                                                settingsRepository = settingsScreenRepository,
                                                                 settingsReady = settingsReady,
                                                                 debugLogRepository = debugLogRepository,
                                                                 searchHistoryRepository = searchHistoryRepository,
@@ -3730,7 +3763,7 @@ fun AnimeTvApp(
                                             accountState = accountState,
                                             onAccountStateChange = { accountState = it },
                                             homeFeed = homeFeed,
-                                            settingsRepository = settingsRepository,
+                                            settingsRepository = settingsScreenRepository,
                                             settingsReady = settingsReady,
                                             debugLogRepository = debugLogRepository,
                                             animeRepository = animeRepository,
@@ -4178,6 +4211,56 @@ fun AnimeTvApp(
 
 private fun prefersHardSub(subtitleLanguage: String): Boolean =
     subtitleLanguage.isBlank() || subtitleLanguage.equals("hard", ignoreCase = true)
+
+private fun stableSubtitleCacheKey(track: SubtitleTrack): String {
+    val rawUrl = track.url
+    val schemeSep = rawUrl.indexOf("://")
+    if (schemeSep < 0) return track.id.ifBlank { rawUrl }
+    val afterScheme = rawUrl.substring(schemeSep + 3)
+    val authority = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#')
+    val host = authority.substringBefore(':').lowercase()
+    val pathAndQuery = afterScheme.substring(authority.length)
+    val path = pathAndQuery.substringBefore('?').substringBefore('#')
+    if (host != "127.0.0.1" || !path.startsWith("/proxy/")) return rawUrl
+    val query = pathAndQuery.substringAfter('?', "").substringBefore('#')
+    val upstream = query.split('&')
+        .firstOrNull { it.startsWith("url=") }
+        ?.removePrefix("url=")
+        ?.takeIf { it.isNotBlank() }
+        ?.let(::percentDecodeQueryComponent)
+    val upstreamHostAndPath = upstream?.let { decoded ->
+        val decodedSchemeSep = decoded.indexOf("://")
+        val stripped = if (decodedSchemeSep >= 0) decoded.substring(decodedSchemeSep + 3) else decoded
+        stripped.substringBefore('?').substringBefore('#')
+    }
+    return when {
+        track.id.isNotBlank() && !upstreamHostAndPath.isNullOrBlank() -> "${track.id}|$upstreamHostAndPath"
+        !upstreamHostAndPath.isNullOrBlank() -> upstreamHostAndPath
+        track.id.isNotBlank() -> track.id
+        else -> path
+    }
+}
+
+private fun percentDecodeQueryComponent(value: String): String {
+    if ('%' !in value) return value
+    val out = ArrayList<Byte>(value.length)
+    var i = 0
+    while (i < value.length) {
+        val c = value[i]
+        if (c == '%' && i + 2 < value.length) {
+            val hi = value[i + 1].digitToIntOrNull(16)
+            val lo = value[i + 2].digitToIntOrNull(16)
+            if (hi != null && lo != null) {
+                out.add(((hi shl 4) or lo).toByte())
+                i += 3
+                continue
+            }
+        }
+        c.toString().encodeToByteArray().forEach { out.add(it) }
+        i += 1
+    }
+    return out.toByteArray().decodeToString()
+}
 
 private fun formatPlaybackEpisodeLabel(episode: Episode): String {
     val defaultTitle = "Episode ${episode.number}"

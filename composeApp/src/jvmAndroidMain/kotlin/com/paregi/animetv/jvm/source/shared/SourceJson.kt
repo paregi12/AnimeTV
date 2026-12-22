@@ -37,6 +37,8 @@ fun String.toSubtitleLanguageTag(): String = when (trim().lowercase(Locale.ROOT)
     "arabic" -> "ar"
     "chinese" -> "zh"
     "korean" -> "ko"
+    "kurdish", "kurmanji", "kmr", "kur" -> "ku"
+    "sorani" -> "ckb"
     "unknown", "" -> "und"
     else -> trim()
 }

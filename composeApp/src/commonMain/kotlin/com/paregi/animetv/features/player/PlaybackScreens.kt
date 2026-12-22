@@ -644,7 +644,9 @@ private val SUBTITLE_MATCH_LANG_ALIASES = mapOf(
     "fr" to setOf("fr", "fra", "fre", "french"),
     "ru" to setOf("ru", "rus", "russian"),
     "de" to setOf("de", "deu", "ger", "german"),
-    "pt" to setOf("pt", "por", "bra", "portuguese", "brazilian")
+    "pt" to setOf("pt", "por", "bra", "portuguese", "brazilian"),
+    "ku" to setOf("ku", "kur", "kmr", "kurdish", "kurmanji"),
+    "ckb" to setOf("ckb", "sorani")
 )
 
 private val SUBTITLE_WORD_SPLIT_REGEX = Regex("[^a-z0-9]+")
@@ -711,7 +713,10 @@ private val ISO_2_TO_3 = mapOf(
     "es" to "spa",
     "ta" to "tam",
     "te" to "tel",
-    "ja" to "jpn"
+    "ja" to "jpn",
+    "ku" to "kur",
+    "kmr" to "kur",
+    "ckb" to "ckb"
 )
 
 private fun isAudioLanguageAvailable(

@@ -183,7 +183,8 @@ class JvmNetworkStack(
         bypassDiskCache: Boolean = false,
         followRedirects: Boolean = true,
         pinnedHost: String? = null,
-        pinnedAddresses: List<InetAddress>? = null
+        pinnedAddresses: List<InetAddress>? = null,
+        callTimeoutMs: Long? = null
     ): NetworkResponse {
         require((pinnedHost == null) == (pinnedAddresses == null)) {
             "Pinned host and addresses must be supplied together"
@@ -214,7 +215,8 @@ class JvmNetworkStack(
                         connectTimeoutMs = connectTimeoutMs,
                         readTimeoutMs = readTimeoutMs,
                         bypassDiskCache = bypassDiskCache,
-                        followRedirects = followRedirects
+                        followRedirects = followRedirects,
+                        callTimeoutMs = callTimeoutMs
                     )
                 resolvedConfig.httpClient == 0 || pinnedAddresses != null ->
                     executeWithOkHttp(
@@ -228,7 +230,8 @@ class JvmNetworkStack(
                         bypassDiskCache = bypassDiskCache,
                         followRedirects = followRedirects,
                         pinnedHost = pinnedHost,
-                        pinnedAddresses = pinnedAddresses
+                        pinnedAddresses = pinnedAddresses,
+                        callTimeoutMs = callTimeoutMs
                     )
                 else ->
                     executeWithUrlConnection(
@@ -240,7 +243,8 @@ class JvmNetworkStack(
                         connectTimeoutMs = connectTimeoutMs,
                         readTimeoutMs = readTimeoutMs,
                         bypassDiskCache = bypassDiskCache,
-                        followRedirects = followRedirects
+                        followRedirects = followRedirects,
+                        callTimeoutMs = callTimeoutMs
                     )
             }
         } catch (t: Throwable) {
@@ -381,7 +385,8 @@ class JvmNetworkStack(
         bypassDiskCache: Boolean,
         followRedirects: Boolean = true,
         pinnedHost: String? = null,
-        pinnedAddresses: List<InetAddress>? = null
+        pinnedAddresses: List<InetAddress>? = null,
+        callTimeoutMs: Long? = null
     ): NetworkResponse {
         val request = Request.Builder().url(url).apply {
             headers.forEach { (name, value) -> header(name, value) }
@@ -391,7 +396,7 @@ class JvmNetworkStack(
                 ?: if (method in BODY_METHODS) ByteArray(0).toRequestBody(contentType) else null
             method(method, requestBody)
         }.build()
-        val baseClient = network.clientFor(connectTimeoutMs, readTimeoutMs, bypassDiskCache, followRedirects)
+        val baseClient = network.clientFor(connectTimeoutMs, readTimeoutMs, bypassDiskCache, followRedirects, callTimeoutMs)
         val client = if (pinnedHost != null && pinnedAddresses != null) {
             require(request.url.host.equals(pinnedHost, ignoreCase = true)) {
                 "Pinned host must match request host"
@@ -418,7 +423,8 @@ class JvmNetworkStack(
         connectTimeoutMs: Int,
         readTimeoutMs: Int,
         bypassDiskCache: Boolean,
-        followRedirects: Boolean = true
+        followRedirects: Boolean = true,
+        callTimeoutMs: Long? = null
     ): NetworkResponse {
         val connection = if (network.externalSession != null) {
             runCatching { network.externalSession.openConnection(URL(url)) }
@@ -427,11 +433,12 @@ class JvmNetworkStack(
             URL(url).openConnection() as HttpURLConnection
         }
         try {
+            val clampedCallMs = callTimeoutMs?.takeIf { it > 0L }?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt()
             connection.instanceFollowRedirects = followRedirects
             connection.useCaches = !bypassDiskCache
             connection.requestMethod = method
-            connection.connectTimeout = connectTimeoutMs
-            connection.readTimeout = readTimeoutMs
+            connection.connectTimeout = if (clampedCallMs != null) minOf(connectTimeoutMs, clampedCallMs) else connectTimeoutMs
+            connection.readTimeout = if (clampedCallMs != null) minOf(readTimeoutMs, clampedCallMs) else readTimeoutMs
             headers.forEach { (name, value) -> connection.setRequestProperty(name, value) }
             if (body != null) {
                 connection.doOutput = true
@@ -455,7 +462,8 @@ class JvmNetworkStack(
         val connectTimeoutMs: Int,
         val readTimeoutMs: Int,
         val bypassDiskCache: Boolean,
-        val followRedirects: Boolean = true
+        val followRedirects: Boolean = true,
+        val callTimeoutMs: Long? = null
     )
 
     internal data class PinnedDns(
@@ -509,23 +517,27 @@ class JvmNetworkStack(
             connectTimeoutMs: Int,
             readTimeoutMs: Int,
             bypassDiskCache: Boolean = false,
-            followRedirects: Boolean = true
+            followRedirects: Boolean = true,
+            callTimeoutMs: Long? = null
         ): OkHttpClient {
             val baseClient = if (bypassDiskCache) uncachedOkHttp else okHttp
             if (connectTimeoutMs == DEFAULT_CONNECT_TIMEOUT_MS &&
                 readTimeoutMs == DEFAULT_READ_TIMEOUT_MS &&
-                followRedirects
+                followRedirects &&
+                callTimeoutMs == null
             ) {
                 return baseClient
             }
-            val key = TimeoutClientKey(connectTimeoutMs, readTimeoutMs, bypassDiskCache, followRedirects)
+            val key = TimeoutClientKey(connectTimeoutMs, readTimeoutMs, bypassDiskCache, followRedirects, callTimeoutMs)
             timeoutClients[key]?.let { return it }
             return synchronized(timeoutClients) {
                 timeoutClients.getOrPut(key) {
+                    val resolvedCallTimeout = callTimeoutMs?.coerceAtLeast(0L)
+                        ?: defaultCallTimeoutMs(connectTimeoutMs, readTimeoutMs)
                     baseClient.newBuilder()
                         .connectTimeout(connectTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
                         .readTimeout(readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
-                        .callTimeout(defaultCallTimeoutMs(connectTimeoutMs, readTimeoutMs), TimeUnit.MILLISECONDS)
+                        .callTimeout(resolvedCallTimeout, TimeUnit.MILLISECONDS)
                         .followRedirects(followRedirects)
                         .followSslRedirects(followRedirects)
                         .build()

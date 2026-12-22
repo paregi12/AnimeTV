@@ -5,6 +5,9 @@ import com.paregi.animetv.domain.PlaybackStreamType
 import com.paregi.animetv.domain.SubtitleTrack
 import com.paregi.animetv.domain.TranslationRateLimitedException
 import com.paregi.animetv.domain.TranslationRepository
+import com.paregi.animetv.domain.selectTranslatableSubtitleTrack
+import com.paregi.animetv.domain.subtitleTrackExtension
+import com.paregi.animetv.domain.subtitleTrackMatchesLanguage
 import com.paregi.animetv.jvm.JvmLogger
 import com.paregi.animetv.jvm.JvmNetworkStack
 import com.paregi.animetv.jvm.KeyValueStore
@@ -18,7 +21,6 @@ import com.paregi.animetv.jvm.source.shared.SourceRequestTextWithUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.util.Locale
 
 /** Selects a provider playback resolver and translates subtitles on demand. */
 class JvmPlaybackResolver(
@@ -82,27 +84,39 @@ class JvmPlaybackResolver(
         targetLanguage: String
     ): SubtitleTrack? = withContext(Dispatchers.IO) {
         if (targetLanguage.isBlank() || targetLanguage in setOf("hard", "nosub", "dub", "en")) return@withContext null
-        fun matchesTarget(track: SubtitleTrack): Boolean {
-            val trackLanguage = track.language.lowercase(Locale.ROOT)
-            val target = targetLanguage.lowercase(Locale.ROOT)
-            return trackLanguage == target || trackLanguage.substringBefore('-') == target.substringBefore('-')
-        }
-        if (choice.subtitles.any(::matchesTarget)) return@withContext null
-        val candidates = choice.subtitles.filter {
-            it.language.equals("en", ignoreCase = true) || it.language.startsWith("en-", ignoreCase = true)
-        } + choice.subtitles.filter { it.defaultSelected } + choice.subtitles
-        val sourceTrack = candidates.distinctBy { it.id }.firstOrNull { track ->
-            track.url.substringBefore('?').substringAfterLast('.', "").lowercase(Locale.ROOT) in
-                setOf("vtt", "srt", "ass", "ssa")
-        } ?: run {
-            if (choice.subtitles.isNotEmpty()) {
-                logger.warn("Translation", "No translatable subtitle track found for $targetLanguage")
-            }
+        if (choice.subtitles.any { subtitleTrackMatchesLanguage(it, targetLanguage) }) {
+            logger.info("Translation", "Skipping translation for $targetLanguage: matching subtitle track already present")
             return@withContext null
         }
+        if (choice.subtitles.isEmpty()) {
+            logger.info("Translation", "Skipping translation for $targetLanguage: no soft subtitles (streamType=${choice.selectedStreamType})")
+            return@withContext null
+        }
+        val sourceTrack = selectTranslatableSubtitleTrack(choice.subtitles) ?: run {
+            logger.warn("Translation", "No translatable subtitle track found for $targetLanguage (tracks=${choice.subtitles.size}, streamType=${choice.selectedStreamType})")
+            return@withContext null
+        }
+        val sourceFormat = subtitleTrackExtension(sourceTrack)
+            .ifBlank { sourceTrack.mimeType?.substringBefore(';')?.trim().orEmpty().ifBlank { "unknown" } }
+        logger.info(
+            "Translation",
+            "Starting subtitle translation: source=${sourceTrack.language.ifBlank { "unknown" }} target=$targetLanguage format=$sourceFormat streamType=${choice.selectedStreamType}"
+        )
         try {
-            translationRepository.translateSubtitle(sourceTrack, choice.headers, targetLanguage)
+            val translated = translationRepository.translateSubtitle(sourceTrack, choice.headers, targetLanguage)
+            if (translated == null) {
+                logger.warn(
+                    "Translation",
+                    "Subtitle translation returned null for $targetLanguage (source=${sourceTrack.language.ifBlank { "unknown" }}, format=$sourceFormat)"
+                )
+            } else {
+                val outExt = subtitleTrackExtension(translated)
+                    .ifBlank { translated.mimeType?.substringBefore(';')?.trim().orEmpty().ifBlank { "unknown" } }
+                logger.info("Translation", "Subtitle translation ready: target=$targetLanguage outExt=$outExt")
+            }
+            translated
         } catch (cancelled: CancellationException) {
+            logger.info("Translation", "Subtitle translation cancelled for $targetLanguage")
             throw cancelled
         } catch (rateLimited: TranslationRateLimitedException) {
             logger.warn("Translation", "Subtitle translation rate limited for $targetLanguage", rateLimited)

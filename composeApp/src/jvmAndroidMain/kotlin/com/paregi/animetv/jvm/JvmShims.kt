@@ -95,6 +95,10 @@ object JvmHtmlDecoder {
                     "lsquo" -> "\u2018"
                     "rdquo" -> "\u201D"
                     "ldquo" -> "\u201C"
+                    "zwj" -> "\u200D"
+                    "zwnj" -> "\u200C"
+                    "lrm" -> "\u200E"
+                    "rlm" -> "\u200F"
                     else -> match.value
                 }
             }
