@@ -62,7 +62,8 @@ class TvChannelRefreshJobService : JobService() {
                         val translationRepository = JvmTranslationRepository(
                             cacheDir = applicationContext.cacheDir,
                             networkStack = networkStack,
-                            cacheSizeMbProvider = { serverPrefs.getInt("cache-size", 100) }
+                            cacheSizeMbProvider = { serverPrefs.getInt("cache-size", 100) },
+                            logger = AndroidJvmLogger
                         )
                         val gotakuSync = GotakuSync(applicationContext, networkStack)
                         val reAnimeStore = AndroidKeyValueStore(
@@ -73,7 +74,8 @@ class TvChannelRefreshJobService : JobService() {
                             networkStack = networkStack,
                             translationRepository = translationRepository,
                             gotakuCredProvider = gotakuSync,
-                            keyValueStore = reAnimeStore
+                            keyValueStore = reAnimeStore,
+                            logger = AndroidJvmLogger
                         )
                         animeRepository.selectSource(
                             settings.selectedSource,

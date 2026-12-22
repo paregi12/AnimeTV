@@ -141,6 +141,7 @@ import com.paregi.animetv.domain.SubtitleLanguageCatalog
 import com.paregi.animetv.domain.SubtitleTrack
 import com.paregi.animetv.domain.isAdultAgeRating
 import com.paregi.animetv.domain.isAllowedForParentalRating
+import com.paregi.animetv.domain.TranslationRateLimitedException
 import com.paregi.animetv.domain.TranslationRepository
 import com.paregi.animetv.domain.TvIntegrationRepository
 import com.paregi.animetv.domain.TvLaunchRequest
@@ -1517,6 +1518,7 @@ fun AnimeTvApp(
             ?: return@LaunchedEffect
         val cacheKey = sourceUrlKey to targetLanguage
         val cached = translatedSubtitleCache[cacheKey]
+        var rateLimited = false
         val translated = if (cached != null) {
             cached
         } else {
@@ -1524,6 +1526,9 @@ fun AnimeTvApp(
                 animeRepository.translatePlaybackSubtitle(choice, targetLanguage)
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (_: TranslationRateLimitedException) {
+                rateLimited = true
+                null
             } catch (_: Exception) {
                 null
             }?.also { translatedSubtitleCache[cacheKey] = it }
@@ -1531,7 +1536,12 @@ fun AnimeTvApp(
         if (translated == null) {
             val label = SubtitleLanguageCatalog.all.firstOrNull { it.code == targetLanguage }?.label
                 ?: targetLanguage
-            showToast("Subtitle translation failed ($label)")
+            val message = if (rateLimited) {
+                "Subtitle translation rate limited ($label) — try again later"
+            } else {
+                "Subtitle translation failed ($label)"
+            }
+            showToast(message)
             return@LaunchedEffect
         }
         playbackChoice = playbackChoice?.let { current ->

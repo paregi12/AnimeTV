@@ -2,6 +2,7 @@ package com.paregi.animetv.jvm
 
 import com.paregi.animetv.domain.SubtitleLanguageCatalog
 import com.paregi.animetv.domain.SubtitleTrack
+import com.paregi.animetv.domain.TranslationRateLimitedException
 import com.paregi.animetv.domain.TranslationRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -308,23 +309,38 @@ class JvmTranslationRepository(
         val result = MutableList(captions.size) { "" }
         var start = 0
         while (start < captions.size) {
+            if (start > 0) delay(BATCH_DELAY_MS)
             val marker = "ZXQ${System.nanoTime()}CUEZXQ"
+            val sep = " $marker "
+            val sepEncoded = estimateEncodedLength(sep)
             var end = start
             var combinedLength = 0
+            var combinedEncoded = 0
             while (end < captions.size) {
-                val nextLength = captions[end].length + if (end > start) marker.length + 2 else 0
-                if (end > start && combinedLength + nextLength > 420) break
+                val caption = captions[end]
+                val nextLength = caption.length + if (end > start) sep.length else 0
+                val nextEncoded = estimateEncodedLength(caption) + if (end > start) sepEncoded else 0
+                if (end > start &&
+                    (combinedLength + nextLength > MAX_BATCH_CHARS ||
+                        combinedEncoded + nextEncoded > MAX_BATCH_ENCODED_CHARS)
+                ) {
+                    break
+                }
                 combinedLength += nextLength
+                combinedEncoded += nextEncoded
                 end++
             }
             val chunk = captions.subList(start, end)
             if (chunk.size == 1) {
                 result[start] = translateText(chunk.single(), targetLanguage)
             } else {
+                // Call translateChunk directly so batch delimiters are never split mid-cue.
                 val translated = try {
-                    translateText(chunk.joinToString(" $marker "), targetLanguage)
+                    translateChunk(chunk.joinToString(sep), targetLanguage)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
+                } catch (rateLimited: TranslationRateLimitedException) {
+                    throw rateLimited
                 } catch (_: Exception) {
                     null
                 }
@@ -333,6 +349,7 @@ class JvmTranslationRepository(
                     parts.forEachIndexed { index, text -> result[start + index] = text }
                 } else {
                     chunk.forEachIndexed { index, text ->
+                        if (index > 0) delay(BATCH_DELAY_MS)
                         result[start + index] = translateText(text, targetLanguage)
                     }
                 }
@@ -340,6 +357,19 @@ class JvmTranslationRepository(
             start = end
         }
         return result
+    }
+
+    private fun estimateEncodedLength(text: String): Int {
+        var total = 0
+        for (byte in text.toByteArray(Charsets.UTF_8)) {
+            val c = byte.toInt() and 0xFF
+            val unreserved = (c in 'a'.code..'z'.code) ||
+                (c in 'A'.code..'Z'.code) ||
+                (c in '0'.code..'9'.code) ||
+                c == '-'.code || c == '.'.code || c == '_'.code || c == '~'.code
+            total += if (unreserved) 1 else 3
+        }
+        return total
     }
 
     private suspend fun translateChunk(text: String, targetLanguage: String): String {
@@ -359,6 +389,9 @@ class JvmTranslationRepository(
                         "User-Agent" to TRANSLATE_USER_AGENT
                     )
                 ).use { response ->
+                    if (response.responseCode == 429) {
+                        throw TranslationRateLimitedException("Translation rate limited (HTTP 429)")
+                    }
                     check(response.responseCode in 200..299) { "Translation request failed (${response.responseCode})" }
                     response.inputStream?.use {
                         it.readBoundedBytes(MAX_TRANSLATION_HTML_BYTES).toString(Charsets.UTF_8)
@@ -369,8 +402,11 @@ class JvmTranslationRepository(
                 val translated = JvmHtmlDecoder.unescape(resultHtml).trim()
                 if (translated.isNotBlank()) return translated
                 error("Translation response did not contain translated text")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (rateLimited: TranslationRateLimitedException) {
+                throw rateLimited
             } catch (error: Exception) {
-                if (error is CancellationException) throw error
                 lastError = error
                 if (attempt < 2) delay(500L * (attempt + 1))
             }
@@ -453,6 +489,9 @@ class JvmTranslationRepository(
     private companion object {
         const val TRANSLATE_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36"
+        const val MAX_BATCH_CHARS = 1200
+        const val MAX_BATCH_ENCODED_CHARS = 1800
+        const val BATCH_DELAY_MS = 350L
         const val MAX_SUBTITLE_BYTES = 4 * 1024 * 1024
         const val MAX_TRANSLATION_HTML_BYTES = 2 * 1024 * 1024
         const val MAX_SUBTITLE_CACHE_AGE_MS = 7L * 24 * 60 * 60 * 1000

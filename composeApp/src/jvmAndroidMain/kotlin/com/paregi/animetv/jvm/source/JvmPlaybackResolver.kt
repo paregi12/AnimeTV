@@ -3,6 +3,7 @@ package com.paregi.animetv.jvm.source
 import com.paregi.animetv.domain.PlaybackChoice
 import com.paregi.animetv.domain.PlaybackStreamType
 import com.paregi.animetv.domain.SubtitleTrack
+import com.paregi.animetv.domain.TranslationRateLimitedException
 import com.paregi.animetv.domain.TranslationRepository
 import com.paregi.animetv.jvm.JvmLogger
 import com.paregi.animetv.jvm.JvmNetworkStack
@@ -103,6 +104,9 @@ class JvmPlaybackResolver(
             translationRepository.translateSubtitle(sourceTrack, choice.headers, targetLanguage)
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (rateLimited: TranslationRateLimitedException) {
+            logger.warn("Translation", "Subtitle translation rate limited for $targetLanguage", rateLimited)
+            throw rateLimited
         } catch (error: Exception) {
             logger.warn("Translation", "Subtitle translation failed for $targetLanguage", error)
             null

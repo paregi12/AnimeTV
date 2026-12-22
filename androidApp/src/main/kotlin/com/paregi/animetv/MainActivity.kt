@@ -51,7 +51,8 @@ class MainActivity : ComponentActivity() {
         translationRepository = JvmTranslationRepository(
             cacheDir = applicationContext.cacheDir,
             networkStack = networkStack,
-            cacheSizeMbProvider = { serverPrefs.getInt("cache-size", 100) }
+            cacheSizeMbProvider = { serverPrefs.getInt("cache-size", 100) },
+            logger = AndroidJvmLogger
         )
         val gotakuSync = GotakuSync(applicationContext, networkStack)
         val reAnimeStore = AndroidKeyValueStore(
@@ -62,7 +63,8 @@ class MainActivity : ComponentActivity() {
             networkStack = networkStack,
             translationRepository = translationRepository,
             gotakuCredProvider = gotakuSync,
-            keyValueStore = reAnimeStore
+            keyValueStore = reAnimeStore,
+            logger = AndroidJvmLogger
         )
         libraryRepository = AndroidLibraryRepository(applicationContext, profileNamespace)
         searchHistoryRepository = AndroidSearchHistoryRepository(applicationContext, profileNamespace)
