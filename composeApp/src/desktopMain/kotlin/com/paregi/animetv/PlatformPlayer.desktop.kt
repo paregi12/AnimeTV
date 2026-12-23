@@ -42,11 +42,15 @@ import com.paregi.animetv.core.theme.IconGlyphs
 import com.paregi.animetv.core.theme.LocalAnimeTvColors
 import com.paregi.animetv.domain.Anime
 import com.paregi.animetv.domain.Episode
+import com.paregi.animetv.domain.LiveSubtitleCue
 import com.paregi.animetv.domain.PlaybackStreamType
 import com.paregi.animetv.domain.SkipRange
 import com.paregi.animetv.domain.SubtitleTrack
 import com.paregi.animetv.features.player.PlaybackOsdContent
 import com.paregi.animetv.features.player.PlayerOsdHudState
+import com.paregi.animetv.features.player.VttSubtitleCueOverlay
+import com.paregi.animetv.features.player.activeLiveSubtitleLines
+import com.paregi.animetv.features.player.isLiveTranslatedOverlayActive
 import com.paregi.animetv.player.DesktopMpvController
 import com.paregi.animetv.player.LibMpvLoadResult
 import com.paregi.animetv.player.LibMpvLoader
@@ -205,7 +209,8 @@ actual fun PlatformPlayer(
     metadataQuality: String?,
     metadataRating: String?,
     settingsOverlayOpen: Boolean,
-    autoClearPlaybackCache: Boolean
+    autoClearPlaybackCache: Boolean,
+    liveTranslatedCues: List<LiveSubtitleCue>
 ) {
     val loadResult = remember { LibMpvLoader.load() }
     when (loadResult) {
@@ -318,6 +323,23 @@ actual fun PlatformPlayer(
                 }
             }
 
+            val useLiveTranslatedOverlay = isLiveTranslatedOverlayActive(
+                liveTranslatedCues = liveTranslatedCues,
+                subtitles = subtitles,
+                subtitleLanguage = subtitleLanguage,
+                selectedSubtitleIndexOverride = selectedSubtitleIndexOverride
+            )
+            val liveCueLines = remember(useLiveTranslatedOverlay, liveTranslatedCues, controller.positionMs) {
+                if (useLiveTranslatedOverlay) {
+                    activeLiveSubtitleLines(liveTranslatedCues, controller.positionMs)
+                } else {
+                    emptyList()
+                }
+            }
+            LaunchedEffect(controller, started, useLiveTranslatedOverlay) {
+                if (started) controller.setSubtitlesVisible(!useLiveTranslatedOverlay)
+            }
+
             LaunchedEffect(controller, skipRanges, autoSkipIntro, skipFiller) {
                 controller.updateSkipConfig(skipRanges, autoSkipIntro, skipFiller)
             }
@@ -388,7 +410,12 @@ actual fun PlatformPlayer(
                     subStreamLabel = subStreamLabel,
                     streamServerLabel = streamServerLabel,
                     subtitleLanguage = subtitleLanguage,
-                    selectedSubtitleLabel = controller.selectedSubtitleLabel,
+                    selectedSubtitleLabel = if (useLiveTranslatedOverlay) {
+                        subtitles.firstOrNull { it.id.contains(":translated:") }?.label
+                            ?: "${subtitleLanguage.uppercase()} (translating)"
+                    } else {
+                        controller.selectedSubtitleLabel
+                    },
                     subtitlesCount = subtitles.size,
                     audioLanguageLabel = audioLanguageLabel,
                     playbackQuality = playbackQuality,
@@ -475,6 +502,13 @@ actual fun PlatformPlayer(
                                     bitmap = bitmap,
                                     contentDescription = null,
                                     contentScale = contentScale,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            if (useLiveTranslatedOverlay && liveCueLines.isNotEmpty()) {
+                                VttSubtitleCueOverlay(
+                                    cueLines = liveCueLines,
+                                    style = subtitleStyle,
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }

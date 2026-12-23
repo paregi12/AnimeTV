@@ -1,5 +1,6 @@
 package com.paregi.animetv.jvm.source
 
+import com.paregi.animetv.domain.LiveSubtitleCue
 import com.paregi.animetv.domain.PlaybackChoice
 import com.paregi.animetv.domain.PlaybackStreamType
 import com.paregi.animetv.domain.SubtitleTrack
@@ -81,7 +82,8 @@ class JvmPlaybackResolver(
 
     suspend fun translateChoiceSubtitle(
         choice: PlaybackChoice,
-        targetLanguage: String
+        targetLanguage: String,
+        onProgress: suspend (List<LiveSubtitleCue>) -> Unit = {}
     ): SubtitleTrack? = withContext(Dispatchers.IO) {
         if (targetLanguage.isBlank() || targetLanguage in setOf("hard", "nosub", "dub", "en")) return@withContext null
         if (choice.subtitles.any { subtitleTrackMatchesLanguage(it, targetLanguage) }) {
@@ -103,7 +105,7 @@ class JvmPlaybackResolver(
             "Starting subtitle translation: source=${sourceTrack.language.ifBlank { "unknown" }} target=$targetLanguage format=$sourceFormat streamType=${choice.selectedStreamType}"
         )
         try {
-            val translated = translationRepository.translateSubtitle(sourceTrack, choice.headers, targetLanguage)
+            val translated = translationRepository.translateSubtitle(sourceTrack, choice.headers, targetLanguage, onProgress)
             if (translated == null) {
                 logger.warn(
                     "Translation",

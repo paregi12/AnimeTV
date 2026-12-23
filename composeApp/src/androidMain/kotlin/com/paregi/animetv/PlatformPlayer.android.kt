@@ -75,8 +75,10 @@ import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
@@ -96,6 +98,7 @@ import com.paregi.animetv.core.theme.LocalAnimeTvTokens
 import com.paregi.animetv.core.theme.LocalAppToast
 import com.paregi.animetv.domain.Anime
 import com.paregi.animetv.domain.Episode
+import com.paregi.animetv.domain.LiveSubtitleCue
 import com.paregi.animetv.domain.PlaybackStreamType
 import com.paregi.animetv.domain.SkipRange
 import com.paregi.animetv.domain.SubtitleStyleCatalog
@@ -103,6 +106,8 @@ import com.paregi.animetv.domain.SubtitleTrack
 import com.paregi.animetv.features.player.PlaybackOsdContent
 import com.paregi.animetv.features.player.PlayerOsdHudState
 import com.paregi.animetv.features.player.VttSubtitleCueOverlay
+import com.paregi.animetv.features.player.activeLiveSubtitleLines
+import com.paregi.animetv.features.player.isLiveTranslatedOverlayActive
 import com.paregi.animetv.features.player.subtitleBoldSpanWeight
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -153,6 +158,39 @@ private class LazyCacheDataSourceFactory(
             }
         }
         return factory.createDataSource()
+    }
+}
+
+private class SchemeBypassDataSource(
+    private val cached: DataSource,
+    private val direct: DataSource
+) : DataSource {
+    private var active: DataSource = cached
+
+    override fun addTransferListener(transferListener: TransferListener) {
+        cached.addTransferListener(transferListener)
+        direct.addTransferListener(transferListener)
+    }
+
+    override fun open(dataSpec: DataSpec): Long {
+        val scheme = dataSpec.uri.scheme
+        active = if (scheme.equals("file", ignoreCase = true) || scheme.equals("content", ignoreCase = true)) {
+            direct
+        } else {
+            cached
+        }
+        return active.open(dataSpec)
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+        active.read(buffer, offset, length)
+
+    override fun getUri(): Uri? = active.uri
+
+    override fun getResponseHeaders(): Map<String, List<String>> = active.responseHeaders
+
+    override fun close() {
+        active.close()
     }
 }
 
@@ -446,7 +484,8 @@ actual fun PlatformPlayer(
     metadataQuality: String?,
     metadataRating: String?,
     settingsOverlayOpen: Boolean,
-    autoClearPlaybackCache: Boolean
+    autoClearPlaybackCache: Boolean,
+    liveTranslatedCues: List<LiveSubtitleCue>
 ) {
     val context = LocalContext.current
     val appContext = remember(context) { context.applicationContext }
@@ -520,7 +559,8 @@ actual fun PlatformPlayer(
     val player = remember(context, selectedEpisodeId, url, headers, videoBuffer, progressiveCache, cacheSizeMb, isLowRam) {
         val upstreamFactory: DataSource.Factory = DefaultDataSource.Factory(appContext, httpFactory)
         val dataSourceFactory: DataSource.Factory = if (progressiveCache) {
-            LazyCacheDataSourceFactory(appContext, cacheSizeMb, upstreamFactory)
+            val cacheFactory = LazyCacheDataSourceFactory(appContext, cacheSizeMb, upstreamFactory)
+            DataSource.Factory { SchemeBypassDataSource(cacheFactory.createDataSource(), upstreamFactory.createDataSource()) }
         } else upstreamFactory
         val mediaSourceFactory = DefaultMediaSourceFactory(appContext).setDataSourceFactory(dataSourceFactory)
         val bufferTier = videoBuffer.coerceIn(0, 4)
@@ -814,8 +854,10 @@ actual fun PlatformPlayer(
     var appliedUrl by remember(player) { mutableStateOf<String?>(null) }
     var appliedHeaders by remember(player) { mutableStateOf<Map<String, String>?>(null) }
     var appliedSubtitleUrls by remember(player) { mutableStateOf<List<String>>(emptyList()) }
-    LaunchedEffect(player, url, headers, subtitles) {
+    var appliedNonTranslatedUrls by remember(player) { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(player, url, headers, subtitles, liveTranslatedCues.isNotEmpty()) {
         val subtitleUrls = subtitles.map { it.url }
+        val nonTranslatedUrls = subtitles.filterNot { it.id.contains(":translated:") }.map { it.url }
         if (appliedUrl != url || appliedHeaders != headers) {
             val targetPos = positionMs.coerceAtLeast(0L)
             durationMs = 0L
@@ -844,13 +886,17 @@ actual fun PlatformPlayer(
             appliedUrl = url
             appliedHeaders = headers
             appliedSubtitleUrls = subtitleUrls
-        } else if (subtitleUrls != appliedSubtitleUrls) {
+            appliedNonTranslatedUrls = nonTranslatedUrls
+        } else if (subtitleUrls != appliedSubtitleUrls &&
+            !(liveTranslatedCues.isNotEmpty() && nonTranslatedUrls == appliedNonTranslatedUrls)
+        ) {
             val resumeMs = player.currentPosition.coerceAtLeast(0L)
             val shouldPlay = player.playWhenReady
             player.setMediaItem(buildPlaybackMediaItem(url, subtitles), resumeMs)
             player.playWhenReady = shouldPlay
             player.prepare()
             appliedSubtitleUrls = subtitleUrls
+            appliedNonTranslatedUrls = nonTranslatedUrls
         }
     }
 
@@ -1061,23 +1107,42 @@ actual fun PlatformPlayer(
         }
     }
 
-    val selectedSubtitleLabel = subtitles.getOrNull(effectiveSubtitleIndex)?.let { track ->
-        track.label.ifBlank { track.language.uppercase().ifBlank { "CC" } }
+    val useLiveTranslatedOverlay = isLiveTranslatedOverlayActive(
+        liveTranslatedCues = liveTranslatedCues,
+        subtitles = subtitles,
+        subtitleLanguage = subtitleLanguage,
+        selectedSubtitleIndexOverride = selectedSubtitleIndexOverride
+    )
+    var livePosMs by remember(player, url) { mutableLongStateOf(positionMs.coerceAtLeast(0L)) }
+    LaunchedEffect(player, url, useLiveTranslatedOverlay) {
+        if (!useLiveTranslatedOverlay) return@LaunchedEffect
+        while (true) {
+            livePosMs = currentPosition()
+            delay(150L)
+        }
+    }
+    val selectedSubtitleLabel = if (useLiveTranslatedOverlay) {
+        subtitles.firstOrNull { it.id.contains(":translated:") }?.label
+            ?: "${subtitleLanguage.uppercase(Locale.ROOT)} (translating)"
+    } else {
+        subtitles.getOrNull(effectiveSubtitleIndex)?.let { track ->
+            track.label.ifBlank { track.language.uppercase().ifBlank { "CC" } }
+        }
     }
     val boldSpanWeight = subtitleBoldSpanWeight(subtitleStyle)
-    val visibleRawCues = if (effectiveSubtitleIndex >= 0) activeCues else emptyList()
+    val visibleRawCues = if (!useLiveTranslatedOverlay && effectiveSubtitleIndex >= 0) activeCues else emptyList()
     val hasBitmapCue = visibleRawCues.any { it.bitmap != null }
-    val cueLines = remember(visibleRawCues, hasBitmapCue, boldSpanWeight) {
-        if (hasBitmapCue) {
-            emptyList()
-        } else {
-            visibleRawCues.mapNotNull { cue ->
+    val cueLines = remember(visibleRawCues, hasBitmapCue, boldSpanWeight, useLiveTranslatedOverlay, liveTranslatedCues, livePosMs) {
+        when {
+            useLiveTranslatedOverlay -> activeLiveSubtitleLines(liveTranslatedCues, livePosMs)
+            hasBitmapCue -> emptyList()
+            else -> visibleRawCues.mapNotNull { cue ->
                 cue.text?.takeIf { it.isNotBlank() }?.toSubtitleAnnotatedString(boldSpanWeight)
             }
         }
     }
-    val useComposeCueOverlay = cueLines.isNotEmpty() && !hasBitmapCue
-    val showNativeSubtitleViewState = rememberUpdatedState(!useComposeCueOverlay)
+    val useComposeCueOverlay = cueLines.isNotEmpty() && (useLiveTranslatedOverlay || !hasBitmapCue)
+    val showNativeSubtitleViewState = rememberUpdatedState(!useLiveTranslatedOverlay && !useComposeCueOverlay)
     val rootView = LocalView.current
     val density = LocalDensity.current
     var playerBoundsInRoot by remember { mutableStateOf<AndroidRect?>(null) }
@@ -1232,7 +1297,7 @@ actual fun PlatformPlayer(
             val primary1Argb = colors.primary1.toArgb()
             val accent1Argb = colors.accent1.toArgb()
             val screenHeightDp = tokens.screenHeight.value
-            val showNativeSubtitles = !useComposeCueOverlay
+            val showNativeSubtitles = !useLiveTranslatedOverlay && !useComposeCueOverlay
             Box(Modifier.fillMaxSize()) {
                 key(selectedEpisodeId, url, headers) {
                     val appliedState = remember { PlayerViewAppliedState() }

@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.text.font.FontFamily
 import com.paregi.animetv.domain.Anime
 import com.paregi.animetv.domain.Episode
+import com.paregi.animetv.domain.LiveSubtitleCue
 import com.paregi.animetv.domain.PlaybackStreamType
 import com.paregi.animetv.domain.SkipRange
 import com.paregi.animetv.domain.SubtitleTrack
@@ -80,7 +81,8 @@ expect fun PlatformPlayer(
     metadataQuality: String? = null,
     metadataRating: String? = null,
     settingsOverlayOpen: Boolean = false,
-    autoClearPlaybackCache: Boolean = true
+    autoClearPlaybackCache: Boolean = true,
+    liveTranslatedCues: List<LiveSubtitleCue> = emptyList()
 )
 
 @Composable

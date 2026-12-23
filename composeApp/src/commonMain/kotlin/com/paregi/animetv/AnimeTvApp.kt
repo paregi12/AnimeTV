@@ -128,6 +128,7 @@ import com.paregi.animetv.domain.Episode
 import com.paregi.animetv.domain.HomeFeed
 import com.paregi.animetv.domain.HomeLayout
 import com.paregi.animetv.domain.LibraryRepository
+import com.paregi.animetv.domain.LiveSubtitleCue
 import com.paregi.animetv.domain.MyListLayout
 import com.paregi.animetv.domain.PlaybackChoice
 import com.paregi.animetv.domain.PlaybackStreamType
@@ -166,11 +167,13 @@ import com.paregi.animetv.features.search.SearchScreen
 import com.paregi.animetv.features.settings.SettingsScreen
 import com.paregi.animetv.features.settings.SourceMirrorBenchmarkDialog
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 
 @Composable
@@ -229,9 +232,16 @@ fun AnimeTvApp(
     val translatedSubtitleCache = remember { mutableStateMapOf<Pair<String, String>, SubtitleTrack>() }
     var translationCacheGeneration by remember { mutableIntStateOf(0) }
     var notifiedNoSoftSubKey by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var liveTranslatedCues by remember { mutableStateOf<List<LiveSubtitleCue>>(emptyList()) }
+    var liveTranslatedCuesChoiceUrl by remember { mutableStateOf<String?>(null) }
+    fun clearLiveTranslatedCues() {
+        liveTranslatedCues = emptyList()
+        liveTranslatedCuesChoiceUrl = null
+    }
     fun invalidateTranslationCaches() {
         translatedSubtitleCache.clear()
         synopsisTranslationCache.clear()
+        clearLiveTranslatedCues()
         translationCacheGeneration += 1
     }
     val settingsScreenRepository = remember(settingsRepository) {
@@ -1524,19 +1534,28 @@ fun AnimeTvApp(
         activeProfile?.prefix,
         translationCacheGeneration
     ) {
-        if (!settingsReady || activeProfile == null) return@LaunchedEffect
-        val choice = playbackChoice ?: return@LaunchedEffect
+        if (!settingsReady || activeProfile == null) {
+            clearLiveTranslatedCues()
+            return@LaunchedEffect
+        }
+        val choice = playbackChoice ?: run {
+            clearLiveTranslatedCues()
+            return@LaunchedEffect
+        }
         val targetLanguage = appSettings.subtitleLanguage
         if (targetLanguage.isBlank() || targetLanguage in setOf("hard", "nosub", "dub", "en")) {
+            clearLiveTranslatedCues()
             return@LaunchedEffect
         }
         if (choice.subtitles.any { subtitleTrackMatchesLanguage(it, targetLanguage) }) {
+            if (liveTranslatedCuesChoiceUrl != choice.url) clearLiveTranslatedCues()
             return@LaunchedEffect
         }
         val label = SubtitleLanguageCatalog.all.firstOrNull { it.code == targetLanguage }?.label
             ?: targetLanguage
         val sourceTrack = selectTranslatableSubtitleTrack(choice.subtitles)
         if (sourceTrack == null) {
+            clearLiveTranslatedCues()
             val noSubKey = choice.url to targetLanguage
             if (notifiedNoSoftSubKey != noSubKey) {
                 notifiedNoSoftSubKey = noSubKey
@@ -1547,11 +1566,19 @@ fun AnimeTvApp(
         val cacheKey = stableSubtitleCacheKey(sourceTrack) to targetLanguage
         val cached = translatedSubtitleCache[cacheKey]
         var rateLimited = false
+        clearLiveTranslatedCues()
         val translated = if (cached != null) {
             cached
         } else {
             try {
-                animeRepository.translatePlaybackSubtitle(choice, targetLanguage)
+                animeRepository.translatePlaybackSubtitle(choice, targetLanguage) { cues ->
+                    withContext(Dispatchers.Main) {
+                        if (playbackChoice?.url == choice.url && appSettings.subtitleLanguage == targetLanguage) {
+                            liveTranslatedCuesChoiceUrl = choice.url
+                            liveTranslatedCues = cues
+                        }
+                    }
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: TranslationRateLimitedException) {
@@ -1734,6 +1761,7 @@ fun AnimeTvApp(
         closePlaybackConfirmation = false
         showPlaybackBackHint = false
         notifiedNoSoftSubKey = null
+        clearLiveTranslatedCues()
         playerTrackingDialogOpen = false
         removeTrackingConfirm = null
         val targetProfilePrefix = activeProfile?.prefix
@@ -2616,6 +2644,11 @@ fun AnimeTvApp(
                                                     cacheSizeMb = appSettings.cacheSizeMb,
                                                     autoClearPlaybackCache = appSettings.autoClearPlaybackCache,
                                                     disableTouchGestures = appSettings.disableTouchGestures,
+                                                    liveTranslatedCues = if (liveTranslatedCuesChoiceUrl == choice.url) {
+                                                        liveTranslatedCues
+                                                    } else {
+                                                        emptyList()
+                                                    },
                                                     onProgress = { position, duration ->
                                                         livePlaybackPosition[0] = position
                                                         livePlaybackPosition[1] = duration

@@ -1,5 +1,6 @@
 package com.paregi.animetv.jvm
 
+import com.paregi.animetv.domain.LiveSubtitleCue
 import com.paregi.animetv.domain.SubtitleLanguageCatalog
 import com.paregi.animetv.domain.SubtitleTrack
 import com.paregi.animetv.domain.TranslationRateLimitedException
@@ -125,6 +126,13 @@ class JvmTranslationRepository(
         track: SubtitleTrack,
         headers: Map<String, String>,
         targetLanguage: String
+    ): SubtitleTrack? = translateSubtitle(track, headers, targetLanguage) {}
+
+    override suspend fun translateSubtitle(
+        track: SubtitleTrack,
+        headers: Map<String, String>,
+        targetLanguage: String,
+        onProgress: suspend (List<LiveSubtitleCue>) -> Unit
     ): SubtitleTrack? = withContext(Dispatchers.IO) {
         if (targetLanguage.isBlank()) {
             logger.warn(TAG, "Skipped subtitle translation: blank target language")
@@ -195,7 +203,8 @@ class JvmTranslationRepository(
                         document = document,
                         extension = resolvedExt,
                         sourceLanguage = sourceLanguage,
-                        targetLanguage = targetLanguage
+                        targetLanguage = targetLanguage,
+                        onProgress = onProgress
                     ) ?: return@withLock false
                     val tempFile = translatedSubtitleDirectory.resolve("${resolvedFile.name}.tmp")
                     try {
@@ -336,11 +345,12 @@ class JvmTranslationRepository(
         document: String,
         extension: String,
         sourceLanguage: String,
-        targetLanguage: String
+        targetLanguage: String,
+        onProgress: suspend (List<LiveSubtitleCue>) -> Unit
     ): String? {
         val cleanDocument = document.trimStart('\uFEFF').replace("\r\n", "\n").replace("\r", "\n")
         if (extension == "ass" || extension == "ssa") {
-            return translateAssDocument(cleanDocument, sourceLanguage, targetLanguage)
+            return translateAssDocument(cleanDocument, sourceLanguage, targetLanguage, onProgress)
         }
         val trimmedDoc = cleanDocument.trimStart { it.isWhitespace() || it == '\uFEFF' }
         val hasWebVttHeader = trimmedDoc.startsWith("WEBVTT", ignoreCase = true)
@@ -362,11 +372,40 @@ class JvmTranslationRepository(
         }
         val cueContents = cueBlocks.mapNotNull { it.cue }
         if (cueContents.isEmpty()) return null
+        val liveCues = ArrayList<LiveSubtitleCue>(cueContents.size)
+        val cueToLiveIndex = IntArray(cueContents.size) { -1 }
+        cueContents.forEachIndexed { idx, cue ->
+            val range = cue.headerLines.firstOrNull { it.contains("-->") }?.let(::parseVttTimestampRange)
+            val text = stripLiveCueMarkup(cue.originalCaption, isAss = false)
+            if (range != null && text.isNotBlank()) {
+                cueToLiveIndex[idx] = liveCues.size
+                liveCues += LiveSubtitleCue(range.first, range.second, text)
+            }
+        }
+        if (liveCues.isNotEmpty()) onProgress(liveCues.toList())
         val translatedCaptions = translateCueCaptions(
             captions = cueContents.map { it.protectedText.safeText },
             sourceLanguage = sourceLanguage,
             targetLanguage = targetLanguage,
-            format = extension
+            format = extension,
+            onBatchDone = { range, parts ->
+                var changed = false
+                parts.forEachIndexed { offset, rawTranslated ->
+                    val cueIdx = range.first + offset
+                    val liveIdx = cueToLiveIndex[cueIdx]
+                    if (liveIdx >= 0) {
+                        val cue = cueContents[cueIdx]
+                        val restored = restoreTags(rawTranslated, cue.originalCaption, cue.protectedText)
+                        val liveText = stripLiveCueMarkup(restored, isAss = false)
+                        if (liveText.isNotBlank()) {
+                            val existing = liveCues[liveIdx]
+                            liveCues[liveIdx] = existing.copy(text = liveText)
+                            changed = true
+                        }
+                    }
+                }
+                if (changed) onProgress(liveCues.toList())
+            }
         )
         var translatedIndex = 0
         var revertedCount = 0
@@ -392,13 +431,16 @@ class JvmTranslationRepository(
     private suspend fun translateAssDocument(
         document: String,
         sourceLanguage: String,
-        targetLanguage: String
+        targetLanguage: String,
+        onProgress: suspend (List<LiveSubtitleCue>) -> Unit
     ): String? {
         var inEvents = false
         var format = emptyList<String>()
         val rawLines = document.split('\n')
         val parsedEntries = ArrayList<Any>(rawLines.size)
         val dialogueEntries = ArrayList<AssDialogueEntry>()
+        val liveCues = ArrayList<LiveSubtitleCue>()
+        val entryToLiveIndex = ArrayList<Int>()
         var skippedDrawings = 0
         for (line in rawLines) {
             val trimmed = line.trim()
@@ -446,6 +488,17 @@ class JvmTranslationRepository(
                 originalText = originalText,
                 protectedText = protectedResult.first
             )
+            val startIdx = effectiveFormat.indexOf("start").takeIf { it >= 0 } ?: 1
+            val endIdx = effectiveFormat.indexOf("end").takeIf { it >= 0 } ?: 2
+            val startMs = fields.getOrNull(startIdx)?.let(::parseAssTimestampMs)
+            val endMs = fields.getOrNull(endIdx)?.let(::parseAssTimestampMs)
+            val liveText = stripLiveCueMarkup(originalText, isAss = true)
+            if (startMs != null && endMs != null && endMs > startMs && liveText.isNotBlank()) {
+                entryToLiveIndex += liveCues.size
+                liveCues += LiveSubtitleCue(startMs, endMs, liveText)
+            } else {
+                entryToLiveIndex += -1
+            }
             parsedEntries += entry
             dialogueEntries += entry
         }
@@ -453,12 +506,31 @@ class JvmTranslationRepository(
             logger.info(TAG, "Skipped $skippedDrawings ASS vector drawing dialogue lines")
         }
         if (dialogueEntries.isEmpty()) return null
+        if (liveCues.isNotEmpty()) onProgress(liveCues.toList())
 
         val translatedCaptions = translateCueCaptions(
             captions = dialogueEntries.map { it.protectedText.safeText },
             sourceLanguage = sourceLanguage,
             targetLanguage = targetLanguage,
-            format = "ass"
+            format = "ass",
+            onBatchDone = { range, parts ->
+                var changed = false
+                parts.forEachIndexed { offset, rawTranslated ->
+                    val entryIdx = range.first + offset
+                    val liveIdx = entryToLiveIndex[entryIdx]
+                    if (liveIdx >= 0) {
+                        val entry = dialogueEntries[entryIdx]
+                        val restored = restoreTags(rawTranslated, entry.originalText, entry.protectedText)
+                        val liveText = stripLiveCueMarkup(restored, isAss = true)
+                        if (liveText.isNotBlank()) {
+                            val existing = liveCues[liveIdx]
+                            liveCues[liveIdx] = existing.copy(text = liveText)
+                            changed = true
+                        }
+                    }
+                }
+                if (changed) onProgress(liveCues.toList())
+            }
         )
         var revertedCount = 0
         dialogueEntries.forEachIndexed { index, entry ->
@@ -601,11 +673,54 @@ class JvmTranslationRepository(
         return out.reverse().toString()
     }
 
+    private fun parseVttTimestampRange(line: String): Pair<Long, Long>? {
+        val parts = line.split("-->", limit = 2)
+        if (parts.size != 2) return null
+        val startMs = parseTimestampTokenMs(parts[0].trim()) ?: return null
+        val endToken = parts[1].trim().substringBefore(' ').substringBefore('\t')
+        val endMs = parseTimestampTokenMs(endToken) ?: return null
+        return if (endMs > startMs) startMs to endMs else null
+    }
+
+    private fun parseAssTimestampMs(raw: String): Long? = parseTimestampTokenMs(raw.trim())
+
+    private fun parseTimestampTokenMs(token: String): Long? {
+        val normalized = token.replace(',', '.')
+        val secAndFrac = normalized.split('.', limit = 2)
+        val hms = secAndFrac[0].split(':')
+        if (hms.size !in 2..3) return null
+        val hours = if (hms.size == 3) hms[0].toLongOrNull() ?: return null else 0L
+        val minutes = hms[hms.size - 2].toLongOrNull() ?: return null
+        val seconds = hms[hms.size - 1].toLongOrNull() ?: return null
+        val fracRaw = secAndFrac.getOrNull(1).orEmpty().takeWhile { it.isDigit() }
+        val millis = when (fracRaw.length) {
+            0 -> 0L
+            1 -> (fracRaw.toLongOrNull() ?: return null) * 100L
+            2 -> (fracRaw.toLongOrNull() ?: return null) * 10L
+            else -> fracRaw.substring(0, 3).toLongOrNull() ?: return null
+        }
+        return ((hours * 3600L + minutes * 60L + seconds) * 1000L) + millis
+    }
+
+    private fun stripLiveCueMarkup(text: String, isAss: Boolean): String {
+        val cleaned = if (isAss) {
+            ASS_OVERRIDE_BLOCK_REGEX.replace(text, "")
+                .replace("\\N", "\n")
+                .replace("\\n", "\n")
+                .replace("\\H", " ")
+                .replace("\\h", " ")
+        } else {
+            VTT_INLINE_TAG_REGEX.replace(text, "")
+        }
+        return cleaned.lineSequence().map(String::trim).filter(String::isNotEmpty).joinToString("\n")
+    }
+
     private suspend fun translateCueCaptions(
         captions: List<String>,
         sourceLanguage: String,
         targetLanguage: String,
-        format: String
+        format: String,
+        onBatchDone: suspend (IntRange, List<String>) -> Unit = { _, _ -> }
     ): List<String> {
         val batches = mutableListOf<IntRange>()
         var start = 0
@@ -653,6 +768,7 @@ class JvmTranslationRepository(
             translatedParts.forEachIndexed { offset, text ->
                 result[range.first + offset] = text
             }
+            onBatchDone(range, translatedParts)
             val done = batchIndex + 1
             if (done % 5 == 0 || done == batches.size || stats.fallbackCount > prevFallbacks) {
                 val elapsedMs = (System.nanoTime() - startedNs) / 1_000_000L
@@ -1108,6 +1224,7 @@ class JvmTranslationRepository(
         val HEX_DIGITS = "0123456789abcdef".toCharArray()
         val BLANK_LINE_REGEX = Regex("\n[ \t]*\n+")
         val ASS_DRAWING_MODE_REGEX = Regex("\\\\p([1-9]\\d*|0)")
+        val ASS_OVERRIDE_BLOCK_REGEX = Regex("\\{[^}]*\\}")
         val VTT_INLINE_TAG_REGEX = Regex("\\{\\\\an[1-9]\\}|</?[a-zA-Z][^>\\n]*>")
         val RESULT_CONTAINER_REGEX = Regex(
             "<div[^>]*class=[\"'][^\"']*result-container[^\"']*[\"'][^>]*>(.*?)</div>",

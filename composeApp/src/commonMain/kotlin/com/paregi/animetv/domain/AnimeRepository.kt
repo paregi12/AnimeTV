@@ -33,4 +33,9 @@ interface AnimeRepository {
         choice: PlaybackChoice,
         targetLanguage: String
     ): SubtitleTrack? = null
+    suspend fun translatePlaybackSubtitle(
+        choice: PlaybackChoice,
+        targetLanguage: String,
+        onProgress: suspend (List<LiveSubtitleCue>) -> Unit
+    ): SubtitleTrack? = translatePlaybackSubtitle(choice, targetLanguage)
 }

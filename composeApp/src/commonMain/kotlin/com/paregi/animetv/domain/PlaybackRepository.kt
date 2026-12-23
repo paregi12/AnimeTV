@@ -1,5 +1,11 @@
 package com.paregi.animetv.domain
 
+data class LiveSubtitleCue(
+    val startMs: Long,
+    val endMs: Long,
+    val text: String
+)
+
 class TranslationRateLimitedException(message: String) : IllegalStateException(message)
 
 interface TranslationRepository {
@@ -9,6 +15,12 @@ interface TranslationRepository {
         headers: Map<String, String>,
         targetLanguage: String
     ): SubtitleTrack?
+    suspend fun translateSubtitle(
+        track: SubtitleTrack,
+        headers: Map<String, String>,
+        targetLanguage: String,
+        onProgress: suspend (List<LiveSubtitleCue>) -> Unit
+    ): SubtitleTrack? = translateSubtitle(track, headers, targetLanguage)
 }
 
 private val TRANSLATABLE_SUBTITLE_EXTENSIONS = setOf("vtt", "srt", "ass", "ssa")

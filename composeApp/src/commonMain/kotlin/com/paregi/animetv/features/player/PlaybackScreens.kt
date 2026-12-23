@@ -120,6 +120,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
@@ -156,6 +157,7 @@ import com.paregi.animetv.core.ui.imageCdnUrl
 import com.paregi.animetv.domain.Anime
 import com.paregi.animetv.domain.AudioLanguageCatalog
 import com.paregi.animetv.domain.Episode
+import com.paregi.animetv.domain.LiveSubtitleCue
 import com.paregi.animetv.domain.PlaybackChoice
 import com.paregi.animetv.domain.PlaybackStreamType
 import com.paregi.animetv.domain.SkipRange
@@ -281,11 +283,12 @@ internal fun PlaybackScreen(
     animeQuality: String? = null,
     animeRating: String? = null,
     settingsOverlayOpen: Boolean = false,
-    autoClearPlaybackCache: Boolean = true
+    autoClearPlaybackCache: Boolean = true,
+    liveTranslatedCues: List<LiveSubtitleCue> = emptyList()
 ) {
     var activeDialog by remember(selectedEpisodeId, choice.url) { mutableStateOf<PlaybackQuickDialog?>(null) }
     var dialogSubtitleIndex by remember(selectedEpisodeId, choice.url) { mutableIntStateOf(-1) }
-    var selectedSubtitleOverride by remember(selectedEpisodeId, choice.url, subtitleLanguage, choice.subtitles) {
+    var selectedSubtitleOverride by remember(selectedEpisodeId, choice.url, subtitleLanguage) {
         mutableStateOf<Int?>(null)
     }
     var availableAudioLanguages by remember(selectedEpisodeId, choice.url) { mutableStateOf<Set<String>>(emptySet()) }
@@ -385,7 +388,8 @@ internal fun PlaybackScreen(
                     metadataFormat = animeFormat,
                     metadataQuality = animeQuality,
                     metadataRating = animeRating,
-                    settingsOverlayOpen = settingsOverlayOpen || activeDialog != null
+                    settingsOverlayOpen = settingsOverlayOpen || activeDialog != null,
+                    liveTranslatedCues = liveTranslatedCues
                 )
             }
 
@@ -4533,6 +4537,7 @@ internal fun VttSubtitleCueOverlay(
             fontSize = fontSize,
             fontWeight = fontWeight,
             textAlign = TextAlign.Center,
+            textDirection = TextDirection.Content,
             lineHeight = fontSize * lineHeightMultiplier,
             letterSpacing = 0.sp
         )
@@ -4585,4 +4590,39 @@ internal fun VttSubtitleCueOverlay(
             }
         }
     }
+}
+
+internal fun isLiveTranslatedOverlayActive(
+    liveTranslatedCues: List<LiveSubtitleCue>,
+    subtitles: List<SubtitleTrack>,
+    subtitleLanguage: String,
+    selectedSubtitleIndexOverride: Int?
+): Boolean {
+    if (liveTranslatedCues.isEmpty()) return false
+    if (subtitleLanguage.isBlank() ||
+        subtitleLanguage.equals("nosub", ignoreCase = true) ||
+        subtitleLanguage.equals("hard", ignoreCase = true) ||
+        subtitleLanguage.equals("en", ignoreCase = true)
+    ) {
+        return false
+    }
+    return selectedSubtitleIndexOverride == null ||
+        subtitles.getOrNull(selectedSubtitleIndexOverride)?.id?.contains(":translated:") == true
+}
+
+internal fun activeLiveSubtitleLines(
+    cues: List<LiveSubtitleCue>,
+    positionMs: Long
+): List<AnnotatedString> {
+    if (cues.isEmpty() || positionMs < 0L) return emptyList()
+    val lines = ArrayList<AnnotatedString>(4)
+    for (cue in cues) {
+        if (positionMs >= cue.startMs && positionMs < cue.endMs) {
+            cue.text.lineSequence()
+                .map(String::trim)
+                .filter(String::isNotEmpty)
+                .forEach { lines += AnnotatedString(it) }
+        }
+    }
+    return lines
 }

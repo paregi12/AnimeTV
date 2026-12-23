@@ -117,6 +117,7 @@ internal class DesktopMpvController(
     private val skippedRangeKeys = ConcurrentHashMap.newKeySet<String>()
     private val externalSubTrackIds = ConcurrentHashMap<Int, Int>()
     private val addedSubUrls = ConcurrentHashMap.newKeySet<String>()
+    @Volatile private var pendingSubTrackPath: String? = null
     private val lastProgressEmitMs = AtomicLong(0L)
     private val endReported = AtomicBoolean(false)
     private val lastNonZeroVolume = AtomicLong(100L)
@@ -194,6 +195,7 @@ internal class DesktopMpvController(
             lib.mpv_observe_property(handle, OBS_CORE_IDLE, "core-idle", MpvConst.FORMAT_FLAG)
             lib.mpv_observe_property(handle, OBS_VIDEO_HEIGHT, "height", MpvConst.FORMAT_INT64)
             lib.mpv_observe_property(handle, OBS_VOLUME, "volume", MpvConst.FORMAT_DOUBLE)
+            lib.mpv_observe_property(handle, OBS_TRACK_LIST_COUNT, "track-list/count", MpvConst.FORMAT_INT64)
 
             val createParams = MpvRenderParam().toArray(2) as Array<MpvRenderParam>
             createParams[0].type = MpvConst.RENDER_PARAM_API_TYPE
@@ -282,6 +284,7 @@ internal class DesktopMpvController(
         skippedRangeKeys.clear()
         externalSubTrackIds.clear()
         addedSubUrls.clear()
+        pendingSubTrackPath = null
         endReported.set(false)
         lastProgressEmitMs.set(0L)
 
@@ -336,6 +339,10 @@ internal class DesktopMpvController(
 
     fun setMuted(muted: Boolean) {
         setPropertyFlag("mute", muted)
+    }
+
+    fun setSubtitlesVisible(visible: Boolean) {
+        setPropertyFlag("sub-visibility", visible)
     }
 
     fun setVideoScale(videoScale: Int) {
@@ -658,6 +665,7 @@ internal class DesktopMpvController(
         val prefs = trackPrefs
         externalSubTrackIds.clear()
         addedSubUrls.clear()
+        pendingSubTrackPath = null
         val subs = prefs.subtitles
         val targetIndex = resolveSubtitleIndex(prefs)
         val targetPath = subs.getOrNull(targetIndex)?.let { resolveMpvSubPath(it.url) }
@@ -672,6 +680,7 @@ internal class DesktopMpvController(
         }
         if (targetIndex in subs.indices && targetPath != null && addedSubUrls.add(targetPath)) {
             val target = subs[targetIndex]
+            pendingSubTrackPath = targetPath
             commandAsync("sub-add", targetPath, "select", target.label, target.language)
         } else if (targetIndex < 0) {
             commandAsync("set", "sid", "no")
@@ -742,6 +751,21 @@ internal class DesktopMpvController(
                 val vol = raw.roundToInt().coerceIn(0, 100)
                 if (vol > 0) lastNonZeroVolume.set(vol.toLong())
                 postUiForGen(gen) { volumePercent = vol }
+            }
+            OBS_TRACK_LIST_COUNT -> if (gen == loadGeneration.get()) {
+                val subs = trackPrefs.subtitles
+                if (subs.isNotEmpty()) {
+                    refreshExternalSubTrackIds(subs)
+                    val pendingPath = pendingSubTrackPath
+                    if (pendingPath != null) {
+                        val pendingIdx = subs.indexOfFirst { resolveMpvSubPath(it.url) == pendingPath }
+                        val pendingId = if (pendingIdx >= 0) externalSubTrackIds[pendingIdx]?.takeIf { it > 0 } else null
+                        if (pendingId != null) {
+                            pendingSubTrackPath = null
+                            commandAsync("set", "sid", pendingId.toString())
+                        }
+                    }
+                }
             }
         }
     }
@@ -838,11 +862,20 @@ internal class DesktopMpvController(
         val extUrl = getPropertyString("track-list/$index/external-filename").orEmpty()
         val title = getPropertyString("track-list/$index/title").orEmpty()
         val lang = getPropertyString("track-list/$index/lang").orEmpty()
-        val matchIndex = subs.indexOfFirst { track ->
-            matchesExternalFilename(track.url, resolveMpvSubPath(track.url), extUrl) ||
-                (track.label == title && (track.language == lang || lang.isEmpty()))
+        val pathMatchIndex = subs.indexOfFirst { track ->
+            matchesExternalFilename(track.url, resolveMpvSubPath(track.url), extUrl)
         }
-        if (matchIndex >= 0) {
+        val matchIndex = if (pathMatchIndex >= 0) {
+            pathMatchIndex
+        } else {
+            subs.indices.firstOrNull { i ->
+                val track = subs[i]
+                !externalSubTrackIds.containsKey(i) &&
+                    track.label == title &&
+                    (track.language == lang || lang.isEmpty())
+            } ?: -1
+        }
+        if (matchIndex >= 0 && (pathMatchIndex >= 0 || !externalSubTrackIds.containsKey(matchIndex))) {
             externalSubTrackIds[matchIndex] = id
         }
     }
@@ -873,6 +906,7 @@ internal class DesktopMpvController(
         val subs = prefs.subtitles
         val index = resolveSubtitleIndex(prefs)
         if (index !in subs.indices) {
+            pendingSubTrackPath = null
             commandAsync("set", "sid", "no")
             postUi {
                 selectedSubtitleLabel = null
@@ -885,13 +919,18 @@ internal class DesktopMpvController(
         var mpvId = externalSubTrackIds[index]?.takeIf { it > 0 }
         if (mpvId == null) {
             if (addedSubUrls.add(mpvPath)) {
+                pendingSubTrackPath = mpvPath
                 commandAsync("sub-add", mpvPath, "select", track.label, track.language)
             } else {
                 refreshExternalSubTrackIds(subs)
                 mpvId = externalSubTrackIds[index]?.takeIf { it > 0 }
+                if (mpvId == null) {
+                    pendingSubTrackPath = mpvPath
+                }
             }
         }
         if (mpvId != null) {
+            pendingSubTrackPath = null
             commandAsync("set", "sid", mpvId.toString())
         }
         val label = track.label.ifBlank { track.language }
@@ -932,23 +971,34 @@ internal class DesktopMpvController(
         language: String,
         variant: String
     ): Int {
-        val normLang = language.lowercase(Locale.ROOT)
+        val normLang = language.trim().lowercase(Locale.ROOT).replace('_', '-')
         val normVariant = variant.lowercase(Locale.ROOT)
         if (normVariant.isNotBlank()) {
+            val exactTagVariant = subtitles.indexOfFirst {
+                matchesExactLang(it.language, normLang) && it.label.lowercase(Locale.ROOT).contains(normVariant)
+            }
+            if (exactTagVariant >= 0) return exactTagVariant
             val exactVariant = subtitles.indexOfFirst {
                 matchesLang(it.language, normLang) && it.label.lowercase(Locale.ROOT).contains(normVariant)
             }
             if (exactVariant >= 0) return exactVariant
         }
+        val exactLangMatch = subtitles.indexOfFirst { matchesExactLang(it.language, normLang) }
+        if (exactLangMatch >= 0) return exactLangMatch
         val langMatch = subtitles.indexOfFirst { matchesLang(it.language, normLang) }
         if (langMatch >= 0) return langMatch
         val defaultIdx = subtitles.indexOfFirst { it.defaultSelected }
         return if (defaultIdx >= 0) defaultIdx else 0
     }
 
+    private fun matchesExactLang(trackLang: String, targetLang: String): Boolean {
+        if (targetLang.isBlank()) return false
+        return trackLang.trim().lowercase(Locale.ROOT).replace('_', '-') == targetLang
+    }
+
     private fun matchesLang(trackLang: String, targetLang: String): Boolean {
         if (targetLang.isBlank()) return false
-        val t = trackLang.lowercase(Locale.ROOT)
+        val t = trackLang.trim().lowercase(Locale.ROOT).replace('_', '-')
         return t == targetLang || t.substringBefore('-') == targetLang.substringBefore('-')
     }
 
@@ -1050,6 +1100,7 @@ internal class DesktopMpvController(
         const val OBS_CORE_IDLE = 6L
         const val OBS_VIDEO_HEIGHT = 7L
         const val OBS_VOLUME = 8L
+        const val OBS_TRACK_LIST_COUNT = 9L
 
         fun cStringMemory(value: String): Memory {
             val bytes = value.toByteArray(StandardCharsets.UTF_8)
