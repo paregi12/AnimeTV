@@ -1,14 +1,14 @@
 {
   "domain": "gotaku.to",
-  "update": "1.0.7",
-  "appnum": 10007,
-  "appver": "1.0.7",
+  "update": "1.0.8",
+  "appnum": 10008,
+  "appver": "1.0.8",
   "appsize": "33.3 MB",
-  "appurl": "https://github.com/paregi12/AnimeTV/releases/download/kmp-v1.0.7/animetv.apk",
-  "appnote": "- Updated Gotaku source with multi-server support, CDN fallbacks, and caption fixes\n- Updated Reanime source with Hardsub stream type, server naming, and direct downloads\n- Fixed Hardsub setting preference and updated Discord invite link",
-  "pcnum": 10007,
-  "pcver": "1.0.7",
+  "appurl": "https://github.com/paregi12/AnimeTV/releases/download/kmp-v1.0.8/animetv.apk",
+  "appnote": "- Added progressive subtitle translation with fallback on rate limits\n- Improved translation batching, caching, RTL text, and logging\n- Fixed subtitle reloads, cache clears, and Kurdish language matching",
+  "pcnum": 10008,
+  "pcver": "1.0.8",
   "pcsize": "33.3 MB",
-  "pcurl": "https://github.com/paregi12/AnimeTV/releases/download/kmp-v1.0.7/animetv.apk",
-  "pcnote": "AnimeTV KMP 1.0.7 update"
+  "pcurl": "https://github.com/paregi12/AnimeTV/releases/download/kmp-v1.0.8/animetv.apk",
+  "pcnote": "AnimeTV KMP 1.0.8 update"
 }
