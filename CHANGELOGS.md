@@ -1,4 +1,8 @@
 # Changelogs
+- **1.0.8**
+  - Added progressive subtitle translation with fallback on rate limits
+  - Improved translation batching, caching, RTL text, and logging
+  - Fixed subtitle reloads, cache clears, and Kurdish language matching
 - **1.0.7**
   - Updated Gotaku source with multi-server support, CDN fallbacks, and caption fixes
   - Updated Reanime source with Hardsub stream type, server naming, and direct downloads
