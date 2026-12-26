@@ -422,9 +422,9 @@ private fun PortraitNavCapsule(
                 }
             )
             val isNarrow = maxWidth < 400.dp
-            val iconSize = if (isNarrow) 22.dp else 24.dp
-            val menuSize = if (isNarrow) 38.dp else 40.dp
-            val stripHeight = 48.dp
+            val iconSize = if (isNarrow) 20.dp else 22.dp
+            val menuSize = if (isNarrow) 34.dp else 36.dp
+            val stripHeight = 40.dp
             val selectedIndex = tabs.indexOf(selected)
             val motion = rememberNavPillMotion(
                 selectedIndex = selectedIndex,
@@ -438,8 +438,8 @@ private fun PortraitNavCapsule(
 
             Box(
                 modifier = Modifier
-                    .padding(horizontal = 24.dp)
-                    .widthIn(max = 380.dp)
+                    .padding(horizontal = 40.dp)
+                    .widthIn(max = 310.dp)
                     .fillMaxWidth()
                     .onSizeChanged { capsuleSize = it }
                     .graphicsLayer {
@@ -474,7 +474,7 @@ private fun PortraitNavCapsule(
                                     originX = capsulePadPx + stripOffsetInCapsule.x + motion.originX,
                                     originY = capsulePadPx + stripOffsetInCapsule.y + motion.originY,
                                     glowOpacity = motion.glow * glowStrength,
-                                    accentColor = colors.accent1,
+                                    accentColor = Color.White,
                                     radiusPx = glowRadiusPx
                                 )
                             }
@@ -506,7 +506,7 @@ private fun PortraitNavCapsule(
                     Box(
                         modifier = Modifier
                             .width(1.dp)
-                            .height(24.dp)
+                            .height(20.dp)
                             .background(FloatingPillHairline)
                     )
                     Spacer(Modifier.width(4.dp))
@@ -726,7 +726,7 @@ private fun TransparentPortraitTabStrip(
                         val padY = 16.dp.toPx()
                         clipPath(path, ClipOp.Intersect) {
                             drawRect(
-                                color = colors.accent1.copy(alpha = 0.15f),
+                                color = FloatingPillActiveTint,
                                 topLeft = Offset(-padX, -padY),
                                 size = Size(size.width + padX * 2f, size.height + padY * 2f)
                             )
@@ -735,7 +735,7 @@ private fun TransparentPortraitTabStrip(
                                     originX = motion.originX,
                                     originY = motion.originY,
                                     glowOpacity = motion.glow * glowStrength,
-                                    accentColor = colors.accent1,
+                                    accentColor = Color.White,
                                     radiusPx = glowRadiusPx
                                 )
                             }
@@ -759,7 +759,7 @@ private fun TransparentPortraitTabStrip(
                 ) {
                     PortraitTabLabelContent(
                         tab = tab,
-                        color = colors.accent1,
+                        color = Color(0xFFF5F5F5),
                         iconSize = iconSize
                     )
                 }
@@ -1084,7 +1084,7 @@ private fun TvHeader(
                         .drawBehind {
                             drawNavSlidingPill(
                                 state = tabPillState,
-                                pillColor = colors.accent1,
+                                pillColor = Color.White,
                                 showInnerRim = glassGlow
                             )
                         },
@@ -1304,7 +1304,7 @@ private fun TvHeaderItem(
         focused -> colors.primary1
         hovered && transparentTabs -> Color.White
         hovered -> colors.accent1
-        transparentTabs && selected -> colors.accent1
+        transparentTabs && selected -> Color(0xFFF5F5F5)
         transparentTabs -> FloatingPillMutedInk
         else -> Color.White
     }
@@ -1423,7 +1423,7 @@ private fun TvHeaderIconItem(
         focused -> colors.primary1
         hovered && transparentTabs -> Color.White
         hovered -> colors.accent1
-        transparentTabs && selected -> colors.accent1
+        transparentTabs && selected -> Color(0xFFF5F5F5)
         transparentTabs -> FloatingPillMutedInk
         else -> Color.White
     }
@@ -1460,9 +1460,9 @@ private fun TvHeaderIconItem(
                 .background(FloatingPillFocusBg.compositeOver(pillSurface))
             selected -> shadowMod
                 .clip(CircleShape)
-                .background(colors.accent1.copy(alpha = 0.16f).compositeOver(pillSurface))
+                .background(Color.White.copy(alpha = 0.16f).compositeOver(pillSurface))
                 .then(
-                    if (glassGlow) Modifier.border(0.75.dp, colors.accent1.copy(alpha = 0.45f), CircleShape)
+                    if (glassGlow) Modifier.border(0.75.dp, Color.White.copy(alpha = 0.45f), CircleShape)
                     else Modifier
                 )
             else -> shadowMod.clip(CircleShape)

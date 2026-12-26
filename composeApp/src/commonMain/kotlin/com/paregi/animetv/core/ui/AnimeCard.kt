@@ -1225,8 +1225,8 @@ private fun InlineTabsLazyRow(
             val bgColor = if (transparentTabs) {
                 when {
                     tabFocused -> colors.primary1
-                    isSelected && contentActive -> colors.accent1.copy(alpha = 0.22f)
-                    isSelected -> colors.accent1.copy(alpha = 0.15f)
+                    isSelected && contentActive -> Color.White.copy(alpha = 0.22f)
+                    isSelected -> FloatingPillActiveTint
                     else -> Color.Transparent
                 }
             } else {
@@ -1244,7 +1244,7 @@ private fun InlineTabsLazyRow(
             val borderColor = if (transparentTabs) {
                 when {
                     tabFocused -> Color.White
-                    isSelected && contentActive -> colors.accent1
+                    isSelected && contentActive -> Color.White.copy(alpha = 0.45f)
                     else -> Color.Transparent
                 }
             } else {
@@ -1285,7 +1285,7 @@ private fun InlineTabsLazyRow(
                     color = if (transparentTabs) {
                         when {
                             tabFocused -> Color.White
-                            isSelected -> colors.accent1
+                            isSelected -> Color(0xFFF5F5F5)
                             else -> FloatingPillMutedInk
                         }
                     } else {

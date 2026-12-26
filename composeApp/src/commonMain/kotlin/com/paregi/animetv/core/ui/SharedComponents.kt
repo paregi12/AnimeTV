@@ -104,8 +104,8 @@ internal fun FilterChip(
                 .border(1.5.dp, Color.White, chipShape)
             selected -> Modifier
                 .clip(chipShape)
-                .background(colors.accent1.copy(alpha = 0.15f))
-                .border(1.dp, colors.accent1.copy(alpha = 0.55f), chipShape)
+                .background(FloatingPillActiveTint)
+                .border(1.dp, Color.White.copy(alpha = 0.45f), chipShape)
             else -> Modifier.floatingGlassSurface(
                 shape = chipShape,
                 baseColor = if (blurDisabled) FloatingPillBgSolid else FloatingPillBg,
