@@ -1,14 +1,14 @@
 {
   "domain": "gotaku.to",
-  "update": "1.0.8",
-  "appnum": 10008,
-  "appver": "1.0.8",
-  "appsize": "33.3 MB",
-  "appurl": "https://github.com/paregi12/AnimeTV/releases/download/kmp-v1.0.8/animetv.apk",
-  "appnote": "- Added progressive subtitle translation with fallback on rate limits\n- Improved translation batching, caching, RTL text, and logging\n- Fixed subtitle reloads, cache clears, and Kurdish language matching",
-  "pcnum": 10008,
-  "pcver": "1.0.8",
-  "pcsize": "33.3 MB",
-  "pcurl": "https://github.com/paregi12/AnimeTV/releases/download/kmp-v1.0.8/animetv.apk",
-  "pcnote": "AnimeTV KMP 1.0.8 update"
+  "update": "1.0.9",
+  "appnum": 10009,
+  "appver": "1.0.9",
+  "appsize": "33.4 MB",
+  "appurl": "https://github.com/paregi12/AnimeTV/releases/download/kmp-v1.0.9/animetv.apk",
+  "appnote": "- Added compact glass blur navigation tabs and glow toggle",
+  "pcnum": 10009,
+  "pcver": "1.0.9",
+  "pcsize": "33.4 MB",
+  "pcurl": "https://github.com/paregi12/AnimeTV/releases/download/kmp-v1.0.9/animetv.apk",
+  "pcnote": "AnimeTV KMP 1.0.9 update"
 }
