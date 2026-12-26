@@ -52,6 +52,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -81,11 +82,15 @@ import com.paregi.animetv.core.theme.LocalIconFont
 import com.paregi.animetv.core.theme.LocalImageCdn
 import com.paregi.animetv.core.theme.LocalJapaneseTitles
 import com.paregi.animetv.core.theme.LocalPerformanceEffects
+import com.paregi.animetv.core.theme.LocalGlassGlow
 import com.paregi.animetv.core.theme.LocalTransparentTabs
 import com.paregi.animetv.core.theme.fsSp
+import com.paregi.animetv.core.theme.performanceEffectDisabled
 import com.paregi.animetv.core.ui.AnimeTvSpinner
 import com.paregi.animetv.core.ui.FloatingPillBg
-import com.paregi.animetv.core.ui.FloatingPillHairline
+import com.paregi.animetv.core.ui.FloatingPillBgSolid
+import com.paregi.animetv.core.ui.FloatingPillFocusBg
+import com.paregi.animetv.core.ui.floatingGlassSurface
 import com.paregi.animetv.core.ui.displayAnimeSynopsis
 import com.paregi.animetv.core.ui.displayAnimeTitle
 import com.paregi.animetv.core.ui.imageCdnUrl
@@ -674,6 +679,8 @@ private fun FloatingMoreInfoButton(
     val tokens = LocalAnimeTvTokens.current
     val colors = LocalAnimeTvColors.current
     val transparentTabs = LocalTransparentTabs.current
+    val glassGlow = LocalGlassGlow.current
+    val blurDisabled = LocalPerformanceEffects.current.performanceEffectDisabled(0)
     var focused by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
     val hovered by interactionSource.collectIsHoveredAsState()
@@ -690,33 +697,36 @@ private fun FloatingMoreInfoButton(
         }
     )
     val pillShape = if (transparentTabs) CircleShape else RoundedCornerShape(tokens.u * 4f)
-    val bgColor = if (transparentTabs) {
-        when {
-            focused -> colors.primary1
-            hovered -> Color(0xFF26262C)
-            else -> FloatingPillBg
+    val chromeModifier = if (transparentTabs) {
+        if (focused) {
+            Modifier
+                .clip(CircleShape)
+                .background(colors.primary1)
+                .border(1.5.dp, Color.White, CircleShape)
+        } else {
+            val glassBase = if (blurDisabled) FloatingPillBgSolid else FloatingPillBg
+            Modifier.floatingGlassSurface(
+                shape = CircleShape,
+                baseColor = if (hovered) FloatingPillFocusBg.compositeOver(glassBase) else glassBase,
+                showRim = glassGlow,
+                showSheen = glassGlow
+            )
         }
     } else {
-        when {
+        val bgColor = when {
             focused -> colors.primary1
             hovered -> colors.primary3
             else -> Color(0xFF333333)
         }
-    }
-    val borderModifier = if (transparentTabs) {
-        val borderWidth = if (focused) 1.5.dp else 1.dp
-        val borderColor = if (focused) Color.White else FloatingPillHairline
-        Modifier.border(borderWidth, borderColor, CircleShape)
-    } else {
         Modifier
+            .clip(pillShape)
+            .background(bgColor)
     }
 
     Row(
         modifier = modifier
             .width(pillWidth)
-            .clip(pillShape)
-            .background(bgColor)
-            .then(borderModifier)
+            .then(chromeModifier)
             .hoverable(interactionSource = interactionSource)
             .onFocusChanged { focused = it.hasFocus }
             .then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)

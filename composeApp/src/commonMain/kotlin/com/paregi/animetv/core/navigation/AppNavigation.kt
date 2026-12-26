@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -66,13 +67,20 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -85,26 +93,40 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.paregi.animetv.LocalNavHazeState
 import com.paregi.animetv.LocalNavigationSound
+import com.paregi.animetv.PlatformGlassBarSurface
 import com.paregi.animetv.PlatformVoiceSearchButton
 import com.paregi.animetv.core.theme.IconGlyphs
 import com.paregi.animetv.core.theme.LocalAnimeTvColors
 import com.paregi.animetv.core.theme.LocalAnimeTvTokens
 import com.paregi.animetv.core.theme.LocalIconFont
 import com.paregi.animetv.core.theme.LocalPerformanceEffects
+import com.paregi.animetv.core.theme.LocalGlassGlow
 import com.paregi.animetv.core.theme.LocalTransparentTabs
 import com.paregi.animetv.core.theme.blendColors
 import com.paregi.animetv.core.theme.fsSp
+import com.paregi.animetv.core.theme.performanceEffectDisabled
 import com.paregi.animetv.core.ui.FloatingPillActiveTint
 import com.paregi.animetv.core.ui.FloatingPillBg
+import com.paregi.animetv.core.ui.FloatingPillBgSolid
 import com.paregi.animetv.core.ui.FloatingPillFocusBg
 import com.paregi.animetv.core.ui.FloatingPillHairline
+import com.paregi.animetv.core.ui.FloatingPillMutedInk
 import com.paregi.animetv.domain.AppSettings
 import com.paregi.animetv.domain.SourceCatalog
 import com.paregi.animetv.domain.UserProfile
@@ -228,8 +250,8 @@ private fun rememberNavSlidingPillState(
             val currentCenter = (state.startLeftPx.value + state.endRightPx.value) * 0.5f
             val targetCenter = (targetStartPx + targetEndPx) * 0.5f
             val movingRight = targetCenter >= currentCenter
-            val leadSpec = spring<Float>(dampingRatio = 0.82f, stiffness = 700f)
-            val trailSpec = spring<Float>(dampingRatio = 0.82f, stiffness = 320f)
+            val leadSpec = spring<Float>(dampingRatio = 0.74f, stiffness = 760f)
+            val trailSpec = spring<Float>(dampingRatio = 0.78f, stiffness = 340f)
             smoothFrames {
                 if (state.shown.value < 0.99f) {
                     launch {
@@ -294,7 +316,9 @@ private fun Modifier.drawHeaderUnderline(
 
 private fun DrawScope.drawNavSlidingPill(
     state: NavSlidingPillState,
-    swellPx: Float = 0f
+    swellPx: Float = 0f,
+    pillColor: Color = FloatingPillActiveTint,
+    showInnerRim: Boolean = false
 ) {
     val alphaProgress = state.shown.value
     if (alphaProgress <= 0.01f) return
@@ -308,13 +332,29 @@ private fun DrawScope.drawNavSlidingPill(
     val pillWidth = (right - left) + swell * 1.2f
     val pillHeight = size.height + swell * 2f
     val radius = pillHeight * 0.5f
-    val tintAlpha = (FloatingPillActiveTint.alpha + 0.08f * liftValue) * alphaProgress
+    val baseAlpha = if (showInnerRim) 0.16f else pillColor.alpha
+    val tintAlpha = (baseAlpha + 0.08f * liftValue) * alphaProgress
     drawRoundRect(
-        color = FloatingPillActiveTint.copy(alpha = tintAlpha),
+        color = pillColor.copy(alpha = tintAlpha),
         topLeft = Offset(pillLeft, pillTop),
         size = Size(pillWidth, pillHeight),
         cornerRadius = CornerRadius(radius, radius)
     )
+    if (showInnerRim) {
+        val strokeW = 0.75.dp.toPx()
+        val halfStroke = strokeW * 0.5f
+        val innerH = (pillHeight - strokeW).coerceAtLeast(0f)
+        drawRoundRect(
+            brush = Brush.verticalGradient(
+                0f to Color.White.copy(alpha = 0.24f * alphaProgress),
+                1f to pillColor.copy(alpha = 0.08f * alphaProgress)
+            ),
+            topLeft = Offset(pillLeft + halfStroke, pillTop + halfStroke),
+            size = Size((pillWidth - strokeW).coerceAtLeast(0f), innerH),
+            cornerRadius = CornerRadius(innerH * 0.5f, innerH * 0.5f),
+            style = Stroke(strokeW)
+        )
+    }
 }
 
 @Composable
@@ -327,8 +367,11 @@ private fun PortraitNavCapsule(
     onRefreshSchedule: () -> Unit
 ) {
     val tokens = LocalAnimeTvTokens.current
-    val shadowsDisabled = LocalPerformanceEffects.current.getOrElse(2) { true }
+    val colors = LocalAnimeTvColors.current
+    val perfEffects = LocalPerformanceEffects.current
+    val shadowsDisabled = perfEffects.performanceEffectDisabled(2)
     val transparentTabs = LocalTransparentTabs.current
+    val glassGlow = LocalGlassGlow.current
     val animEnabled = tokens.tim3s > 0
     val hideDistance = tokens.vh * 12f + tokens.sysNavHeight
     val scrollOffsetYState = animateDpAsState(
@@ -359,14 +402,6 @@ private fun PortraitNavCapsule(
         }
     }
 
-    val capsuleShape = if (transparentTabs) {
-        CircleShape
-    } else {
-        remember(tokens.vh) { RoundedCornerShape(tokens.vh * 10f) }
-    }
-    val shadowElevation = if (transparentTabs) tokens.vh * 0.6f else tokens.vh * 0.08f
-    val capsuleBg = if (transparentTabs) FloatingPillBg else Color(0xFF222222)
-
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
@@ -376,68 +411,159 @@ private fun PortraitNavCapsule(
             },
         contentAlignment = Alignment.BottomCenter
     ) {
-        val navVh = minOf(
-            tokens.vh,
-            ((maxWidth - 16.dp).coerceAtLeast(160.dp)) / (if (transparentTabs) 38.2f else 35.5f)
-        )
-        Row(
-            modifier = Modifier
-                .then(
-                    if (!shadowsDisabled) {
-                        Modifier.shadow(shadowElevation, capsuleShape, clip = false)
-                    } else Modifier
-                )
-                .clip(capsuleShape)
-                .background(capsuleBg)
-                .then(
-                    if (transparentTabs) {
-                        Modifier
-                            .border(1.dp, FloatingPillHairline, CircleShape)
-                            .padding(horizontal = navVh * 1.0f, vertical = navVh * 0.65f)
-                    } else {
-                        Modifier.padding(
-                            start = navVh * 0.3f,
-                            top = navVh * 0.9f,
-                            end = navVh * 0.7f,
-                            bottom = navVh * 0.6f
-                        )
-                    }
-                ),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val slotHeight = navVh * 4.6f
-            val originalIconSize = navVh * 5f
-            PortraitNavIcon(
-                icon = IconGlyphs.Menu,
-                active = false,
-                transparentTabs = transparentTabs,
-                width = if (transparentTabs) slotHeight else originalIconSize,
-                height = if (transparentTabs) slotHeight else originalIconSize,
-                unitVh = navVh,
-                pressHighlight = transparentTabs,
-                onClick = onOpenSidebar
+        if (transparentTabs) {
+            val navHazeState = LocalNavHazeState.current
+            val glowStrength by animateFloatAsState(
+                targetValue = if (glassGlow) 1f else 0f,
+                animationSpec = if (animEnabled) {
+                    tween(durationMillis = 420, easing = tokens.easing)
+                } else {
+                    snap()
+                }
             )
+            val isNarrow = maxWidth < 400.dp
+            val iconSize = if (isNarrow) 22.dp else 24.dp
+            val menuSize = if (isNarrow) 38.dp else 40.dp
+            val stripHeight = 48.dp
+            val selectedIndex = tabs.indexOf(selected)
+            val motion = rememberNavPillMotion(
+                selectedIndex = selectedIndex,
+                itemCount = tabs.size,
+                animEnabled = animEnabled
+            )
+            var capsuleSize by remember { mutableStateOf(IntSize.Zero) }
+            var stripOffsetInCapsule by remember { mutableStateOf(Offset.Zero) }
+            val capsulePadPx = with(density) { 4.dp.toPx() }
+            val glowRadiusPx = with(density) { 300.dp.toPx() }
 
-            if (transparentTabs) {
-                Spacer(Modifier.width(navVh * 0.85f))
+            Box(
+                modifier = Modifier
+                    .padding(horizontal = 24.dp)
+                    .widthIn(max = 380.dp)
+                    .fillMaxWidth()
+                    .onSizeChanged { capsuleSize = it }
+                    .graphicsLayer {
+                        val trackScale = motion.trackPress
+                        val dyDp = abs(motion.trackOffsetY) * 4f / density.density
+                        val stretchX = motion.trackScaleX(dyDp)
+                        val originFracX = if (capsuleSize.width > 0) {
+                            ((capsulePadPx + stripOffsetInCapsule.x + motion.originX) / capsuleSize.width).coerceIn(0f, 1f)
+                        } else {
+                            0.5f
+                        }
+                        transformOrigin = TransformOrigin(originFracX, 0.5f)
+                        scaleX = trackScale * stretchX
+                        scaleY = trackScale
+                        translationX = motion.panel
+                        translationY = motion.trackOffsetY
+                    }
+                    .then(
+                        if (!shadowsDisabled) {
+                            Modifier.shadow(12.dp, CircleShape, clip = false)
+                        } else Modifier
+                    )
+            ) {
                 Box(
                     modifier = Modifier
-                        .width(1.dp)
-                        .height(navVh * 2.4f)
-                        .background(FloatingPillHairline)
-                )
-                Spacer(Modifier.width(navVh * 0.85f))
+                        .matchParentSize()
+                        .clip(CircleShape)
+                        .drawWithContent {
+                            drawContent()
+                            if (glowStrength > 0.005f) {
+                                drawNavPillGlow(
+                                    originX = capsulePadPx + stripOffsetInCapsule.x + motion.originX,
+                                    originY = capsulePadPx + stripOffsetInCapsule.y + motion.originY,
+                                    glowOpacity = motion.glow * glowStrength,
+                                    accentColor = colors.accent1,
+                                    radiusPx = glowRadiusPx
+                                )
+                            }
+                        }
+                ) {
+                    PlatformGlassBarSurface(
+                        hazeState = navHazeState,
+                        modifier = Modifier.matchParentSize(),
+                        glowStrength = glowStrength
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    PortraitNavIcon(
+                        icon = IconGlyphs.Menu,
+                        active = false,
+                        transparentTabs = true,
+                        width = menuSize,
+                        height = menuSize,
+                        pressHighlight = true,
+                        iconSizeDp = iconSize,
+                        onClick = onOpenSidebar
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .height(24.dp)
+                            .background(FloatingPillHairline)
+                    )
+                    Spacer(Modifier.width(4.dp))
 
-                TransparentPortraitTabStrip(
-                    tabs = tabs,
-                    selected = selected,
-                    slotWidth = navVh * 5.9f,
-                    slotHeight = slotHeight,
-                    animEnabled = animEnabled,
-                    onSelect = onSelect,
-                    onTabClick = handleTabClick
+                    TransparentPortraitTabStrip(
+                        tabs = tabs,
+                        selected = selected,
+                        selectedIndex = selectedIndex,
+                        motion = motion,
+                        stripHeight = stripHeight,
+                        iconSize = iconSize,
+                        glowStrength = glowStrength,
+                        glowRadiusPx = glowRadiusPx,
+                        modifier = Modifier
+                            .weight(1f)
+                            .onGloballyPositioned { coords ->
+                                stripOffsetInCapsule = coords.positionInParent()
+                            },
+                        onSelect = onSelect,
+                        onTabClick = handleTabClick
+                    )
+                }
+            }
+        } else {
+            val capsuleShape = remember(tokens.vh) { RoundedCornerShape(tokens.vh * 10f) }
+            val navVh = minOf(
+                tokens.vh,
+                ((maxWidth - 16.dp).coerceAtLeast(160.dp)) / 35.5f
+            )
+            val originalIconSize = navVh * 5f
+            Row(
+                modifier = Modifier
+                    .then(
+                        if (!shadowsDisabled) {
+                            Modifier.shadow(tokens.vh * 0.08f, capsuleShape, clip = false)
+                        } else Modifier
+                    )
+                    .clip(capsuleShape)
+                    .background(Color(0xFF222222))
+                    .padding(
+                        start = navVh * 0.3f,
+                        top = navVh * 0.9f,
+                        end = navVh * 0.7f,
+                        bottom = navVh * 0.6f
+                    ),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                PortraitNavIcon(
+                    icon = IconGlyphs.Menu,
+                    active = false,
+                    transparentTabs = false,
+                    width = originalIconSize,
+                    height = originalIconSize,
+                    unitVh = navVh,
+                    onClick = onOpenSidebar
                 )
-            } else {
+
                 Spacer(Modifier.width(navVh * 1.5f))
 
                 tabs.forEach { tab ->
@@ -461,133 +587,226 @@ private fun PortraitNavCapsule(
 private fun TransparentPortraitTabStrip(
     tabs: List<Section>,
     selected: Section,
-    slotWidth: Dp,
-    slotHeight: Dp,
-    animEnabled: Boolean,
+    selectedIndex: Int,
+    motion: NavPillMotion,
+    stripHeight: Dp,
+    iconSize: Dp,
+    glowStrength: Float,
+    glowRadiusPx: Float,
+    modifier: Modifier = Modifier,
     onSelect: (Section) -> Unit,
     onTabClick: (Section) -> Unit
 ) {
-    val tokens = LocalAnimeTvTokens.current
+    val colors = LocalAnimeTvColors.current
     val density = LocalDensity.current
     val playClickSound = LocalNavigationSound.current
-    val selectedIndex = tabs.indexOf(selected)
-    var dragTargetIndex by remember { mutableStateOf<Int?>(null) }
-    var isStripTouched by remember { mutableStateOf(false) }
-    var stripWidthPx by remember { mutableFloatStateOf(0f) }
-
-    val slotWidthPx = if (stripWidthPx > 0f) {
-        stripWidthPx / tabs.size
-    } else {
-        with(density) { slotWidth.toPx() }
-    }
-    val activeIndex = dragTargetIndex ?: selectedIndex
-    val targetStartPx = if (activeIndex in tabs.indices) activeIndex * slotWidthPx else null
-    val targetEndPx = if (activeIndex in tabs.indices) (activeIndex + 1) * slotWidthPx else null
-    val pillState = rememberNavSlidingPillState(
-        targetStartPx = targetStartPx,
-        targetEndPx = targetEndPx,
-        lifted = isStripTouched,
-        animEnabled = animEnabled,
-        fadeDurationMs = tokens.tim2s,
-        easing = tokens.easing
-    )
-
     val currentTabs by rememberUpdatedState(tabs)
     val currentSelected by rememberUpdatedState(selected)
     val currentOnSelect by rememberUpdatedState(onSelect)
+    val currentOnTabClick by rememberUpdatedState(onTabClick)
     val currentPlayClickSound by rememberUpdatedState(playClickSound)
+    val inactivePillPath = remember { Path() }
+    val activePillPath = remember { Path() }
+    val maxPanelPx = with(density) { 4.dp.toPx() }
+    val pillBleedPx = with(density) { 2.5.dp.toPx() }
 
-    Row(
-        modifier = Modifier
-            .onSizeChanged { stripWidthPx = it.width.toFloat() }
-            .drawBehind {
-                drawNavSlidingPill(
-                    state = pillState,
-                    swellPx = (tokens.vh * 0.22f).toPx()
-                )
-            }
-            .pointerInput(Unit) {
+    Box(
+        modifier = modifier
+            .height(stripHeight)
+            .pointerInput(motion) {
                 awaitEachGesture {
                     val down = awaitFirstDown(
                         requireUnconsumed = false,
                         pass = PointerEventPass.Initial
                     )
-                    val slotW = (size.width.toFloat() / currentTabs.size)
-                        .takeIf { it > 0f }
-                        ?: return@awaitEachGesture
-                    isStripTouched = true
-                    var totalDx = 0f
-                    var totalDy = 0f
-                    var dragging = false
-                    var hoverIdx = (down.position.x / slotW)
-                        .toInt()
-                        .coerceIn(0, currentTabs.lastIndex)
-
+                    val stripW = size.width.toFloat()
+                    val stripH = size.height.toFloat()
+                    val slotW = (stripW / currentTabs.size).takeIf { it > 0f } ?: return@awaitEachGesture
+                    val downIndex = (down.position.x / slotW).toInt().coerceIn(0, currentTabs.lastIndex)
+                    val touchSlop = viewConfiguration.touchSlop
+                    motion.begin(down.position.x, down.position.y, stripW, stripH, downIndex)
+                    var claimed = false
+                    var finished = false
+                    var maxMoved = 0f
                     try {
                         while (true) {
                             val event = awaitPointerEvent(pass = PointerEventPass.Initial)
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) {
-                                if (dragging) {
-                                    hoverIdx = (change.position.x / slotW)
-                                        .toInt()
-                                        .coerceIn(0, currentTabs.lastIndex)
-                                    change.consume()
-                                    val targetTab = currentTabs[hoverIdx]
-                                    if (targetTab != currentSelected) {
-                                        currentPlayClickSound()
-                                        currentOnSelect(targetTab)
-                                    }
-                                }
+                            if (!motion.isDragging) {
+                                finished = true
                                 break
                             }
-                            val delta = change.position - change.previousPosition
-                            totalDx += delta.x
-                            totalDy += delta.y
-                            if (!dragging) {
-                                val slop = viewConfiguration.touchSlop
-                                if (abs(totalDy) > slop && abs(totalDy) > abs(totalDx)) {
-                                    break
-                                }
-                                if (abs(totalDx) > slop && abs(totalDx) >= abs(totalDy)) {
-                                    dragging = true
-                                    hoverIdx = (change.position.x / slotW)
-                                        .toInt()
-                                        .coerceIn(0, currentTabs.lastIndex)
-                                    dragTargetIndex = hoverIdx
-                                    change.consume()
-                                }
-                            } else {
-                                change.consume()
-                                val nextIdx = (change.position.x / slotW)
-                                    .toInt()
-                                    .coerceIn(0, currentTabs.lastIndex)
-                                if (nextIdx != hoverIdx) {
-                                    hoverIdx = nextIdx
-                                    dragTargetIndex = nextIdx
-                                }
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (event.changes.count { it.pressed } > 1) break
+                            val delta = change.position - down.position
+                            val dist = maxOf(abs(delta.x), abs(delta.y))
+                            if (dist > maxMoved) maxMoved = dist
+                            if (dist > touchSlop) claimed = true
+                            if (claimed) change.consume()
+                            awaitPointerEvent(pass = PointerEventPass.Main)
+                            if (!motion.isDragging) {
+                                finished = true
+                                break
                             }
+                            if (change.isConsumed && !claimed) break
+                            if (!change.pressed) {
+                                val chosen = motion.end(if (claimed) maxMoved else 0f, touchSlop, downIndex)
+                                finished = true
+                                val targetTab = currentTabs[chosen]
+                                if (!claimed) {
+                                    currentPlayClickSound()
+                                    currentOnTabClick(targetTab)
+                                } else if (targetTab != currentSelected) {
+                                    currentPlayClickSound()
+                                    currentOnSelect(targetTab)
+                                }
+                                change.consume()
+                                break
+                            }
+                            motion.drag(delta.x, delta.y, stripW, stripH, maxPanelPx = maxPanelPx)
                         }
                     } finally {
-                        isStripTouched = false
-                        dragTargetIndex = null
+                        if (!finished) {
+                            val restore = currentTabs.indexOf(currentSelected).coerceAtLeast(0)
+                            motion.cancel(restore)
+                        }
                     }
                 }
-            },
-        verticalAlignment = Alignment.CenterVertically
+            }
     ) {
-        tabs.forEachIndexed { index, tab ->
-            PortraitNavIcon(
-                icon = tab.icon,
-                active = index == activeIndex,
-                transparentTabs = true,
-                width = slotWidth,
-                height = slotHeight,
-                pressHighlight = false,
-                onClick = { onTabClick(tab) }
-            )
+        Row(
+            modifier = Modifier
+                .matchParentSize()
+                .selectableGroup()
+                .drawWithContent {
+                    if (size.width > 0f && size.height > 0f) {
+                        val path = buildClampedPillPath(motion, size.width, size.height, pillBleedPx, inactivePillPath)
+                        clipPath(path, ClipOp.Difference) {
+                            this@drawWithContent.drawContent()
+                        }
+                    } else {
+                        drawContent()
+                    }
+                },
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            tabs.forEachIndexed { index, tab ->
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .semantics {
+                            role = Role.Tab
+                            this.selected = index == selectedIndex
+                            contentDescription = tab.label
+                            onClick {
+                                playClickSound()
+                                onTabClick(tab)
+                                true
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    PortraitTabLabelContent(
+                        tab = tab,
+                        color = FloatingPillMutedInk,
+                        iconSize = iconSize
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .matchParentSize()
+                .clearAndSetSemantics {}
+                .drawWithContent {
+                    if (size.width > 0f && size.height > 0f) {
+                        val path = buildClampedPillPath(motion, size.width, size.height, pillBleedPx, activePillPath)
+                        val padX = 48.dp.toPx()
+                        val padY = 16.dp.toPx()
+                        clipPath(path, ClipOp.Intersect) {
+                            drawRect(
+                                color = colors.accent1.copy(alpha = 0.15f),
+                                topLeft = Offset(-padX, -padY),
+                                size = Size(size.width + padX * 2f, size.height + padY * 2f)
+                            )
+                            if (glowStrength > 0.005f) {
+                                drawNavPillGlow(
+                                    originX = motion.originX,
+                                    originY = motion.originY,
+                                    glowOpacity = motion.glow * glowStrength,
+                                    accentColor = colors.accent1,
+                                    radiusPx = glowRadiusPx
+                                )
+                            }
+                            this@drawWithContent.drawContent()
+                        }
+                    }
+                },
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            tabs.forEachIndexed { index, tab ->
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .graphicsLayer {
+                            val s = motion.contentScaleFor(index)
+                            scaleX = s
+                            scaleY = s
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    PortraitTabLabelContent(
+                        tab = tab,
+                        color = colors.accent1,
+                        iconSize = iconSize
+                    )
+                }
+            }
         }
     }
+}
+
+private fun buildClampedPillPath(
+    motion: NavPillMotion,
+    width: Float,
+    height: Float,
+    bleedPx: Float,
+    outPath: Path
+): Path {
+    val rect = motion.computePillRect(width, height, 0f)
+    val top = rect.top.coerceAtLeast(-bleedPx)
+    val bottom = rect.bottom.coerceAtMost(height + bleedPx)
+    val left = rect.left.coerceAtLeast(-bleedPx)
+    val right = rect.right.coerceAtMost(width + bleedPx)
+    val maxR = minOf((bottom - top) * 0.5f, (right - left) * 0.5f).coerceAtLeast(0f)
+    outPath.reset()
+    outPath.addRoundRect(
+        RoundRect(
+            left = left,
+            top = top,
+            right = right,
+            bottom = bottom,
+            cornerRadius = CornerRadius(rect.radiusX.coerceIn(0f, maxR), rect.radiusY.coerceIn(0f, maxR))
+        )
+    )
+    return outPath
+}
+
+@Composable
+private fun PortraitTabLabelContent(
+    tab: Section,
+    color: Color,
+    iconSize: Dp
+) {
+    Text(
+        text = tab.icon,
+        fontFamily = LocalIconFont.current,
+        color = color,
+        fontSize = fsSp(iconSize),
+        lineHeight = fsSp(iconSize) * 1.1f
+    )
 }
 
 @Composable
@@ -599,6 +818,7 @@ private fun PortraitNavIcon(
     height: Dp,
     unitVh: Dp = LocalAnimeTvTokens.current.vh,
     pressHighlight: Boolean = false,
+    iconSizeDp: Dp? = null,
     onClick: () -> Unit
 ) {
     val tokens = LocalAnimeTvTokens.current
@@ -611,7 +831,7 @@ private fun PortraitNavIcon(
         when {
             active || hovered || pressed -> Color.White
             pressHighlight -> Color.White.copy(alpha = 0.85f)
-            else -> Color.White.copy(alpha = 0.72f)
+            else -> FloatingPillMutedInk
         }
     } else {
         if (hovered || pressed) Color.White else Color.White.copy(alpha = 0.8f)
@@ -641,6 +861,7 @@ private fun PortraitNavIcon(
             ) { if (active) 1f else 0f }
             .size(width = width, height = height)
     }
+    val resolvedIconDp = iconSizeDp ?: tokens.fs25
 
     Box(
         modifier = baseModifier
@@ -660,8 +881,8 @@ private fun PortraitNavIcon(
             text = icon,
             fontFamily = LocalIconFont.current,
             color = iconColor,
-            fontSize = fsSp(tokens.fs25),
-            lineHeight = fsSp(tokens.fs25) * 1.15f
+            fontSize = fsSp(resolvedIconDp),
+            lineHeight = fsSp(resolvedIconDp) * 1.15f
         )
     }
 }
@@ -687,10 +908,13 @@ private fun TvHeader(
     onHeaderSectionFocused: ((Section) -> Unit)? = null
 ) {
     val tokens = LocalAnimeTvTokens.current
+    val colors = LocalAnimeTvColors.current
     val density = LocalDensity.current
-    val shadowsDisabled = LocalPerformanceEffects.current.getOrElse(2) { true }
-    val textShadowDisabled = LocalPerformanceEffects.current.getOrElse(4) { false }
+    val perfEffects = LocalPerformanceEffects.current
+    val shadowsDisabled = perfEffects.performanceEffectDisabled(2)
+    val textShadowDisabled = perfEffects.performanceEffectDisabled(4)
     val transparentTabs = LocalTransparentTabs.current
+    val glassGlow = LocalGlassGlow.current
     val animEnabled = tokens.tim3s > 0
     val headerShadow = remember(textShadowDisabled, tokens.vw) {
         if (textShadowDisabled) null
@@ -816,6 +1040,15 @@ private fun TvHeader(
         }
 
         if (transparentTabs) {
+            val navHazeState = LocalNavHazeState.current
+            val headerGlowStrength by animateFloatAsState(
+                targetValue = if (glassGlow) 1f else 0f,
+                animationSpec = if (animEnabled) {
+                    tween(durationMillis = 420, easing = tokens.easing)
+                } else {
+                    snap()
+                }
+            )
             val tabBounds = remember { mutableStateListOf<Pair<Float, Float>?>(null, null, null) }
             val selectedTabIndex = mainSections.indexOf(selected)
             val activeTabSpan = if (selectedTabIndex in mainSections.indices) tabBounds[selectedTabIndex] else null
@@ -837,15 +1070,24 @@ private fun TvHeader(
                             Modifier.shadow(tokens.vw * 0.5f, CircleShape, clip = false)
                         } else Modifier
                     )
-                    .clip(CircleShape)
-                    .background(FloatingPillBg)
-                    .border(1.dp, FloatingPillHairline, CircleShape)
-                    .padding(horizontal = tokens.vw * 0.45f, vertical = tokens.vw * 0.35f)
             ) {
+                PlatformGlassBarSurface(
+                    hazeState = navHazeState,
+                    modifier = Modifier
+                        .matchParentSize()
+                        .clip(CircleShape),
+                    glowStrength = headerGlowStrength
+                )
                 Row(
-                    modifier = Modifier.drawBehind {
-                        drawNavSlidingPill(state = tabPillState)
-                    },
+                    modifier = Modifier
+                        .padding(horizontal = tokens.vw * 0.45f, vertical = tokens.vw * 0.35f)
+                        .drawBehind {
+                            drawNavSlidingPill(
+                                state = tabPillState,
+                                pillColor = colors.accent1,
+                                showInnerRim = glassGlow
+                            )
+                        },
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(tokens.vw * 0.65f)
                 ) {
@@ -1060,10 +1302,13 @@ private fun TvHeaderItem(
     }
     val fgColor = when {
         focused -> colors.primary1
+        hovered && transparentTabs -> Color.White
         hovered -> colors.accent1
-        transparentTabs && !selected -> Color.White.copy(alpha = 0.82f)
+        transparentTabs && selected -> colors.accent1
+        transparentTabs -> FloatingPillMutedInk
         else -> Color.White
     }
+    val fontWeight = if (transparentTabs && (selected || focused)) FontWeight.SemiBold else FontWeight.Normal
     val textShadow = if (transparentTabs || isActive) null else headerShadow
     val textStyle = LocalTextStyle.current.let { base ->
         if (textShadow != null) base.copy(shadow = textShadow) else base
@@ -1121,6 +1366,7 @@ private fun TvHeaderItem(
                 color = fgColor,
                 fontSize = fsSp(tokens.fs12),
                 lineHeight = fsSp(tokens.fs20) * 1.15f,
+                fontWeight = fontWeight,
                 maxLines = 1,
                 softWrap = false,
                 style = textStyle
@@ -1145,11 +1391,14 @@ private fun TvHeaderIconItem(
 ) {
     val tokens = LocalAnimeTvTokens.current
     val colors = LocalAnimeTvColors.current
+    val blurDisabled = LocalPerformanceEffects.current.performanceEffectDisabled(0)
+    val pillSurface = if (blurDisabled) FloatingPillBgSolid else FloatingPillBg
     var focused by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
     val hovered by interactionSource.collectIsHoveredAsState()
 
     val isActive = focused || hovered
+    val glassGlow = LocalGlassGlow.current
     val underlineProgressState = if (!transparentTabs) {
         animateFloatAsState(
             targetValue = if (selected && !isActive) 1f else 0f,
@@ -1170,19 +1419,12 @@ private fun TvHeaderIconItem(
     )
     val showTooltip by remember { derivedStateOf { tooltipProgressState.value > 0.01f } }
 
-    val pillBg = if (transparentTabs) {
-        when {
-            focused -> Color.White
-            hovered -> FloatingPillFocusBg
-            else -> FloatingPillBg
-        }
-    } else {
-        if (isActive) Color.White else Color.Transparent
-    }
     val fgColor = when {
         focused -> colors.primary1
+        hovered && transparentTabs -> Color.White
         hovered -> colors.accent1
-        transparentTabs && !selected -> Color.White.copy(alpha = 0.85f)
+        transparentTabs && selected -> colors.accent1
+        transparentTabs -> FloatingPillMutedInk
         else -> Color.White
     }
     val iconShadow = if (transparentTabs || isActive) null else headerShadow
@@ -1205,36 +1447,62 @@ private fun TvHeaderIconItem(
             ) { underlineProgressState?.value ?: 0f }
     }
     val chromeModifier = if (transparentTabs) {
-        Modifier
-            .then(
-                if (!shadowsDisabled) {
-                    Modifier.shadow(tokens.vw * 0.5f, CircleShape, clip = false)
-                } else Modifier
-            )
-            .clip(CircleShape)
-            .background(pillBg)
-            .then(
-                if (selected && !isActive) Modifier.background(FloatingPillActiveTint) else Modifier
-            )
-            .border(
-                width = 1.dp,
-                color = if (focused) Color.White else FloatingPillHairline,
-                shape = CircleShape
-            )
+        val shadowMod = if (!shadowsDisabled) {
+            Modifier.shadow(tokens.vw * 0.5f, CircleShape, clip = false)
+        } else Modifier
+        when {
+            focused -> shadowMod
+                .clip(CircleShape)
+                .background(Color.White)
+                .border(1.5.dp, Color.White, CircleShape)
+            hovered -> shadowMod
+                .clip(CircleShape)
+                .background(FloatingPillFocusBg.compositeOver(pillSurface))
+            selected -> shadowMod
+                .clip(CircleShape)
+                .background(colors.accent1.copy(alpha = 0.16f).compositeOver(pillSurface))
+                .then(
+                    if (glassGlow) Modifier.border(0.75.dp, colors.accent1.copy(alpha = 0.45f), CircleShape)
+                    else Modifier
+                )
+            else -> shadowMod.clip(CircleShape)
+        }
     } else {
         Modifier
             .clip(clipShape)
-            .background(pillBg)
+            .background(if (isActive) Color.White else Color.Transparent)
     }
+    val navHazeState = if (transparentTabs) LocalNavHazeState.current else null
+    val iconGlowStrength by animateFloatAsState(
+        targetValue = if (glassGlow) 1f else 0f,
+        animationSpec = if (tokens.tim3s > 0) {
+            tween(durationMillis = 420, easing = tokens.easing)
+        } else {
+            snap()
+        }
+    )
 
     Box(
         modifier = outerModifier,
         contentAlignment = Alignment.Center
     ) {
+        if (transparentTabs && !focused && !hovered && !selected) {
+            PlatformGlassBarSurface(
+                hazeState = navHazeState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (!shadowsDisabled) Modifier.shadow(tokens.vw * 0.5f, CircleShape, clip = false)
+                        else Modifier
+                    )
+                    .clip(CircleShape),
+                glowStrength = iconGlowStrength
+            )
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .then(chromeModifier)
+                .then(if (transparentTabs && !focused && !hovered && !selected) Modifier.clip(CircleShape) else chromeModifier)
                 .hoverable(interactionSource)
                 .onFocusChanged { state ->
                     val active = state.hasFocus

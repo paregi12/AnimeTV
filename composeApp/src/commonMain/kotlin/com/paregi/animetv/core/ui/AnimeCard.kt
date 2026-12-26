@@ -92,8 +92,10 @@ import com.paregi.animetv.core.theme.LocalIconFont
 import com.paregi.animetv.core.theme.LocalImageCdn
 import com.paregi.animetv.core.theme.LocalJapaneseTitles
 import com.paregi.animetv.core.theme.LocalPerformanceEffects
+import com.paregi.animetv.core.theme.LocalGlassGlow
 import com.paregi.animetv.core.theme.LocalTransparentTabs
 import com.paregi.animetv.core.theme.fsSp
+import com.paregi.animetv.core.theme.performanceEffectDisabled
 import com.paregi.animetv.domain.Anime
 import com.paregi.animetv.domain.displayRPlusRating
 import com.paregi.animetv.navigationClickable
@@ -1069,7 +1071,10 @@ internal fun AnimeTvInlineTabs(
 ) {
     val tokens = LocalAnimeTvTokens.current
     val transparentTabs = LocalTransparentTabs.current
-    val maskEnabled = !LocalPerformanceEffects.current.getOrElse(3) { true }
+    val glassGlow = LocalGlassGlow.current
+    val performanceEffects = LocalPerformanceEffects.current
+    val blurDisabled = performanceEffects.performanceEffectDisabled(0)
+    val maskEnabled = !performanceEffects.getOrElse(3) { true }
     val rowState = rememberLazyListState()
     var anyTabFocused by remember { mutableStateOf(false) }
     val selectedIdx = tabs.indexOfFirst { it.first == selectedTabId }
@@ -1125,9 +1130,12 @@ internal fun AnimeTvInlineTabs(
             ) {
                 Box(
                     modifier = Modifier
-                        .clip(CircleShape)
-                        .background(FloatingPillBg)
-                        .border(1.dp, FloatingPillHairline, CircleShape)
+                        .floatingGlassSurface(
+                            shape = CircleShape,
+                            baseColor = if (blurDisabled) FloatingPillBgSolid else FloatingPillBg,
+                            showRim = glassGlow,
+                            showSheen = glassGlow
+                        )
                         .padding(horizontal = 4.dp, vertical = 3.dp)
                 ) {
                     InlineTabsLazyRow(
@@ -1217,8 +1225,8 @@ private fun InlineTabsLazyRow(
             val bgColor = if (transparentTabs) {
                 when {
                     tabFocused -> colors.primary1
-                    isSelected && contentActive -> colors.primary1.copy(alpha = 0.85f)
-                    isSelected -> FloatingPillActiveTint
+                    isSelected && contentActive -> colors.accent1.copy(alpha = 0.22f)
+                    isSelected -> colors.accent1.copy(alpha = 0.15f)
                     else -> Color.Transparent
                 }
             } else {
@@ -1274,7 +1282,15 @@ private fun InlineTabsLazyRow(
             ) {
                 Text(
                     text = tabLabel,
-                    color = Color.White,
+                    color = if (transparentTabs) {
+                        when {
+                            tabFocused -> Color.White
+                            isSelected -> colors.accent1
+                            else -> FloatingPillMutedInk
+                        }
+                    } else {
+                        Color.White
+                    },
                     fontSize = fsSp(tokens.fs10),
                     lineHeight = fsSp(tokens.fs10) * 1.25f,
                     fontWeight = if (transparentTabs) {

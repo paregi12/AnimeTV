@@ -127,6 +127,7 @@ internal fun List<Boolean>.performanceEffectDisabled(index: Int): Boolean =
 internal val LocalJapaneseTitles = compositionLocalOf { false }
 internal val LocalImageCdn = compositionLocalOf { true }
 internal val LocalTransparentTabs = compositionLocalOf { false }
+internal val LocalGlassGlow = compositionLocalOf { true }
 internal val LocalIconFont = compositionLocalOf<FontFamily> { FontFamily.Default }
 
 @Immutable

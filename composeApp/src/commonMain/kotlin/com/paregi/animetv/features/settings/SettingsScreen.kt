@@ -707,6 +707,14 @@ internal fun SettingsScreen(
                                 modifier = groupRowModifier(2)
                             )
                         )
+                        if (settings.transparentTabs) {
+                            add(
+                                SettingsCardItem.Toggle(
+                                    item = SettingToggle("Glass Glow", settings.mobileNavGlow) { onChange(settings.copy(mobileNavGlow = it)) },
+                                    modifier = groupRowModifier(2)
+                                )
+                            )
+                        }
                         if (isAdminProfile) {
                             add(
                                 SettingsCardItem.Value(

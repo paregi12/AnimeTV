@@ -92,6 +92,7 @@ import com.paregi.animetv.core.theme.LocalIconFont
 import com.paregi.animetv.core.theme.LocalImageCdn
 import com.paregi.animetv.core.theme.LocalJapaneseTitles
 import com.paregi.animetv.core.theme.LocalPerformanceEffects
+import com.paregi.animetv.core.theme.LocalGlassGlow
 import com.paregi.animetv.core.theme.LocalTransparentTabs
 import com.paregi.animetv.core.theme.animeTvThemeColorsFor
 import com.paregi.animetv.core.theme.appTypography
@@ -165,6 +166,8 @@ import com.paregi.animetv.features.profile.ProfileOptionsFlowDialog
 import com.paregi.animetv.features.profile.curatedWallpapers
 import com.paregi.animetv.features.search.SearchScreen
 import com.paregi.animetv.features.settings.SettingsScreen
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import com.paregi.animetv.features.settings.SourceMirrorBenchmarkDialog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -2067,6 +2070,7 @@ fun AnimeTvApp(
         )
     }
 
+    val navHazeState = rememberHazeState()
     MaterialTheme(
         colorScheme = colorScheme,
         typography = typography
@@ -2080,6 +2084,10 @@ fun AnimeTvApp(
             LocalJapaneseTitles provides appSettings.japaneseTitles,
             LocalImageCdn provides appSettings.useImageCdn,
             LocalTransparentTabs provides appSettings.transparentTabs,
+            LocalGlassGlow provides appSettings.mobileNavGlow,
+            LocalNavHazeState provides navHazeState.takeIf {
+                activeProfile != null && appSettings.transparentTabs && selectedEpisode == null
+            },
             LocalNavigationSound provides clickSound,
             LocalCardStyle provides cardStyle
         ) {
@@ -2172,6 +2180,12 @@ fun AnimeTvApp(
                                         localWallpaper == null && it.isNotBlank()
                                     }
                                 }
+                                val useNavHaze = appSettings.transparentTabs && selectedEpisode == null
+                                Box(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .then(if (useNavHaze) Modifier.hazeSource(state = navHazeState) else Modifier)
+                                ) {
                                 if (localWallpaper != null) {
                                     Image(
                                         painter = platformImagePainter(localWallpaper.drawable!!),
@@ -3570,6 +3584,7 @@ fun AnimeTvApp(
                                             }
                                         }
                                     }
+                                }
                                 }
 
                                 if (selectedEpisode == null && section != Section.Search) {

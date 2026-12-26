@@ -31,6 +31,7 @@ kotlin {
             implementation(libs.ktor.client.engine.defaults)
             implementation(libs.coil.compose)
             implementation(libs.coil.network.ktor3)
+            implementation(libs.haze)
         }
         val jvmAndroidMain by creating {
             dependsOn(commonMain.get())

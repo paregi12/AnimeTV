@@ -96,6 +96,7 @@ internal fun settingIcon(label: String): String? = when (label) {
     "Wallpaper" -> IconGlyphs.Wallpaper
     "Large UI" -> IconGlyphs.SettingsOverscan
     "Transparent Tabs" -> IconGlyphs.Tune
+    "Glass Glow" -> IconGlyphs.BlurOn
     "Login Style" -> IconGlyphs.ShieldPerson
     "Transition Animation" -> IconGlyphs.Animation
     "Performance UI" -> IconGlyphs.ReadinessScore
@@ -139,6 +140,7 @@ internal fun settingDescription(label: String): String? = when (label) {
     "Preload Next Episode" -> "Prepare episode data before video finished for faster next episode load"
     "Large UI" -> "Use bigger UI on anime list"
     "Transparent Tabs" -> "Use transparent floating style for navigation tabs and pills"
+    "Glass Glow" -> "Show glass sheen, rim highlight, and touch glow on transparent tabs"
     "Login Style" -> "Change Who's Watching screen style"
     "Performance UI" -> "Enable/disable some effects for better performance gain"
     "Navigation Sound" -> "Enable navigation audio, only for supported devices"

@@ -20,21 +20,58 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.paregi.animetv.core.theme.IconGlyphs
 import com.paregi.animetv.core.theme.LocalAnimeTvColors
 import com.paregi.animetv.core.theme.LocalAnimeTvTokens
 import com.paregi.animetv.core.theme.LocalIconFont
+import com.paregi.animetv.core.theme.LocalPerformanceEffects
+import com.paregi.animetv.core.theme.LocalGlassGlow
 import com.paregi.animetv.core.theme.LocalTransparentTabs
 import com.paregi.animetv.core.theme.fsSp
+import com.paregi.animetv.core.theme.performanceEffectDisabled
 import com.paregi.animetv.navigationClickable
 
-internal val FloatingPillBg = Color(0xE6141416)
-internal val FloatingPillHairline = Color.White.copy(alpha = 0.10f)
-internal val FloatingPillActiveTint = Color.White.copy(alpha = 0.16f)
-internal val FloatingPillFocusBg = Color(0xFF2C2C32)
+internal val FloatingPillBg = Color(0xCC1C1C1E)
+internal val FloatingPillBgSolid = Color(0xEB1C1C1E)
+internal val FloatingPillHairline = Color.White.copy(alpha = 0.14f)
+internal val FloatingPillActiveTint = Color.White.copy(alpha = 0.15f)
+internal val FloatingPillFocusBg = Color.White.copy(alpha = 0.11f)
+internal val FloatingPillMutedInk = Color(0xFF969CA3)
+internal val FloatingPillRimBrush: Brush = Brush.verticalGradient(
+    0f to Color.White.copy(alpha = 0.27f),
+    0.35f to Color.White.copy(alpha = 0.10f),
+    1f to Color.White.copy(alpha = 0.02f)
+)
+internal val FloatingPillSheenBrush: Brush = Brush.verticalGradient(
+    0f to Color.White.copy(alpha = 0.09f),
+    0.45f to Color.Transparent,
+    1f to Color.Black.copy(alpha = 0.14f)
+)
+
+internal fun Modifier.floatingGlassSurface(
+    shape: Shape = CircleShape,
+    baseColor: Color = FloatingPillBg,
+    showRim: Boolean = true,
+    borderWidth: Dp = 0.75.dp,
+    rimBrush: Brush = FloatingPillRimBrush,
+    showSheen: Boolean = true
+): Modifier = this
+    .clip(shape)
+    .background(baseColor)
+    .then(if (showSheen) Modifier.background(FloatingPillSheenBrush) else Modifier)
+    .then(if (showRim) Modifier.floatingGlassRim(shape, borderWidth, rimBrush) else Modifier)
+
+internal fun Modifier.floatingGlassRim(
+    shape: Shape = CircleShape,
+    borderWidth: Dp = 0.75.dp,
+    rimBrush: Brush = FloatingPillRimBrush
+): Modifier = border(borderWidth, rimBrush, shape)
 
 private val ChipInactiveBg = Color(0x59A0A5A7)
 private val ChipMutedLabel = Color.White.copy(alpha = 0.78f)
@@ -50,6 +87,8 @@ internal fun FilterChip(
     val tokens = LocalAnimeTvTokens.current
     val colors = LocalAnimeTvColors.current
     val transparentTabs = LocalTransparentTabs.current
+    val glassGlow = LocalGlassGlow.current
+    val blurDisabled = LocalPerformanceEffects.current.performanceEffectDisabled(0)
     var focused by remember { mutableStateOf(false) }
 
     val chipShape = if (transparentTabs) {
@@ -57,32 +96,34 @@ internal fun FilterChip(
     } else {
         remember(tokens.u) { RoundedCornerShape(tokens.u * 0.2f) }
     }
-    val chipBackground = if (transparentTabs) {
+    val chromeModifier = if (transparentTabs) {
         when {
-            focused -> colors.primary1
-            selected -> Color(0xFF2A2A32)
-            else -> FloatingPillBg
+            focused -> Modifier
+                .clip(chipShape)
+                .background(colors.primary1)
+                .border(1.5.dp, Color.White, chipShape)
+            selected -> Modifier
+                .clip(chipShape)
+                .background(colors.accent1.copy(alpha = 0.15f))
+                .border(1.dp, colors.accent1.copy(alpha = 0.55f), chipShape)
+            else -> Modifier.floatingGlassSurface(
+                shape = chipShape,
+                baseColor = if (blurDisabled) FloatingPillBgSolid else FloatingPillBg,
+                showRim = glassGlow,
+                borderWidth = 0.75.dp,
+                rimBrush = FloatingPillRimBrush,
+                showSheen = glassGlow
+            )
         }
-    } else {
-        if (focused || selected) colors.primary1 else ChipInactiveBg
-    }
-    val borderModifier = if (transparentTabs) {
-        val borderWidth = if (focused) 1.5.dp else 1.dp
-        val borderColor = when {
-            focused -> Color.White
-            selected -> colors.accent1
-            else -> FloatingPillHairline
-        }
-        Modifier.border(borderWidth, borderColor, chipShape)
     } else {
         Modifier
+            .clip(chipShape)
+            .background(if (focused || selected) colors.primary1 else ChipInactiveBg)
     }
     val chipLineHeight = fsSp(tokens.fs12) * 1.2f
     Row(
         modifier = Modifier
-            .clip(chipShape)
-            .background(chipBackground)
-            .then(borderModifier)
+            .then(chromeModifier)
             .onFocusChanged { focused = it.hasFocus }
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .navigationClickable(onClick = onClick)
@@ -105,7 +146,11 @@ internal fun FilterChip(
         if (label.isNotBlank()) {
             Text(
                 text = label,
-                color = if (value.isNotBlank() && !selected) ChipMutedLabel else Color.White,
+                color = when {
+                    transparentTabs && !selected && !focused -> FloatingPillMutedInk
+                    value.isNotBlank() && !selected -> ChipMutedLabel
+                    else -> Color.White
+                },
                 fontSize = fsSp(tokens.fs12),
                 lineHeight = chipLineHeight
             )
