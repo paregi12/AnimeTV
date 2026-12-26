@@ -2230,6 +2230,7 @@ fun AnimeTvApp(
                                         )
                                     )
                                 }
+                                }
 
                                 val tvLayout = platformIsTelevision()
                                 val headerFocusRequester = remember { FocusRequester() }
@@ -2439,7 +2440,15 @@ fun AnimeTvApp(
                                     closePlaybackConfirmation ||
                                     exitConfirmation
 
-                                Column(Modifier.fillMaxSize()) {
+                                Column(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .then(
+                                            if (useNavHaze) {
+                                                Modifier.hazeSource(state = navHazeState, zIndex = 1f)
+                                            } else Modifier
+                                        )
+                                ) {
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
@@ -3584,7 +3593,6 @@ fun AnimeTvApp(
                                             }
                                         }
                                     }
-                                }
                                 }
 
                                 if (selectedEpisode == null && section != Section.Search) {
