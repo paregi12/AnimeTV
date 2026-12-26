@@ -1,4 +1,6 @@
 # Changelogs
+- **1.0.9**
+  - Added compact glass blur navigation tabs and glow toggle
 - **1.0.8**
   - Added progressive subtitle translation with fallback on rate limits
   - Improved translation batching, caching, RTL text, and logging
